@@ -166,6 +166,88 @@ export function RoutingMatrixManager() {
     [units, drafts, savedMatrix]
   );
 
+  const unconfiguredUnits = useMemo(
+    () => units.filter((u) => !savedMatrix[u.id]?.level_4_seat_id),
+    [units, savedMatrix]
+  );
+
+  function handleAutoFillUnconfigured() {
+    const defaultSspSeat =
+      seatsByLevel[4].find((s) => s.seat_code === 'SSP_AYODHYA') ??
+      seatsByLevel[4][0];
+    if (!defaultSspSeat) {
+      toast.error(
+        'Missing Level 4 seat',
+        'Create SSP_AYODHYA in Authority Seats first.'
+      );
+      return;
+    }
+
+    const spCitySeat = seatsByLevel[3].find((s) => s.seat_code === 'SP_CITY');
+    const spRuralSeat = seatsByLevel[3].find((s) => s.seat_code === 'SP_RURAL');
+    const coOfficeSeat = seatsByLevel[2].find((s) => s.seat_code === 'CO_OFFICE');
+    const headClerkSeat = seatsByLevel[1].find((s) => s.seat_code === 'HEAD_CLERK');
+
+    let filledCount = 0;
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const unit of unconfiguredUnits) {
+        if (next[unit.id]?.level_4_seat_id) continue;
+        const unitNameLower = unit.name_en.toLowerCase();
+        const unitSlug = unit.name_en
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '');
+
+        const matchingL1 =
+          seatsByLevel[1].find(
+            (s) =>
+              s.seat_code === `SHO_${unitSlug}` ||
+              s.seat_code === `INCHARGE_${unitSlug}` ||
+              s.title_en.toLowerCase().includes(unitNameLower)
+          ) ??
+          (unit.unit_type === 'SSP_OFFICE' ? headClerkSeat : undefined);
+
+        const matchingL2 =
+          seatsByLevel[2].find((s) =>
+            unitNameLower.includes('traffic')
+              ? s.seat_code === 'CO_TRAFFIC'
+              : unitNameLower.includes('line')
+                ? s.seat_code === 'CO_LINES'
+                : unitNameLower.includes('cyber')
+                  ? s.seat_code === 'CO_CYBER_CRIME'
+                  : unitNameLower.includes('crime')
+                    ? s.seat_code === 'CO_CRIME'
+                    : false
+          ) ?? (unit.unit_type !== 'THANA' ? coOfficeSeat : undefined);
+
+        const matchingL3 =
+          unitNameLower.includes('rural')
+            ? spRuralSeat
+            : unitNameLower.includes('city') || unit.unit_type === 'SSP_OFFICE'
+              ? spCitySeat
+              : spCitySeat;
+
+        next[unit.id] = {
+          level_1_seat_id: matchingL1?.id ?? '',
+          level_2_seat_id: matchingL2?.id ?? '',
+          level_3_seat_id: matchingL3?.id ?? '',
+          level_4_seat_id: defaultSspSeat.id,
+        };
+        filledCount += 1;
+      }
+      return next;
+    });
+
+    if (filledCount > 0) {
+      toast.info(
+        `Pre-filled ${filledCount} unconfigured unit(s)`,
+        'Review the Level 1–4 assignments below and click "Save All Modified" to commit.'
+      );
+    }
+  }
+
   function updateDraft(
     unitId: string,
     field: keyof RoutingDraft,
@@ -299,21 +381,36 @@ export function RoutingMatrixManager() {
           </div>
         </div>
 
-        {dirtyUnitIds.length > 0 && (
-          <button
-            type="button"
-            disabled={isBulkSaving}
-            onClick={handleSaveAllDirty}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-70"
-          >
-            {isBulkSaving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
-            <span>Save All Modified ({dirtyUnitIds.length})</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {!isLoading && unconfiguredUnits.length > 0 && (
+            <button
+              type="button"
+              disabled={isBulkSaving}
+              onClick={handleAutoFillUnconfigured}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-70"
+            >
+              <span>
+                Auto-Fill Unconfigured ({unconfiguredUnits.length})
+              </span>
+            </button>
+          )}
+
+          {dirtyUnitIds.length > 0 && (
+            <button
+              type="button"
+              disabled={isBulkSaving}
+              onClick={handleSaveAllDirty}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-70"
+            >
+              {isBulkSaving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              <span>Save All Modified ({dirtyUnitIds.length})</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Missing Level 4 Warning */}

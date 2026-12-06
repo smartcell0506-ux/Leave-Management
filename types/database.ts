@@ -13,7 +13,8 @@ export type ApplicationStatus =
   | 'DEPARTED'
   | 'RETURNED'
   | 'OVERSTAY'
-  | 'EXPIRED';
+  | 'EXPIRED'
+  | 'CANCELLED';
 
 export type ApprovalAction =
   | 'RECOMMEND'
@@ -22,7 +23,9 @@ export type ApprovalAction =
   | 'REJECT'
   | 'AUTO_ESCALATE'
   | 'AUTO_EXPIRE'
-  | 'REMINDER_SENT';
+  | 'REMINDER_SENT'
+  | 'CANCEL'
+  | 'RECALL';
 
 export interface Rank {
   id: string;

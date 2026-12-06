@@ -82,6 +82,7 @@ const PAST_STATUS_BADGE: Record<string, string> = {
   REJECTED: 'border-red-200 bg-red-50 text-red-700',
   OVERSTAY: 'border-red-300 bg-red-100 text-red-800',
   EXPIRED: 'border-slate-300 bg-slate-100 text-slate-600',
+  CANCELLED: 'border-slate-300 bg-slate-100 text-slate-600',
 };
 
 const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
@@ -92,6 +93,8 @@ const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   AUTO_ESCALATE: 'border-purple-200 bg-purple-50 text-purple-700',
   AUTO_EXPIRE: 'border-orange-200 bg-orange-50 text-orange-800',
   REMINDER_SENT: 'border-indigo-200 bg-indigo-50 text-indigo-700',
+  CANCEL: 'border-slate-300 bg-slate-100 text-slate-600',
+  RECALL: 'border-rose-200 bg-rose-50 text-rose-700',
 };
 
 async function fetchApplicantPastLeaves(

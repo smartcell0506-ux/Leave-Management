@@ -9,6 +9,7 @@ import {
   Search,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
@@ -51,14 +52,16 @@ function escapeCsvCell(value: string | number | null | undefined): string {
 async function fetchHobRegisterData(): Promise<HobRegisterData> {
   const supabase = createClient();
 
-  const [appsRes, unitsRes, ranksRes, seatsRes] = await Promise.all([
-    supabase
-      .from('leave_applications')
-      .select('*')
-      .eq('leave_type', 'EL')
-      .in('status', ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'])
-      .order('start_date', { ascending: false })
-      .range(0, 999),
+  const [applications, unitsRes, ranksRes, seatsRes] = await Promise.all([
+    fetchAllRange<LeaveApplication>((from, to) =>
+      supabase
+        .from('leave_applications')
+        .select('*')
+        .eq('leave_type', 'EL')
+        .in('status', ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'])
+        .order('start_date', { ascending: false })
+        .range(from, to)
+    ),
     supabase
       .from('units')
       .select('*')
@@ -66,15 +69,12 @@ async function fetchHobRegisterData(): Promise<HobRegisterData> {
       .order('name_en', { ascending: true })
       .range(0, 999),
     supabase.from('ranks').select('id, name_en, name_hi, code'),
-    supabase.from('seats').select('id, seat_code, title_en, title_hi'),
+    supabase.from('seats').select('id, seat_code, title_en, title_hi').range(0, 999),
   ]);
 
-  if (appsRes.error) throw appsRes.error;
   if (unitsRes.error) throw unitsRes.error;
   if (ranksRes.error) throw ranksRes.error;
   if (seatsRes.error) throw seatsRes.error;
-
-  const applications = (appsRes.data ?? []) as LeaveApplication[];
   const ranksById: Record<string, RankSnippet> = {};
   for (const r of (ranksRes.data ?? []) as RankSnippet[]) {
     ranksById[r.id] = r;
@@ -92,29 +92,29 @@ async function fetchHobRegisterData(): Promise<HobRegisterData> {
     const applicantIds = Array.from(new Set(applications.map((a) => a.applicant_id)));
     const appIds = applications.map((a) => a.id);
 
-    const [profilesRes, logsRes] = await Promise.all([
-      supabase
+    for (let i = 0; i < applicantIds.length; i += 400) {
+      const { data: profData, error: profErr } = await supabase
         .from('profiles')
         .select('id, pno_number, full_name, rank_id, unit_id, mobile')
-        .in('id', applicantIds),
-      supabase
-        .from('approval_logs')
-        .select('*')
-        .in('application_id', appIds)
-        .eq('action', 'APPROVE')
-        .order('created_at', { ascending: false }),
-    ]);
-
-    if (profilesRes.error) throw profilesRes.error;
-    if (logsRes.error) throw logsRes.error;
-
-    for (const p of (profilesRes.data ?? []) as ProfileSnippet[]) {
-      profilesById[p.id] = p;
+        .in('id', applicantIds.slice(i, i + 400));
+      if (profErr) throw profErr;
+      for (const p of (profData ?? []) as ProfileSnippet[]) {
+        profilesById[p.id] = p;
+      }
     }
 
-    for (const log of (logsRes.data ?? []) as ApprovalLog[]) {
-      if (!approveLogsByApp[log.application_id]) {
-        approveLogsByApp[log.application_id] = log;
+    for (let i = 0; i < appIds.length; i += 400) {
+      const { data: logData, error: logErr } = await supabase
+        .from('approval_logs')
+        .select('*')
+        .in('application_id', appIds.slice(i, i + 400))
+        .eq('action', 'APPROVE')
+        .order('created_at', { ascending: false });
+      if (logErr) throw logErr;
+      for (const log of (logData ?? []) as ApprovalLog[]) {
+        if (!approveLogsByApp[log.application_id]) {
+          approveLogsByApp[log.application_id] = log;
+        }
       }
     }
   }

@@ -7,6 +7,9 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
+  KeyRound,
   Languages,
   Loader2,
   LogOut,
@@ -14,6 +17,7 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import {
@@ -23,6 +27,7 @@ import {
 } from '@/lib/navigation';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 import { NavIcon } from '@/components/layout/NavIcon';
+import { Modal } from '@/components/ui/Modal';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -31,6 +36,69 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+  const [passwordFeedback, setPasswordFeedback] = useState<{
+    type: 'error' | 'success';
+    text: string;
+  } | null>(null);
+
+  async function handleChangeOwnPassword(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setPasswordFeedback(null);
+
+    if (newPassword.length < 8) {
+      setPasswordFeedback({
+        type: 'error',
+        text:
+          language === 'hi'
+            ? 'नया पासवर्ड कम से कम 8 अक्षरों का होना चाहिए।'
+            : 'New password must be at least 8 characters.',
+      });
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setPasswordFeedback({
+        type: 'error',
+        text:
+          language === 'hi'
+            ? 'दोनों पासवर्ड मेल नहीं खा रहे हैं।'
+            : 'Passwords do not match.',
+      });
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordFeedback({
+        type: 'success',
+        text:
+          language === 'hi'
+            ? 'पासवर्ड सफलतापूर्वक बदल दिया गया।'
+            : 'Password updated successfully.',
+      });
+    } catch (err) {
+      setPasswordFeedback({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to update password. Please try again.',
+      });
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  }
 
   const navItems = profile
     ? getNavItemsForProfile(
@@ -260,6 +328,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <span>{t.header.languageToggle}</span>
             </button>
 
+            {/* Change Password Button */}
+            {hasValidProfile && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNewPassword('');
+                  setConfirmPassword('');
+                  setShowNewPassword(false);
+                  setPasswordFeedback(null);
+                  setIsPasswordModalOpen(true);
+                }}
+                title={language === 'hi' ? 'पासवर्ड बदलें' : 'Change Password'}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-slate-500" />
+                <span className="hidden md:inline">
+                  {language === 'hi' ? 'पासवर्ड बदलें' : 'Password'}
+                </span>
+              </button>
+            )}
+
             {/* Logout Button */}
             <button
               type="button"
@@ -330,6 +419,98 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <p className="text-xs text-slate-500">{t.footerText}</p>
         </footer>
       </div>
+
+      {/* Self-Service Change Password Modal */}
+      <Modal
+        open={isPasswordModalOpen}
+        onClose={() => !isUpdatingPassword && setIsPasswordModalOpen(false)}
+        title={language === 'hi' ? 'अपना पासवर्ड बदलें' : 'Change Your Password'}
+        subtitle={
+          profile
+            ? `${profile.full_name} (PNO: ${profile.pno_number})`
+            : undefined
+        }
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleChangeOwnPassword} className="space-y-4">
+          {passwordFeedback && (
+            <div
+              role="alert"
+              className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                passwordFeedback.type === 'success'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-red-200 bg-red-50 text-red-800'
+              }`}
+            >
+              {passwordFeedback.text}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'नया पासवर्ड (न्यूनतम 8 अक्षर)' : 'New Password (min. 8 chars)'}
+            </label>
+            <div className="relative mt-1.5">
+              <input
+                type={showNewPassword ? 'text' : 'password'}
+                required
+                minLength={8}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Enter new password"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 pr-10 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => setShowNewPassword((prev) => !prev)}
+                className="absolute top-1/2 right-3 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+              >
+                {showNewPassword ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'पासवर्ड की पुष्टि करें' : 'Confirm New Password'}
+            </label>
+            <input
+              type={showNewPassword ? 'text' : 'password'}
+              required
+              minLength={8}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Re-enter new password"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isUpdatingPassword}
+              onClick={() => setIsPasswordModalOpen(false)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {language === 'hi' ? 'बंद करें' : 'Close'}
+            </button>
+            <button
+              type="submit"
+              disabled={isUpdatingPassword}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+            >
+              {isUpdatingPassword && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>{language === 'hi' ? 'पासवर्ड अपडेट करें' : 'Update Password'}</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -36,6 +36,7 @@ const STATUS_BADGE_STYLES: Record<ApplicationStatus, string> = {
   RETURNED: 'border-slate-200 bg-slate-100 text-slate-700',
   OVERSTAY: 'border-rose-300 bg-rose-50 text-rose-800',
   EXPIRED: 'border-slate-300 bg-slate-100 text-slate-600',
+  CANCELLED: 'border-slate-300 bg-slate-100 text-slate-600',
 };
 
 const SANCTIONED_STATUSES = new Set<ApplicationStatus>([

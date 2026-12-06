@@ -36,6 +36,8 @@ const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   AUTO_ESCALATE: 'border-purple-200 bg-purple-50 text-purple-700',
   AUTO_EXPIRE: 'border-orange-200 bg-orange-50 text-orange-800',
   REMINDER_SENT: 'border-indigo-200 bg-indigo-50 text-indigo-700',
+  CANCEL: 'border-slate-300 bg-slate-100 text-slate-600',
+  RECALL: 'border-rose-200 bg-rose-50 text-rose-700',
 };
 
 async function fetchActionHistory(
@@ -182,6 +184,8 @@ async function fetchActionHistory(
         : 'Pending at Senior Authority';
     } else if (app?.status === 'EXPIRED') {
       finalDecisionLabel = 'Expired (Midnight Auto-Expiry)';
+    } else if (app?.status === 'CANCELLED') {
+      finalDecisionLabel = 'Cancelled before departure';
     }
 
     return { log, application: app, applicant, unit, finalDecisionLabel };

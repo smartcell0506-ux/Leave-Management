@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS public.leave_applications (
   current_seat_id uuid REFERENCES public.seats(id) ON DELETE RESTRICT,
   stage_received_at timestamptz NOT NULL DEFAULT now(),
   status text NOT NULL DEFAULT 'PENDING' CHECK (
-    status IN ('PENDING', 'APPROVED', 'REJECTED', 'DEPARTED', 'RETURNED', 'OVERSTAY', 'EXPIRED')
+    status IN ('PENDING', 'APPROVED', 'REJECTED', 'DEPARTED', 'RETURNED', 'OVERSTAY', 'EXPIRED', 'CANCELLED')
   ),
   gd_departure_no text,
   gd_return_no text,
@@ -142,7 +142,7 @@ CREATE TABLE IF NOT EXISTS public.approval_logs (
   actor_seat_id uuid REFERENCES public.seats(id) ON DELETE SET NULL,
   actor_name text NOT NULL,
   action text NOT NULL CHECK (
-    action IN ('RECOMMEND', 'NOT_RECOMMEND', 'APPROVE', 'REJECT', 'AUTO_ESCALATE', 'AUTO_EXPIRE', 'REMINDER_SENT')
+    action IN ('RECOMMEND', 'NOT_RECOMMEND', 'APPROVE', 'REJECT', 'AUTO_ESCALATE', 'AUTO_EXPIRE', 'REMINDER_SENT', 'CANCEL', 'RECALL')
   ),
   days_recommended integer CHECK (days_recommended IS NULL OR days_recommended >= 1),
   remarks text,
@@ -389,6 +389,10 @@ BEGIN
   END IF;
 
   IF public.get_my_role() = 'MUNSHI' THEN
+    IF OLD.applicant_id = auth.uid() THEN
+      RAISE EXCEPTION 'Self-action forbidden: Munshi cannot record GD entry for own leave';
+    END IF;
+
     IF OLD.unit_id IS DISTINCT FROM public.get_my_unit_id() THEN
       RAISE EXCEPTION 'Forbidden: application belongs to another unit';
     END IF;

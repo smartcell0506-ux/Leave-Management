@@ -5,13 +5,16 @@ import Link from 'next/link';
 import {
   AlertTriangle,
   CalendarCheck,
+  Loader2,
   Printer,
+  RotateCcw,
   ShieldAlert,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
@@ -79,6 +82,49 @@ export function MunshiActiveLeavesView() {
   const [ranksById, setRanksById] = useState<Record<string, RankSnippet>>({});
   const [isLoading, setIsLoading] = useState(true);
   const [passAppId, setPassAppId] = useState<string | null>(null);
+  const [recallTarget, setRecallTarget] = useState<LeaveApplication | null>(null);
+  const [recallGdNo, setRecallGdNo] = useState('');
+  const [recallReason, setRecallReason] = useState('');
+  const [isRecalling, setIsRecalling] = useState(false);
+
+  async function handleConfirmRecall(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!recallTarget) return;
+    if (!recallGdNo.trim() || !recallReason.trim()) {
+      toast.error(
+        'Validation error',
+        'GD Recall Number and Reason are required.'
+      );
+      return;
+    }
+
+    setIsRecalling(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.rpc('recall_from_leave', {
+        p_application_id: recallTarget.id,
+        p_gd_recall_no: recallGdNo.trim(),
+        p_reason: recallReason.trim(),
+      });
+      if (error) throw error;
+
+      setApplications((prev) => prev.filter((a) => a.id !== recallTarget.id));
+      toast.success(
+        language === 'hi' ? 'आपातकालीन ड्यूटी वापसी दर्ज' : 'Emergency Duty Recall recorded',
+        `GD No: ${recallGdNo.trim()}`
+      );
+      setRecallTarget(null);
+      setRecallGdNo('');
+      setRecallReason('');
+    } catch (err) {
+      toast.error(
+        'Duty Recall failed',
+        err instanceof Error ? err.message : 'Unable to recall personnel.'
+      );
+    } finally {
+      setIsRecalling(false);
+    }
+  }
 
   useEffect(() => {
     if (!profile?.unit_id) return;
@@ -229,14 +275,30 @@ export function MunshiActiveLeavesView() {
                         </span>
                       </td>
                       <td className="px-4 py-3.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setPassAppId(app.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          <Printer className="h-3.5 w-3.5" />
-                          <span>Leave Pass</span>
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setPassAppId(app.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            <span>Leave Pass</span>
+                          </button>
+                          {!isOverstay && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRecallTarget(app);
+                                setRecallGdNo('');
+                                setRecallReason('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              <span>Duty Recall</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -246,6 +308,70 @@ export function MunshiActiveLeavesView() {
           </div>
         </div>
       )}
+
+      <Modal
+        open={Boolean(recallTarget)}
+        onClose={() => !isRecalling && setRecallTarget(null)}
+        title={
+          language === 'hi'
+            ? 'आपातकालीन ड्यूटी वापसी (Duty Recall)'
+            : 'Emergency Duty Recall'
+        }
+        subtitle={
+          recallTarget
+            ? `${applicantsById[recallTarget.applicant_id]?.full_name || 'Personnel'} (${applicantsById[recallTarget.applicant_id]?.pno_number || '—'})`
+            : undefined
+        }
+      >
+        <form onSubmit={handleConfirmRecall} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              GD Recall / Return Number <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={recallGdNo}
+              onChange={(e) => setRecallGdNo(e.target.value)}
+              placeholder="e.g. GD-42/2026"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              Recall Reason <span className="text-red-500">*</span>
+            </label>
+            <textarea
+              rows={2}
+              required
+              value={recallReason}
+              onChange={(e) => setRecallReason(e.target.value)}
+              placeholder="e.g. Emergency law & order duty..."
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isRecalling}
+              onClick={() => setRecallTarget(null)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isRecalling}
+              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+            >
+              {isRecalling && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>Confirm Recall</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <LeavePassModal
         applicationId={passAppId}

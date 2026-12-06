@@ -11,11 +11,13 @@ import {
   MessageCircle,
   PlaneTakeoff,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
   UserCheck,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
@@ -73,6 +75,7 @@ const STATUS_BADGE_STYLES: Record<ApplicationStatus, string> = {
   RETURNED: 'border-slate-200 bg-slate-100 text-slate-700',
   OVERSTAY: 'border-rose-300 bg-rose-50 text-rose-800',
   EXPIRED: 'border-slate-300 bg-slate-100 text-slate-600',
+  CANCELLED: 'border-slate-300 bg-slate-100 text-slate-600',
 };
 
 const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
@@ -83,6 +86,8 @@ const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   AUTO_ESCALATE: 'border-purple-200 bg-purple-50 text-purple-700',
   AUTO_EXPIRE: 'border-orange-200 bg-orange-50 text-orange-800',
   REMINDER_SENT: 'border-indigo-200 bg-indigo-50 text-indigo-700',
+  CANCEL: 'border-slate-300 bg-slate-100 text-slate-600',
+  RECALL: 'border-rose-200 bg-rose-50 text-rose-700',
 };
 
 const LEVEL_SHORT_LABELS: Record<AuthorityLevel, string> = {
@@ -142,12 +147,14 @@ async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
     supabase.rpc('expire_unactioned_leaves'),
   ]);
 
-  const [appsRes, unitsRes, ranksRes, seatsRes, routingRes] = await Promise.all([
-    supabase
-      .from('leave_applications')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .range(0, 1999),
+  const [applications, unitsRes, ranksRes, seatsRes, routingRes] = await Promise.all([
+    fetchAllRange<LeaveApplication>((from, to) =>
+      supabase
+        .from('leave_applications')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .range(from, to)
+    ),
     supabase
       .from('units')
       .select('*')
@@ -165,13 +172,11 @@ async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
     supabase.from('routing_matrix').select('*').range(0, 999),
   ]);
 
-  if (appsRes.error) throw appsRes.error;
   if (unitsRes.error) throw unitsRes.error;
   if (ranksRes.error) throw ranksRes.error;
   if (seatsRes.error) throw seatsRes.error;
   if (routingRes.error) throw routingRes.error;
 
-  const applications = (appsRes.data ?? []) as LeaveApplication[];
   const units = (unitsRes.data ?? []) as Unit[];
   const seats = (seatsRes.data ?? []) as Seat[];
 
@@ -260,9 +265,13 @@ export function MasterLeaveTrackerView() {
   const [kpiSlice, setKpiSlice] = useState<KpiSlice>('NONE');
   const [displayLimit, setDisplayLimit] = useState(100);
 
-  // Journey Modal & Reminder state
+  // Journey Modal, Reminder & Duty Recall state
   const [journeyApp, setJourneyApp] = useState<LeaveApplication | null>(null);
   const [remindingAppId, setRemindingAppId] = useState<string | null>(null);
+  const [recallTarget, setRecallTarget] = useState<LeaveApplication | null>(null);
+  const [recallGdNo, setRecallGdNo] = useState('');
+  const [recallReason, setRecallReason] = useState('');
+  const [isRecalling, setIsRecalling] = useState(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -488,6 +497,45 @@ export function MasterLeaveTrackerView() {
     }
   }
 
+  async function handleConfirmRecall(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!recallTarget) return;
+    if (!recallGdNo.trim() || !recallReason.trim()) {
+      toast.error(
+        'Validation error',
+        'GD Recall / Return Number and Reason are required.'
+      );
+      return;
+    }
+
+    setIsRecalling(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.rpc('recall_from_leave', {
+        p_application_id: recallTarget.id,
+        p_gd_recall_no: recallGdNo.trim(),
+        p_reason: recallReason.trim(),
+      });
+      if (error) throw error;
+
+      toast.success(
+        'Emergency Duty Recall recorded',
+        `GD No: ${recallGdNo.trim()} — Personnel marked RETURNED.`
+      );
+      setRecallTarget(null);
+      setRecallGdNo('');
+      setRecallReason('');
+      await loadData();
+    } catch (err) {
+      toast.error(
+        'Duty Recall failed',
+        err instanceof Error ? err.message : 'Unable to recall personnel.'
+      );
+    } finally {
+      setIsRecalling(false);
+    }
+  }
+
   function handleResetFilters() {
     setSearchQuery('');
     setStatusFilter('ALL');
@@ -697,6 +745,7 @@ export function MasterLeaveTrackerView() {
             <option value="RETURNED">RETURNED</option>
             <option value="EXPIRED">EXPIRED</option>
             <option value="REJECTED">REJECTED</option>
+            <option value="CANCELLED">CANCELLED</option>
           </select>
 
           <select
@@ -968,6 +1017,21 @@ export function MasterLeaveTrackerView() {
                               </span>
                             </button>
                           )}
+
+                          {app.status === 'DEPARTED' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRecallTarget(app);
+                                setRecallGdNo('');
+                                setRecallReason('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-800 transition-colors hover:bg-rose-100"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              <span>Duty Recall</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1098,6 +1162,71 @@ export function MasterLeaveTrackerView() {
             })()}
           </div>
         )}
+      </Modal>
+
+      {/* Emergency Duty Recall Modal */}
+      <Modal
+        open={Boolean(recallTarget)}
+        onClose={() => !isRecalling && setRecallTarget(null)}
+        title="Emergency Duty Recall"
+        subtitle={
+          recallTarget && data
+            ? `${data.applicantsById[recallTarget.applicant_id]?.full_name || 'Personnel'} (PNO: ${data.applicantsById[recallTarget.applicant_id]?.pno_number || '—'})`
+            : undefined
+        }
+      >
+        <form onSubmit={handleConfirmRecall} className="space-y-4">
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+            Recording an Emergency Duty Recall closes the active leave as <strong>RETURNED</strong> and logs an official <strong>RECALL</strong> entry in the audit trail.
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              GD Recall / Return Number <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={recallGdNo}
+              onChange={(e) => setRecallGdNo(e.target.value)}
+              placeholder="e.g. GD-42/2026"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              Recall Reason / Law &amp; Order Order <span className="text-red-500">*</span>
+            </label>
+            <textarea
+              rows={2}
+              required
+              value={recallReason}
+              onChange={(e) => setRecallReason(e.target.value)}
+              placeholder="e.g. Recalled for VVIP / Law & Order emergency duty..."
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isRecalling}
+              onClick={() => setRecallTarget(null)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isRecalling}
+              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+            >
+              {isRecalling && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>Confirm Duty Recall</span>
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

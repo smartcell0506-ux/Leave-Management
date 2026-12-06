@@ -50,6 +50,7 @@ const STATUS_BADGE_STYLES: Record<ApplicationStatus, string> = {
   RETURNED: 'border-slate-200 bg-slate-100 text-slate-700',
   OVERSTAY: 'border-rose-300 bg-rose-50 text-rose-800',
   EXPIRED: 'border-slate-300 bg-slate-100 text-slate-600',
+  CANCELLED: 'border-slate-300 bg-slate-100 text-slate-600',
 };
 
 const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
@@ -60,6 +61,8 @@ const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   AUTO_ESCALATE: 'border-purple-200 bg-purple-50 text-purple-700',
   AUTO_EXPIRE: 'border-orange-200 bg-orange-50 text-orange-800',
   REMINDER_SENT: 'border-indigo-200 bg-indigo-50 text-indigo-700',
+  CANCEL: 'border-slate-300 bg-slate-100 text-slate-600',
+  RECALL: 'border-rose-200 bg-rose-50 text-rose-700',
 };
 
 async function fetchApplicantHistoryData(applicantId: string): Promise<{
@@ -146,6 +149,9 @@ export function LeaveHistoryView() {
   const [trackingApp, setTrackingApp] = useState<LeaveApplication | null>(null);
   const [withdrawTarget, setWithdrawTarget] = useState<LeaveApplication | null>(null);
   const [isWithdrawing, setIsWithdrawing] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState<LeaveApplication | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [isCancelling, setIsCancelling] = useState(false);
   const [passAppId, setPassAppId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -230,6 +236,43 @@ export function LeaveHistoryView() {
       );
     } finally {
       setIsWithdrawing(false);
+    }
+  }
+
+  async function handleConfirmCancelApproved(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!cancelTarget) return;
+    setIsCancelling(true);
+    try {
+      const supabase = createClient();
+      const { data: updatedApp, error } = await supabase.rpc('cancel_approved_leave', {
+        p_application_id: cancelTarget.id,
+        p_reason: cancelReason.trim() || null,
+      });
+      if (error) throw error;
+
+      const updatedRow = (updatedApp ?? {
+        ...cancelTarget,
+        status: 'CANCELLED',
+      }) as LeaveApplication;
+      setApplications((prev) =>
+        prev.map((a) => (a.id === cancelTarget.id ? updatedRow : a))
+      );
+      toast.success(
+        language === 'hi' ? 'स्वीकृत अवकाश निरस्त' : 'Approved leave cancelled',
+        language === 'hi'
+          ? 'रवानगी से पूर्व अवकाश सफलतापूर्वक निरस्त किया गया।'
+          : 'Your sanctioned leave was cancelled before departure.'
+      );
+      setCancelTarget(null);
+      setCancelReason('');
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'निरस्त करने में त्रुटि' : 'Cancellation failed',
+        err instanceof Error ? err.message : 'Unable to cancel leave.'
+      );
+    } finally {
+      setIsCancelling(false);
     }
   }
 
@@ -515,6 +558,22 @@ export function LeaveHistoryView() {
                               <Trash2 className="h-3.5 w-3.5" />
                               <span>
                                 {language === 'hi' ? 'वापस लें' : 'Withdraw'}
+                              </span>
+                            </button>
+                          )}
+
+                          {app.status === 'APPROVED' && !app.departed_at && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancelTarget(app);
+                                setCancelReason('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-100"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                              <span>
+                                {language === 'hi' ? 'अवकाश निरस्त' : 'Cancel Leave'}
                               </span>
                             </button>
                           )}
@@ -854,6 +913,69 @@ export function LeaveHistoryView() {
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* Cancel Approved Leave Modal */}
+      <Modal
+        open={Boolean(cancelTarget)}
+        onClose={() => !isCancelling && setCancelTarget(null)}
+        title={
+          language === 'hi'
+            ? 'स्वीकृत अवकाश निरस्त करें?'
+            : 'Cancel Approved Leave?'
+        }
+        subtitle={
+          cancelTarget
+            ? `#${cancelTarget.id.slice(0, 8).toUpperCase()} · ${cancelTarget.leave_type} (${formatDisplayDate(cancelTarget.start_date, language)})`
+            : undefined
+        }
+      >
+        <form onSubmit={handleConfirmCancelApproved} className="space-y-4">
+          <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            <p>
+              {language === 'hi'
+                ? 'रवानगी (GD Departure) से पूर्व स्वीकृत अवकाश निरस्त होने पर यह स्वतः निष्क्रिय (CANCELLED) हो जाएगा।'
+                : 'Cancelling an approved leave before GD departure marks it CANCELLED and frees you to apply again later.'}
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'निरस्त करने का कारण (वैकल्पिक)' : 'Cancellation Reason (Optional)'}
+            </label>
+            <textarea
+              rows={2}
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder={
+                language === 'hi'
+                  ? 'उदा. पारिवारिक कार्यक्रम स्थगित होने के कारण...'
+                  : 'e.g. Personal plans changed...'
+              }
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2.5">
+            <button
+              type="button"
+              disabled={isCancelling}
+              onClick={() => setCancelTarget(null)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {language === 'hi' ? 'बंद करें' : 'Keep Leave'}
+            </button>
+            <button
+              type="submit"
+              disabled={isCancelling}
+              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-70"
+            >
+              {isCancelling && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>{language === 'hi' ? 'हाँ, निरस्त करें' : 'Confirm Cancel'}</span>
+            </button>
+          </div>
+        </form>
       </Modal>
 
       <LeavePassModal

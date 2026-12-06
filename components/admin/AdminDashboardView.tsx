@@ -15,6 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
@@ -72,7 +73,7 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
     supabase.rpc('expire_unactioned_leaves'),
   ]);
 
-  const [unitsRes, profilesRes, ranksRes, seatsRes, appsRes] = await Promise.all([
+  const [unitsRes, profiles, ranksRes, seatsRes, applications] = await Promise.all([
     supabase
       .from('units')
       .select('*')
@@ -80,24 +81,30 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
       .order('unit_type', { ascending: true })
       .order('name_en', { ascending: true })
       .range(0, 999),
-    supabase
-      .from('profiles')
-      .select('id, pno_number, full_name, rank_id, unit_id, is_active'),
+    fetchAllRange<ProfileSnippet>((from, to) =>
+      supabase
+        .from('profiles')
+        .select('id, pno_number, full_name, rank_id, unit_id, is_active')
+        .order('id', { ascending: true })
+        .range(from, to)
+    ),
     supabase.from('ranks').select('id, name_en, name_hi, code'),
     supabase
       .from('seats')
-      .select('id, seat_code, title_en, title_hi, authority_level'),
-    supabase
-      .from('leave_applications')
-      .select('*')
-      .order('created_at', { ascending: false }),
+      .select('id, seat_code, title_en, title_hi, authority_level')
+      .range(0, 999),
+    fetchAllRange<LeaveApplication>((from, to) =>
+      supabase
+        .from('leave_applications')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .range(from, to)
+    ),
   ]);
 
   if (unitsRes.error) throw unitsRes.error;
-  if (profilesRes.error) throw profilesRes.error;
   if (ranksRes.error) throw ranksRes.error;
   if (seatsRes.error) throw seatsRes.error;
-  if (appsRes.error) throw appsRes.error;
 
   const ranksById: Record<string, RankSnippet> = {};
   ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
@@ -111,10 +118,10 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
 
   return {
     units: (unitsRes.data ?? []) as Unit[],
-    profiles: (profilesRes.data ?? []) as ProfileSnippet[],
+    profiles,
     ranksById,
     seatsById,
-    applications: (appsRes.data ?? []) as LeaveApplication[],
+    applications,
   };
 }
 
@@ -978,6 +985,7 @@ export function AdminDashboardView() {
                 <option value="RETURNED">RETURNED</option>
                 <option value="OVERSTAY">OVERSTAY</option>
                 <option value="EXPIRED">EXPIRED</option>
+                <option value="CANCELLED">CANCELLED</option>
               </select>
             </div>
           </div>

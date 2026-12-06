@@ -44,6 +44,14 @@ type ExistingAppSummary = Pick<
   'id' | 'leave_type' | 'start_date' | 'end_date' | 'status'
 >;
 
+interface YearlyTakenSummary {
+  year: number;
+  clDays: number;
+  elDays: number;
+  cclDays: number;
+  medicalDays: number;
+}
+
 type SeatTitle = Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level'>;
 
 async function fetchApplicantFormContext(
@@ -56,6 +64,7 @@ async function fetchApplicantFormContext(
   routing: RoutingMatrix | null;
   firstSeat: SeatTitle | null;
   existingApps: ExistingAppSummary[];
+  ytdSummary: YearlyTakenSummary;
 }> {
   const supabase = createClient();
 
@@ -78,21 +87,49 @@ async function fetchApplicantFormContext(
         .maybeSingle()
     : Promise.resolve({ data: null, error: null });
 
+  const currentYear = new Date().getFullYear();
+
   const appsPromise = supabase
     .from('leave_applications')
     .select('id, leave_type, start_date, end_date, status')
     .eq('applicant_id', applicantId)
     .in('status', ['PENDING', 'APPROVED', 'DEPARTED', 'OVERSTAY']);
 
-  const [rulesRes, routingRes, appsRes] = await Promise.all([
+  const ytdAppsPromise = supabase
+    .from('leave_applications')
+    .select('leave_type, current_recommended_days, start_date')
+    .eq('applicant_id', applicantId)
+    .in('status', ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'])
+    .gte('start_date', `${currentYear}-01-01`);
+
+  const [rulesRes, routingRes, appsRes, ytdRes] = await Promise.all([
     rulesPromise,
     routingPromise,
     appsPromise,
+    ytdAppsPromise,
   ]);
 
   if (rulesRes.error) throw rulesRes.error;
   if (routingRes.error) throw routingRes.error;
   if (appsRes.error) throw appsRes.error;
+  if (ytdRes.error) throw ytdRes.error;
+
+  const ytdSummary: YearlyTakenSummary = {
+    year: currentYear,
+    clDays: 0,
+    elDays: 0,
+    cclDays: 0,
+    medicalDays: 0,
+  };
+  for (const row of (ytdRes.data ?? []) as Array<{
+    leave_type: LeaveType;
+    current_recommended_days: number;
+  }>) {
+    if (row.leave_type === 'CL') ytdSummary.clDays += row.current_recommended_days;
+    else if (row.leave_type === 'EL') ytdSummary.elDays += row.current_recommended_days;
+    else if (row.leave_type === 'CCL') ytdSummary.cclDays += row.current_recommended_days;
+    else if (row.leave_type === 'MEDICAL') ytdSummary.medicalDays += row.current_recommended_days;
+  }
 
   const routing = (routingRes.data ?? null) as RoutingMatrix | null;
   let firstSeat: SeatTitle | null = null;
@@ -114,6 +151,7 @@ async function fetchApplicantFormContext(
     routing,
     firstSeat,
     existingApps: (appsRes.data ?? []) as ExistingAppSummary[],
+    ytdSummary,
   };
 }
 
@@ -127,6 +165,7 @@ export function ApplyLeaveForm() {
   const [routing, setRouting] = useState<RoutingMatrix | null>(null);
   const [firstSeat, setFirstSeat] = useState<SeatTitle | null>(null);
   const [existingApps, setExistingApps] = useState<ExistingAppSummary[]>([]);
+  const [ytdSummary, setYtdSummary] = useState<YearlyTakenSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const [selectedLeaveType, setSelectedLeaveType] = useState<LeaveType | ''>('');
@@ -153,6 +192,7 @@ export function ApplyLeaveForm() {
         setRouting(res.routing);
         setFirstSeat(res.firstSeat);
         setExistingApps(res.existingApps);
+        setYtdSummary(res.ytdSummary);
         if (res.rules.length > 0) {
           setSelectedLeaveType((prev) =>
             prev && res.rules.some((r) => r.leave_type === prev)
@@ -429,6 +469,48 @@ export function ApplyLeaveForm() {
           </p>
         </div>
       </section>
+
+      {/* Calendar Year Leave Balance Summary */}
+      {ytdSummary && (
+        <section className="grid grid-cols-2 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:grid-cols-4">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              {language === 'hi'
+                ? `${ytdSummary.year} CL स्वीकृत`
+                : `${ytdSummary.year} CL Taken`}
+            </p>
+            <p className="mt-0.5 text-lg font-bold text-[#0F2744]">
+              {ytdSummary.clDays} {language === 'hi' ? 'दिन' : 'days'}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              {language === 'hi'
+                ? `${ytdSummary.year} EL स्वीकृत`
+                : `${ytdSummary.year} EL Taken`}
+            </p>
+            <p className="mt-0.5 text-lg font-bold text-indigo-700">
+              {ytdSummary.elDays} {language === 'hi' ? 'दिन' : 'days'}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              {language === 'hi' ? 'CCL (मातृत्व/बाल्य)' : 'CCL Taken'}
+            </p>
+            <p className="mt-0.5 text-lg font-bold text-slate-800">
+              {ytdSummary.cclDays} {language === 'hi' ? 'दिन' : 'days'}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              {language === 'hi' ? 'चिकित्सा अवकाश' : 'Medical Taken'}
+            </p>
+            <p className="mt-0.5 text-lg font-bold text-slate-800">
+              {ytdSummary.medicalDays} {language === 'hi' ? 'दिन' : 'days'}
+            </p>
+          </div>
+        </section>
+      )}
 
       {isLoading ? (
         <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6">

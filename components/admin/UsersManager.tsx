@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { createClient } from '@/lib/supabase/client';
+import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { PersonnelLeaveProfileDrawer } from '@/components/admin/PersonnelLeaveProfileDrawer';
@@ -92,15 +93,64 @@ interface BulkImportProgress {
 
 const IMPORT_CHUNK_SIZE = 50;
 
+async function syncSeatHolderOnProfileChange(
+  supabase: ReturnType<typeof createClient>,
+  targetUserId: string,
+  previousSeatId: string | null,
+  nextSeatId: string | null,
+  officerName?: string,
+  officerMobile?: string | null
+) {
+  if (previousSeatId && previousSeatId !== nextSeatId) {
+    await supabase
+      .from('seats')
+      .update({ user_id: null })
+      .eq('id', previousSeatId)
+      .eq('user_id', targetUserId);
+  }
+
+  if (nextSeatId) {
+    // Clear any other seat previously pointing to this user
+    await supabase
+      .from('seats')
+      .update({ user_id: null })
+      .eq('user_id', targetUserId)
+      .neq('id', nextSeatId);
+
+    // Clear previous holder profile on the target seat so no duplicate seat links remain
+    const { data: prevHolders } = await supabase
+      .from('profiles')
+      .select('id, role')
+      .eq('seat_id', nextSeatId)
+      .neq('id', targetUserId);
+
+    for (const prev of prevHolders ?? []) {
+      await supabase
+        .from('profiles')
+        .update({
+          seat_id: null,
+          role: prev.role === 'AUTHORITY' ? 'APPLICANT' : prev.role,
+        })
+        .eq('id', prev.id);
+    }
+
+    const seatPayload: {
+      user_id: string;
+      current_officer_name?: string;
+      current_officer_mobile?: string | null;
+    } = { user_id: targetUserId };
+    if (officerName !== undefined) seatPayload.current_officer_name = officerName;
+    if (officerMobile !== undefined) seatPayload.current_officer_mobile = officerMobile;
+
+    await supabase.from('seats').update(seatPayload).eq('id', nextSeatId);
+  }
+}
+
 async function fetchAllProfiles(
   supabase: ReturnType<typeof createClient>
 ): Promise<ProfileWithDetails[]> {
-  const allRows: ProfileWithDetails[] = [];
-  const pageSize = 1000;
-  let from = 0;
-
-  while (true) {
-    const { data, error } = await supabase
+  const rows = await fetchAllRange<Record<string, unknown>>((from, to) =>
+    supabase
       .from('profiles')
       .select(
         `
@@ -111,23 +161,15 @@ async function fetchAllProfiles(
       `
       )
       .order('created_at', { ascending: false })
-      .range(from, from + pageSize - 1);
+      .range(from, to)
+  );
 
-    if (error) throw error;
-
-    const rows = (data ?? []).map((row) => ({
-      ...row,
-      rank: Array.isArray(row.rank) ? row.rank[0] ?? null : row.rank ?? null,
-      unit: Array.isArray(row.unit) ? row.unit[0] ?? null : row.unit ?? null,
-      seat: Array.isArray(row.seat) ? row.seat[0] ?? null : row.seat ?? null,
-    })) as ProfileWithDetails[];
-
-    allRows.push(...rows);
-    if (rows.length < pageSize) break;
-    from += pageSize;
-  }
-
-  return allRows;
+  return rows.map((row) => ({
+    ...row,
+    rank: Array.isArray(row.rank) ? row.rank[0] ?? null : row.rank ?? null,
+    unit: Array.isArray(row.unit) ? row.unit[0] ?? null : row.unit ?? null,
+    seat: Array.isArray(row.seat) ? row.seat[0] ?? null : row.seat ?? null,
+  })) as ProfileWithDetails[];
 }
 
 async function fetchPersonnelDirectory(): Promise<{
@@ -396,24 +438,14 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
 
         if (error) throw error;
 
-        // Keep Seat assignment in sync
-        if (editingProfile.seat_id && editingProfile.seat_id !== nextSeatId) {
-          await supabase
-            .from('seats')
-            .update({ user_id: null })
-            .eq('id', editingProfile.seat_id)
-            .eq('user_id', editingProfile.id);
-        }
-        if (nextSeatId) {
-          await supabase
-            .from('seats')
-            .update({
-              user_id: editingProfile.id,
-              current_officer_name: trimmedName,
-              current_officer_mobile: normalizedMobile || null,
-            })
-            .eq('id', nextSeatId);
-        }
+        await syncSeatHolderOnProfileChange(
+          supabase,
+          editingProfile.id,
+          editingProfile.seat_id,
+          nextSeatId,
+          trimmedName,
+          normalizedMobile || null
+        );
 
         toast.success('Personnel updated', `${trimmedName} (${trimmedPno}) saved.`);
       } else {
@@ -990,19 +1022,12 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
       if (error) throw error;
 
       if (transferTarget.role === 'AUTHORITY') {
-        if (transferTarget.seat_id && transferTarget.seat_id !== nextSeatId) {
-          await supabase
-            .from('seats')
-            .update({ user_id: null })
-            .eq('id', transferTarget.seat_id)
-            .eq('user_id', transferTarget.id);
-        }
-        if (nextSeatId && nextSeatId !== transferTarget.seat_id) {
-          await supabase
-            .from('seats')
-            .update({ user_id: transferTarget.id })
-            .eq('id', nextSeatId);
-        }
+        await syncSeatHolderOnProfileChange(
+          supabase,
+          transferTarget.id,
+          transferTarget.seat_id,
+          nextSeatId
+        );
       }
 
       toast.success(

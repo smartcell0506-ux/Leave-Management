@@ -106,7 +106,7 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
     await Promise.all([
       supabase
         .from('units')
-        .select('id, name_en, name_hi, unit_type, is_active, created_at, updated_at')
+        .select('id, name_en, name_hi, unit_type, is_active, created_at')
         .eq('is_active', true)
         .order('unit_type', { ascending: true })
         .order('name_en', { ascending: true })

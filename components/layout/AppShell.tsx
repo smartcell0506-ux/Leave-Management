@@ -770,22 +770,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
             </Link>
 
-            <div className="hidden md:block">
-              <p className="text-xs font-medium text-slate-500">
+            <div className="hidden xl:block">
+              <p className="truncate text-xs font-medium text-slate-500">
                 {t.portalName} &middot; {t.portalSubtitle}
               </p>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+          <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2">
             {/* Desktop Profile Info + Actions */}
-            <div className="hidden items-center gap-2.5 md:flex">
-              <div className="text-right">
-                <p className="text-sm font-semibold leading-tight text-slate-900">
+            <div className="hidden items-center gap-2 md:flex">
+              <div className="max-w-[150px] text-right lg:max-w-[190px]">
+                <p className="truncate text-sm font-semibold leading-tight text-slate-900">
                   {profile?.full_name || email || 'Officer'}
                 </p>
                 {profile?.pno_number && (
-                  <p className="text-[11px] font-medium text-slate-500">
+                  <p className="truncate text-[11px] font-medium text-slate-500">
                     PNO: {profile.pno_number}
                   </p>
                 )}
@@ -798,9 +798,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       ? allHeldSeatTitles.join(' · ')
                       : undefined
                   }
-                  className="inline-flex items-center rounded-lg border border-[#0F2744]/15 bg-[#0F2744]/5 px-2.5 py-1 text-xs font-semibold text-[#0F2744]"
+                  className="inline-flex max-w-[170px] items-center truncate rounded-lg border border-[#0F2744]/15 bg-[#0F2744]/5 px-2.5 py-1 text-xs font-semibold text-[#0F2744]"
                 >
-                  {seatOrRankBadge}
+                  <span className="truncate">{seatOrRankBadge}</span>
                 </span>
               )}
 
@@ -818,10 +818,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 title={
                   language === 'hi' ? 'मोबाइल ऐप इंस्टॉल करें' : 'Install App'
                 }
-                className="hidden min-h-[38px] items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100 md:inline-flex"
+                className="hidden min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100 md:inline-flex"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>{language === 'hi' ? 'ऐप इंस्टॉल' : 'Install App'}</span>
+                <span className="hidden xl:inline">
+                  {language === 'hi' ? 'ऐप इंस्टॉल' : 'Install App'}
+                </span>
               </button>
             )}
 
@@ -850,10 +852,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   setIsPasswordModalOpen(true);
                 }}
                 title={language === 'hi' ? 'पासवर्ड बदलें' : 'Change Password'}
-                className="hidden min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 md:inline-flex"
+                className="hidden min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 md:inline-flex"
               >
                 <KeyRound className="h-3.5 w-3.5 text-slate-500" />
-                <span>{language === 'hi' ? 'पासवर्ड बदलें' : 'Password'}</span>
+                <span className="hidden xl:inline">
+                  {language === 'hi' ? 'पासवर्ड बदलें' : 'Password'}
+                </span>
               </button>
             )}
 
@@ -861,7 +865,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={signOut}
               disabled={isSigningOut}
-              className="hidden min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-60 md:inline-flex"
+              className="hidden min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-60 md:inline-flex"
             >
               {isSigningOut ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

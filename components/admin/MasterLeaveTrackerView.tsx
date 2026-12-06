@@ -165,7 +165,7 @@ async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
     ),
     supabase
       .from('units')
-      .select('id, name_en, name_hi, unit_type, is_active, created_at, updated_at')
+      .select('id, name_en, name_hi, unit_type, is_active, created_at')
       .eq('is_active', true)
       .order('unit_type', { ascending: true })
       .order('name_en', { ascending: true })
@@ -346,10 +346,13 @@ export function MasterLeaveTrackerView() {
       })
       .catch((err) => {
         if (!cancelled) {
-          toast.error(
-            'Failed to load Master Leave Tracker',
-            err instanceof Error ? err.message : 'Please try again.'
-          );
+          const msg =
+            err instanceof Error
+              ? err.message
+              : typeof err === 'object' && err !== null && 'message' in err
+                ? String((err as { message: unknown }).message)
+                : 'Please try again.';
+          toast.error('Failed to load Master Leave Tracker', msg);
         }
       })
       .finally(() => {

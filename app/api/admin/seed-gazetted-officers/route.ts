@@ -5,7 +5,9 @@ import type { AuthorityLevel } from '@/types/database';
 
 interface GazettedOfficerSeed {
   seatCode: string;
-  officerName: string;
+  alternateLookupCodes?: string[];
+  officerName: string | null;
+  mobile: string | null;
   titleEn: string;
   titleHi: string;
   authorityLevel: AuthorityLevel;
@@ -18,8 +20,19 @@ const DEFAULT_TEMP_PASSWORD =
 
 const GAZETTED_OFFICER_SEEDS: GazettedOfficerSeed[] = [
   {
+    seatCode: 'SSP_AYODHYA',
+    alternateLookupCodes: ['SSP'],
+    officerName: null,
+    mobile: '9454400270',
+    titleEn: 'SSP Ayodhya',
+    titleHi: 'वरिष्ठ पुलिस अधीक्षक अयोध्या',
+    authorityLevel: 4,
+    rankCodes: ['SSP'],
+  },
+  {
     seatCode: 'ASP_CITY',
     officerName: 'श्री चक्रपाणि त्रिपाठी',
+    mobile: '9454401048',
     titleEn: 'Addl. SP City',
     titleHi: 'अपर पुलिस अधीक्षक नगर',
     authorityLevel: 3,
@@ -28,6 +41,7 @@ const GAZETTED_OFFICER_SEEDS: GazettedOfficerSeed[] = [
   {
     seatCode: 'ASP_RURAL',
     officerName: 'श्री राधेश्याम राय',
+    mobile: '9454401049',
     titleEn: 'Addl. SP Rural',
     titleHi: 'अपर पुलिस अधीक्षक ग्रामीण',
     authorityLevel: 3,
@@ -36,6 +50,7 @@ const GAZETTED_OFFICER_SEEDS: GazettedOfficerSeed[] = [
   {
     seatCode: 'ASP_SECURITY',
     officerName: 'श्री विजय शंकर मिश्र',
+    mobile: '9454401047',
     titleEn: 'Addl. SP Security',
     titleHi: 'अपर पुलिस अधीक्षक सुरक्षा',
     authorityLevel: 3,
@@ -44,91 +59,111 @@ const GAZETTED_OFFICER_SEEDS: GazettedOfficerSeed[] = [
   {
     seatCode: 'ASP_PROTOCOL_TRAFFIC',
     officerName: 'श्री सुधीर जायसवाल',
+    mobile: '8704731470',
     titleEn: 'Addl. SP Protocol & Traffic',
     titleHi: 'अपर पुलिस अधीक्षक प्रोटोकॉल एवं यातायात',
     authorityLevel: 3,
     rankCodes: ['ADDL_SP', 'ASP'],
   },
   {
-    seatCode: 'CO_BIKAPUR',
-    officerName: 'श्री दिनेश गोदारा (ASP)',
-    titleEn: 'CO Bikapur',
-    titleHi: 'क्षेत्राधिकारी बीकापुर',
-    authorityLevel: 2,
-    rankCodes: ['ASP', 'CO', 'DSP'],
-  },
-  {
-    seatCode: 'CO_RUDAULI',
-    officerName: 'श्री अरविन्द सोनकर',
-    titleEn: 'CO Rudauli',
-    titleHi: 'क्षेत्राधिकारी रुदौली',
-    authorityLevel: 2,
-    rankCodes: ['CO', 'DSP'],
-  },
-  {
-    seatCode: 'CO_SADAR',
-    officerName: 'प्रतीक कुमार',
-    titleEn: 'CO Sadar',
-    titleHi: 'क्षेत्राधिकारी सदर',
-    authorityLevel: 2,
-    rankCodes: ['CO', 'DSP'],
-  },
-  {
-    seatCode: 'CO_OFFICE',
-    officerName: 'श्री विकास राय',
-    titleEn: 'CO Office',
-    titleHi: 'क्षेत्राधिकारी कार्यालय',
-    authorityLevel: 2,
-    rankCodes: ['CO', 'DSP'],
-    alsoLinkSeatCodes: ['CO_CRIME'],
-  },
-  {
-    seatCode: 'CO_YELLOW_ZONE',
-    officerName: 'श्री मनोज कुमार सिंह',
-    titleEn: 'CO Yellow Zone',
-    titleHi: 'क्षेत्राधिकारी यलो जोन',
-    authorityLevel: 2,
-    rankCodes: ['CO', 'DSP'],
-  },
-  {
-    seatCode: 'CO_PARISAR',
-    officerName: 'श्रीमती रंजना गुप्ता',
-    titleEn: 'CO Parisar',
-    titleHi: 'क्षेत्राधिकारी परिसर',
-    authorityLevel: 2,
-    rankCodes: ['CO', 'DSP'],
-  },
-  {
-    seatCode: 'CO_MILKIPUR',
-    officerName: 'श्री सुजीत कुमार दूबे',
-    titleEn: 'CO Milkipur',
-    titleHi: 'क्षेत्राधिकारी मिल्कीपुर',
-    authorityLevel: 2,
-    rankCodes: ['CO', 'DSP'],
-  },
-  {
-    seatCode: 'CO_AYODHYA',
-    officerName: 'श्री जितेन्द्र कुमार शर्मा',
-    titleEn: 'CO Ayodhya',
-    titleHi: 'क्षेत्राधिकारी अयोध्या',
-    authorityLevel: 2,
-    rankCodes: ['CO', 'DSP'],
-  },
-  {
     seatCode: 'CO_CITY',
     officerName: 'श्री अरूण कुमार सिंह',
+    mobile: '9454401393',
     titleEn: 'CO City',
     titleHi: 'क्षेत्राधिकारी नगर',
     authorityLevel: 2,
     rankCodes: ['CO', 'DSP'],
   },
   {
+    seatCode: 'CO_AYODHYA',
+    officerName: 'श्री जितेन्द्र कुमार शर्मा',
+    mobile: '9454401394',
+    titleEn: 'CO Ayodhya',
+    titleHi: 'क्षेत्राधिकारी अयोध्या',
+    authorityLevel: 2,
+    rankCodes: ['CO', 'DSP'],
+  },
+  {
+    seatCode: 'CO_MILKIPUR',
+    officerName: 'श्री सुजीत कुमार दूबे',
+    mobile: '9454401395',
+    titleEn: 'CO Milkipur',
+    titleHi: 'क्षेत्राधिकारी मिल्कीपुर',
+    authorityLevel: 2,
+    rankCodes: ['CO', 'DSP'],
+  },
+  {
+    seatCode: 'CO_BIKAPUR',
+    officerName: 'श्री दिनेश गोदारा (ASP)',
+    mobile: '9454401396',
+    titleEn: 'CO Bikapur',
+    titleHi: 'क्षेत्राधिकारी बीकापुर',
+    authorityLevel: 2,
+    rankCodes: ['ASP', 'CO', 'DSP'],
+  },
+  {
+    seatCode: 'CO_SADAR',
+    officerName: 'प्रतीक कुमार',
+    mobile: '9454401397',
+    titleEn: 'CO Sadar',
+    titleHi: 'क्षेत्राधिकारी सदर',
+    authorityLevel: 2,
+    rankCodes: ['CO', 'DSP'],
+  },
+  {
+    seatCode: 'CO_RUDAULI',
+    officerName: 'श्री अरविन्द सोनकर',
+    mobile: '9454401391',
+    titleEn: 'CO Rudauli',
+    titleHi: 'क्षेत्राधिकारी रुदौली',
+    authorityLevel: 2,
+    rankCodes: ['CO', 'DSP'],
+  },
+  {
+    seatCode: 'CO_PARISAR',
+    officerName: 'श्रीमती रंजना गुप्ता',
+    mobile: '9454401400',
+    titleEn: 'CO Parisar',
+    titleHi: 'क्षेत्राधिकारी परिसर',
+    authorityLevel: 2,
+    rankCodes: ['CO', 'DSP'],
+  },
+  {
+    seatCode: 'CO_PARISAR_2',
+    officerName: 'श्री राजू निषाद',
+    mobile: '9454401399',
+    titleEn: 'CO Parisar II',
+    titleHi: 'क्षेत्राधिकारी परिसर द्वितीय',
+    authorityLevel: 2,
+    rankCodes: ['CO', 'DSP'],
+  },
+  {
+    seatCode: 'CO_YELLOW_ZONE',
+    officerName: 'श्री मनोज कुमार सिंह',
+    mobile: '9415863433',
+    titleEn: 'CO Yellow Zone',
+    titleHi: 'क्षेत्राधिकारी यलो जोन',
+    authorityLevel: 2,
+    rankCodes: ['CO', 'DSP'],
+  },
+  {
     seatCode: 'CO_LIU',
     officerName: 'पवन कुमार वर्मा',
+    mobile: '9454401730',
     titleEn: 'DySP LIU Ayodhya',
     titleHi: 'पुलिस उपाधीक्षक एलआईयू अयोध्या',
     authorityLevel: 2,
     rankCodes: ['CO', 'DSP'],
+  },
+  {
+    seatCode: 'CO_OFFICE',
+    officerName: 'श्री विकास राय',
+    mobile: null,
+    titleEn: 'CO Office',
+    titleHi: 'क्षेत्राधिकारी कार्यालय',
+    authorityLevel: 2,
+    rankCodes: ['CO', 'DSP'],
+    alsoLinkSeatCodes: ['CO_CRIME'],
   },
 ];
 
@@ -209,10 +244,10 @@ export async function POST() {
 
     const adminClient = makeAdminClient(supabaseUrl, serviceRoleKey);
 
-    // 1. Ensure all target seats (including CO_YELLOW_ZONE, CO_LIU, ASP_PROTOCOL_TRAFFIC, CO_CRIME) exist
+    // 1. Ensure all target seats (including CO_PARISAR_2, CO_YELLOW_ZONE, CO_LIU, ASP_PROTOCOL_TRAFFIC, CO_CRIME) exist
     const { data: existingSeatsData, error: fetchSeatsErr } = await adminClient
       .from('seats')
-      .select('id, seat_code, cug_number, user_id');
+      .select('id, seat_code, title_en, current_officer_name, current_officer_mobile, cug_number, user_id');
 
     if (fetchSeatsErr) {
       return NextResponse.json(
@@ -228,19 +263,29 @@ export async function POST() {
     );
 
     const seatsToInsert = [
-      ...GAZETTED_OFFICER_SEEDS.map((s) => ({
+      ...GAZETTED_OFFICER_SEEDS.filter((s) => {
+        if (existingSeatCodes.has(s.seatCode.toUpperCase())) return false;
+        const altFound = (s.alternateLookupCodes ?? []).some((code) =>
+          existingSeatCodes.has(code.toUpperCase())
+        );
+        return !altFound;
+      }).map((s) => ({
         seat_code: s.seatCode,
         title_en: s.titleEn,
         title_hi: s.titleHi,
         authority_level: s.authorityLevel,
       })),
-      {
-        seat_code: 'CO_CRIME',
-        title_en: 'CO Crime',
-        title_hi: 'क्षेत्राधिकारी अपराध',
-        authority_level: 2 as AuthorityLevel,
-      },
-    ].filter((s) => !existingSeatCodes.has(s.seat_code.toUpperCase()));
+      ...(existingSeatCodes.has('CO_CRIME')
+        ? []
+        : [
+            {
+              seat_code: 'CO_CRIME',
+              title_en: 'CO Crime',
+              title_hi: 'क्षेत्राधिकारी अपराध',
+              authority_level: 2 as AuthorityLevel,
+            },
+          ]),
+    ];
 
     if (seatsToInsert.length > 0) {
       const { error: insertSeatsErr } = await adminClient
@@ -258,11 +303,11 @@ export async function POST() {
       await Promise.all([
         adminClient
           .from('seats')
-          .select('id, seat_code, cug_number, user_id'),
+          .select('id, seat_code, title_en, current_officer_name, current_officer_mobile, cug_number, user_id'),
         adminClient.from('ranks').select('id, code, is_active'),
         adminClient
           .from('profiles')
-          .select('id, pno_number, cug_number, seat_id, rank_id'),
+          .select('id, pno_number, full_name, mobile, cug_number, seat_id, rank_id'),
         buildAuthEmailLookup(adminClient),
       ]);
 
@@ -273,16 +318,18 @@ export async function POST() {
       );
     }
 
-    const seatByCode = new Map<
-      string,
-      { id: string; seat_code: string; cug_number: string | null; user_id: string | null }
-    >();
-    for (const s of (allSeatsRes.data ?? []) as Array<{
+    interface SeatLookupRow {
       id: string;
       seat_code: string;
+      title_en: string;
+      current_officer_name: string | null;
+      current_officer_mobile: string | null;
       cug_number: string | null;
       user_id: string | null;
-    }>) {
+    }
+
+    const seatByCode = new Map<string, SeatLookupRow>();
+    for (const s of (allSeatsRes.data ?? []) as SeatLookupRow[]) {
       seatByCode.set(s.seat_code.toUpperCase(), s);
     }
 
@@ -298,6 +345,8 @@ export async function POST() {
     const existingProfiles = (profilesRes.data ?? []) as Array<{
       id: string;
       pno_number: string | null;
+      full_name: string;
+      mobile: string | null;
       cug_number: string | null;
       seat_id: string | null;
       rank_id: string | null;
@@ -309,7 +358,12 @@ export async function POST() {
     const failed: Array<{ seat_code: string; error: string }> = [];
 
     for (const entry of GAZETTED_OFFICER_SEEDS) {
-      const primarySeat = seatByCode.get(entry.seatCode.toUpperCase());
+      const primarySeat =
+        seatByCode.get(entry.seatCode.toUpperCase()) ??
+        (entry.alternateLookupCodes ?? [])
+          .map((code) => seatByCode.get(code.toUpperCase()))
+          .find(Boolean);
+
       if (!primarySeat) {
         failed.push({
           seat_code: entry.seatCode,
@@ -318,9 +372,32 @@ export async function POST() {
         continue;
       }
 
-      const authEmail = `${entry.seatCode.toLowerCase()}@seat.ayodhyapolice.in`;
-      let authUserId = authEmailMap.get(authEmail) ?? null;
+      const resolvedSeatCode = primarySeat.seat_code;
+      const authEmail = `${resolvedSeatCode.toLowerCase()}@seat.ayodhyapolice.in`;
+
+      // Do not overwrite customized seat holder if already assigned to a distinct customized profile
+      const existingHolderProfile = primarySeat.user_id
+        ? existingProfiles.find((p) => p.id === primarySeat.user_id)
+        : undefined;
+      const isHolderPlaceholder =
+        existingHolderProfile &&
+        (existingHolderProfile.pno_number ?? '').toUpperCase() ===
+          resolvedSeatCode.toUpperCase();
+
+      let authUserId: string | null = null;
+      if (
+        existingHolderProfile &&
+        !isHolderPlaceholder &&
+        existingHolderProfile.id !== authEmailMap.get(authEmail)
+      ) {
+        authUserId = existingHolderProfile.id;
+      } else {
+        authUserId = authEmailMap.get(authEmail) ?? null;
+      }
+
       let wasCreated = false;
+      const defaultDisplayName =
+        entry.officerName ?? primarySeat.current_officer_name ?? primarySeat.title_en;
 
       if (!authUserId) {
         const { data: createdAuth, error: createErr } =
@@ -329,15 +406,16 @@ export async function POST() {
             password: DEFAULT_TEMP_PASSWORD,
             email_confirm: true,
             user_metadata: {
-              full_name: entry.officerName,
-              seat_code: entry.seatCode,
+              full_name: defaultDisplayName,
+              seat_code: resolvedSeatCode,
+              mobile: entry.mobile,
               force_password_change: true,
             },
           });
 
         if (createErr || !createdAuth.user) {
           failed.push({
-            seat_code: entry.seatCode,
+            seat_code: resolvedSeatCode,
             error: createErr?.message || 'Failed to create auth user.',
           });
           continue;
@@ -348,24 +426,38 @@ export async function POST() {
         wasCreated = true;
       }
 
-      // Unlink any old holder currently assigned to this seat
+      const currentOwnProfile = existingProfiles.find((p) => p.id === authUserId);
+
+      // Unlink any old placeholder holder currently pointing to this seat
       await adminClient
         .from('profiles')
         .update({ seat_id: null })
         .eq('seat_id', primarySeat.id)
         .neq('id', authUserId);
 
-      // Carry seat's official CUG cleanly onto the officer profile if unused or held by placeholder
-      let cugToAssign: string | null = primarySeat.cug_number?.trim() || null;
+      // Official CUG fallback without overwriting existing custom values
+      const seatMobileToSet =
+        primarySeat.current_officer_mobile?.trim() || entry.mobile || null;
+      const seatCugToSet =
+        primarySeat.cug_number?.trim() || entry.mobile || null;
+      const seatOfficerNameToSet =
+        primarySeat.current_officer_name?.trim() || entry.officerName || null;
+
+      const profileMobileToSet =
+        currentOwnProfile?.mobile?.trim() || seatMobileToSet || null;
+
+      let cugToAssign: string | null =
+        currentOwnProfile?.cug_number?.trim() || seatCugToSet || null;
+
       if (cugToAssign) {
         const cugOwner = existingProfiles.find(
           (p) => p.cug_number === cugToAssign && p.id !== authUserId
         );
         if (cugOwner) {
-          const isPlaceholder =
+          const isOwnerPlaceholder =
             (cugOwner.pno_number ?? '').toUpperCase() ===
-              entry.seatCode.toUpperCase() || cugOwner.seat_id === primarySeat.id;
-          if (isPlaceholder) {
+              resolvedSeatCode.toUpperCase() || cugOwner.seat_id === primarySeat.id;
+          if (isOwnerPlaceholder) {
             await adminClient
               .from('profiles')
               .update({ cug_number: null, seat_id: null })
@@ -374,6 +466,17 @@ export async function POST() {
           } else {
             cugToAssign = null;
           }
+        }
+      }
+
+      // Check seats.cug_number uniqueness too before writing
+      let safeSeatCug: string | null = seatCugToSet;
+      if (safeSeatCug) {
+        const otherSeatWithCug = Array.from(seatByCode.values()).find(
+          (s) => s.id !== primarySeat.id && s.cug_number === safeSeatCug
+        );
+        if (otherSeatWithCug) {
+          safeSeatCug = primarySeat.cug_number?.trim() || null;
         }
       }
 
@@ -386,16 +489,20 @@ export async function POST() {
         }
       }
 
-      const currentOwnProfile = existingProfiles.find((p) => p.id === authUserId);
+      const profileFullNameToSet =
+        currentOwnProfile?.full_name?.trim() ||
+        seatOfficerNameToSet ||
+        primarySeat.title_en;
 
       const { error: upsertErr } = await adminClient.from('profiles').upsert(
         {
           id: authUserId,
-          pno_number: null,
-          full_name: entry.officerName,
+          pno_number: currentOwnProfile?.pno_number ?? null,
+          full_name: profileFullNameToSet,
           role: 'AUTHORITY',
-          seat_id: primarySeat.id,
-          cug_number: cugToAssign ?? currentOwnProfile?.cug_number ?? null,
+          seat_id: currentOwnProfile?.seat_id || primarySeat.id,
+          mobile: profileMobileToSet,
+          cug_number: cugToAssign,
           rank_id: matchedRankId ?? currentOwnProfile?.rank_id ?? null,
           is_active: true,
         },
@@ -407,7 +514,10 @@ export async function POST() {
           await adminClient.auth.admin.deleteUser(authUserId);
           authEmailMap.delete(authEmail);
         }
-        if (upsertErr.message.includes('pno_number') && upsertErr.message.toLowerCase().includes('null')) {
+        if (
+          upsertErr.message.includes('pno_number') &&
+          upsertErr.message.toLowerCase().includes('null')
+        ) {
           return NextResponse.json(
             {
               error:
@@ -417,24 +527,25 @@ export async function POST() {
           );
         }
         failed.push({
-          seat_code: entry.seatCode,
+          seat_code: resolvedSeatCode,
           error: upsertErr.message,
         });
         continue;
       }
 
-      // Link primary seat
       const { error: seatUpdErr } = await adminClient
         .from('seats')
         .update({
-          current_officer_name: entry.officerName,
+          current_officer_name: seatOfficerNameToSet,
+          current_officer_mobile: seatMobileToSet,
+          cug_number: safeSeatCug,
           user_id: authUserId,
         })
         .eq('id', primarySeat.id);
 
       if (seatUpdErr) {
         failed.push({
-          seat_code: entry.seatCode,
+          seat_code: resolvedSeatCode,
           error: seatUpdErr.message,
         });
         continue;
@@ -442,15 +553,17 @@ export async function POST() {
 
       linkedSeatsCount += 1;
 
-      // Also link secondary seat codes if present (e.g. CO_CRIME for CO_OFFICE)
       for (const extraCode of entry.alsoLinkSeatCodes ?? []) {
         const extraSeat = seatByCode.get(extraCode.toUpperCase());
         if (extraSeat) {
           const { error: extraErr } = await adminClient
             .from('seats')
             .update({
-              current_officer_name: entry.officerName,
-              user_id: authUserId,
+              current_officer_name:
+                extraSeat.current_officer_name?.trim() || seatOfficerNameToSet,
+              current_officer_mobile:
+                extraSeat.current_officer_mobile?.trim() || seatMobileToSet,
+              user_id: extraSeat.user_id || authUserId,
             })
             .eq('id', extraSeat.id);
 

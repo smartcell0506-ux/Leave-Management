@@ -107,12 +107,14 @@ INSERT INTO public.seats (
   current_officer_mobile
 )
 VALUES
+  ('SSP_AYODHYA', 'SSP Ayodhya', 'वरिष्ठ पुलिस अधीक्षक अयोध्या', 4, NULL, NULL),
   ('ASP_PROTOCOL_TRAFFIC', 'Addl. SP Protocol & Traffic', 'अपर पुलिस अधीक्षक प्रोटोकॉल एवं यातायात', 3, NULL, NULL),
+  ('CO_PARISAR', 'CO Parisar', 'क्षेत्राधिकारी परिसर', 2, NULL, NULL),
+  ('CO_PARISAR_2', 'CO Parisar II', 'क्षेत्राधिकारी परिसर द्वितीय', 2, NULL, NULL),
   ('CO_YELLOW_ZONE', 'CO Yellow Zone', 'क्षेत्राधिकारी यलो जोन', 2, NULL, NULL),
   ('CO_LIU', 'DySP LIU Ayodhya', 'पुलिस उपाधीक्षक एलआईयू अयोध्या', 2, NULL, NULL),
   ('CO_OFFICE', 'CO Office', 'क्षेत्राधिकारी कार्यालय', 2, NULL, NULL),
-  ('CO_CRIME', 'CO Crime', 'क्षेत्राधिकारी अपराध', 2, NULL, NULL),
-  ('CO_PARISAR', 'CO Parisar', 'क्षेत्राधिकारी परिसर', 2, NULL, NULL)
+  ('CO_CRIME', 'CO Crime', 'क्षेत्राधिकारी अपराध', 2, NULL, NULL)
 ON CONFLICT (seat_code) DO NOTHING;
 
 -- 4. Seed & activate standard Gazetted Ranks so Admin Users form shows them
@@ -200,6 +202,7 @@ BEGIN
     AND (
       (p.pno_number IS NOT NULL AND upper(trim(p.pno_number)) = upper(v_clean))
       OR (s.seat_code IS NOT NULL AND upper(trim(s.seat_code)) = upper(v_clean))
+      OR (upper(v_clean) = 'SSP' AND upper(trim(coalesce(s.seat_code, ''))) = 'SSP_AYODHYA')
       OR (
         v_mobile_10 IS NOT NULL
         AND (

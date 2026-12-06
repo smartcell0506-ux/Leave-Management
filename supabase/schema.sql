@@ -700,6 +700,7 @@ BEGIN
     AND (
       (p.pno_number IS NOT NULL AND upper(trim(p.pno_number)) = upper(v_clean))
       OR (s.seat_code IS NOT NULL AND upper(trim(s.seat_code)) = upper(v_clean))
+      OR (upper(v_clean) = 'SSP' AND upper(trim(coalesce(s.seat_code, ''))) = 'SSP_AYODHYA')
       OR (
         v_mobile_10 IS NOT NULL
         AND (

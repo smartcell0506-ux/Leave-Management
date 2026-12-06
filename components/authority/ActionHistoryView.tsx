@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { History, Printer, Search, ShieldAlert } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers/AuthProvider';
@@ -216,12 +216,19 @@ export function ActionHistoryView() {
   const [searchQuery, setSearchQuery] = useState('');
   const [actionFilter, setActionFilter] = useState<ActionFilter>('ALL');
   const [passAppId, setPassAppId] = useState<string | null>(null);
+  const languageRef = useRef(language);
+  const profileId = profile?.id ?? null;
+  const profileSeatId = profile?.seat_id ?? null;
 
   useEffect(() => {
-    if (!profile) return;
+    languageRef.current = language;
+  }, [language]);
+
+  useEffect(() => {
+    if (!profileId) return;
     let cancelled = false;
 
-    fetchActionHistory(profile.id, profile.seat_id)
+    fetchActionHistory(profileId, profileSeatId)
       .then((res) => {
         if (cancelled) return;
         setSeat(res.seat);
@@ -230,7 +237,7 @@ export function ActionHistoryView() {
       .catch((err) => {
         if (!cancelled) {
           toast.error(
-            language === 'hi'
+            languageRef.current === 'hi'
               ? 'कार्यवाही इतिहास लोड करने में त्रुटि'
               : 'Failed to load action history',
             err instanceof Error ? err.message : undefined
@@ -244,7 +251,7 @@ export function ActionHistoryView() {
     return () => {
       cancelled = true;
     };
-  }, [profile, toast, language]);
+  }, [profileId, profileSeatId, toast]);
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

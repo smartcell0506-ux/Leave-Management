@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BellRing,
@@ -189,16 +189,18 @@ async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
   const seats = (seatsRes.data ?? []) as Seat[];
 
   const applicantIds = Array.from(new Set(applications.map((a) => a.applicant_id)));
-  const appIds = applications.map((a) => a.id);
+  const pendingAppIds = applications
+    .filter((a) => a.status === 'PENDING')
+    .map((a) => a.id);
 
   const profileChunks: string[][] = [];
   for (let i = 0; i < applicantIds.length; i += 400) {
     profileChunks.push(applicantIds.slice(i, i + 400));
   }
 
-  const logChunks: string[][] = [];
-  for (let i = 0; i < appIds.length; i += 400) {
-    logChunks.push(appIds.slice(i, i + 400));
+  const reminderLogChunks: string[][] = [];
+  for (let i = 0; i < pendingAppIds.length; i += 400) {
+    reminderLogChunks.push(pendingAppIds.slice(i, i + 400));
   }
 
   const [profileChunkResults, logChunkResults] = await Promise.all([
@@ -211,10 +213,11 @@ async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
       )
     ),
     Promise.all(
-      logChunks.map((chunk) =>
+      reminderLogChunks.map((chunk) =>
         supabase
           .from('approval_logs')
           .select('*')
+          .eq('action', 'REMINDER_SENT')
           .in('application_id', chunk)
           .order('created_at', { ascending: true })
       )
@@ -294,6 +297,12 @@ export function MasterLeaveTrackerView() {
 
   // Journey Modal, Reminder & Duty Recall state
   const [journeyApp, setJourneyApp] = useState<LeaveApplication | null>(null);
+  const [loadedJourneyLogs, setLoadedJourneyLogs] = useState<Record<string, ApprovalLog[]>>({});
+  const [journeyFetchError, setJourneyFetchError] = useState<{
+    appId: string;
+    message: string;
+  } | null>(null);
+  const loadedJourneyIdsRef = useRef<Set<string>>(new Set());
   const [remindingAppId, setRemindingAppId] = useState<string | null>(null);
   const [recallTarget, setRecallTarget] = useState<LeaveApplication | null>(null);
   const [recallGdNo, setRecallGdNo] = useState('');
@@ -310,6 +319,9 @@ export function MasterLeaveTrackerView() {
   const loadData = useCallback(async () => {
     try {
       const nextData = await fetchMasterLeaveData();
+      loadedJourneyIdsRef.current.clear();
+      setLoadedJourneyLogs({});
+      setJourneyFetchError(null);
       setData(nextData);
       setNowMs(Date.now());
     } catch (err) {
@@ -347,6 +359,49 @@ export function MasterLeaveTrackerView() {
       cancelled = true;
     };
   }, [toast]);
+
+  const journeyAppId = journeyApp?.id ?? null;
+
+  useEffect(() => {
+    const loadedIds = loadedJourneyIdsRef.current;
+    if (!journeyAppId || loadedIds.has(journeyAppId)) return;
+    let cancelled = false;
+    let completed = false;
+    loadedIds.add(journeyAppId);
+
+    const supabase = createClient();
+    void supabase
+      .from('approval_logs')
+      .select('*')
+      .eq('application_id', journeyAppId)
+      .order('created_at', { ascending: true })
+      .then(({ data: rows, error }) => {
+        if (cancelled) return;
+        if (error) {
+          loadedIds.delete(journeyAppId);
+          setJourneyFetchError({
+            appId: journeyAppId,
+            message: error.message || 'Unable to load journey logs.',
+          });
+          return;
+        }
+        completed = true;
+        setJourneyFetchError((prev) =>
+          prev?.appId === journeyAppId ? null : prev
+        );
+        setLoadedJourneyLogs((prev) => ({
+          ...prev,
+          [journeyAppId]: (rows ?? []) as ApprovalLog[],
+        }));
+      });
+
+    return () => {
+      cancelled = true;
+      if (!completed) {
+        loadedIds.delete(journeyAppId);
+      }
+    };
+  }, [journeyAppId]);
 
   const summary = useMemo(() => {
     const apps = data?.applications ?? [];
@@ -504,6 +559,13 @@ export function MasterLeaveTrackerView() {
               ...prev.logsByApp,
               [app.id]: [...prevLogs, savedLog],
             },
+          };
+        });
+        setLoadedJourneyLogs((prev) => {
+          if (!prev[app.id]) return prev;
+          return {
+            ...prev,
+            [app.id]: [...prev[app.id], savedLog],
           };
         });
       }
@@ -1193,7 +1255,11 @@ export function MasterLeaveTrackerView() {
                 : null;
               const unit = data.unitsById[journeyApp.unit_id] ?? null;
               const routing = data.routingByUnitId[journeyApp.unit_id] ?? null;
-              const logs = data.logsByApp[journeyApp.id] ?? [];
+              const fetchedLogs = loadedJourneyLogs[journeyApp.id];
+              const isJourneyLoading =
+                fetchedLogs === undefined &&
+                journeyFetchError?.appId !== journeyApp.id;
+              const logs = fetchedLogs ?? data.logsByApp[journeyApp.id] ?? [];
 
               return (
                 <>
@@ -1229,7 +1295,16 @@ export function MasterLeaveTrackerView() {
                       <span>Complete Approval & Reminder Audit Trail</span>
                     </h3>
 
-                    {logs.length === 0 ? (
+                    {isJourneyLoading ? (
+                      <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F2744]" />
+                        <span>Loading approval & follow-up trail...</span>
+                      </div>
+                    ) : journeyFetchError?.appId === journeyApp.id ? (
+                      <p className="mt-3 text-xs text-red-600">
+                        {journeyFetchError.message}
+                      </p>
+                    ) : logs.length === 0 ? (
                       <p className="mt-3 text-xs text-slate-500">
                         No seat actions or reminders logged yet. Currently waiting at{' '}
                         <strong>

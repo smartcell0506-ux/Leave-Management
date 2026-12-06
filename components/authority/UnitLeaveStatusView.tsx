@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   CalendarDays,
@@ -273,12 +273,19 @@ export function UnitLeaveStatusView() {
   const [searchQuery, setSearchQuery] = useState('');
   const [passAppId, setPassAppId] = useState<string | null>(null);
   const [detailApp, setDetailApp] = useState<LeaveApplication | null>(null);
+  const languageRef = useRef(language);
+  const profileId = profile?.id ?? null;
+  const profileSeatId = profile?.seat_id ?? null;
 
   useEffect(() => {
-    if (!profile) return;
+    languageRef.current = language;
+  }, [language]);
+
+  useEffect(() => {
+    if (!profileId) return;
     let cancelled = false;
 
-    fetchUnitLeaveStatusData(profile.id, profile.seat_id)
+    fetchUnitLeaveStatusData(profileId, profileSeatId)
       .then((res) => {
         if (cancelled) return;
         setSeat(res.seat);
@@ -294,7 +301,7 @@ export function UnitLeaveStatusView() {
       .catch((err) => {
         if (!cancelled) {
           toast.error(
-            language === 'hi'
+            languageRef.current === 'hi'
               ? 'इकाई अवकाश स्थिति लोड करने में त्रुटि'
               : 'Failed to load unit leave status',
             err instanceof Error ? err.message : undefined
@@ -308,7 +315,7 @@ export function UnitLeaveStatusView() {
     return () => {
       cancelled = true;
     };
-  }, [profile, toast, language]);
+  }, [profileId, profileSeatId, toast]);
 
   const counts = useMemo(() => {
     const unitScoped =

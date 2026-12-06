@@ -16,8 +16,10 @@ import { useLanguage } from '@/components/providers/LanguageProvider';
 interface HeaderAlertItem {
   id: string;
   severity: 'critical' | 'warning' | 'info';
-  title: string;
-  detail: string;
+  titleEn: string;
+  titleHi: string;
+  detailEn: string;
+  detailHi: string;
   href: string;
 }
 
@@ -25,8 +27,7 @@ async function loadRoleAlerts(
   userId: string,
   role: string,
   unitId: string | null,
-  seatId: string | null,
-  lang: 'en' | 'hi'
+  seatId: string | null
 ): Promise<HeaderAlertItem[]> {
   const supabase = createClient();
   const alerts: HeaderAlertItem[] = [];
@@ -66,14 +67,10 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'admin-overstay',
         severity: 'critical',
-        title:
-          lang === 'hi'
-            ? `${overstayCount} ओवरस्टे कार्मिक अलर्ट`
-            : `${overstayCount} Overstay Personnel Alert`,
-        detail:
-          lang === 'hi'
-            ? 'निर्धारित समय-सीमा से अधिक विलंबित कार्मिक'
-            : 'Personnel past return deadline requiring action',
+        titleEn: `${overstayCount} Overstay Personnel Alert`,
+        titleHi: `${overstayCount} ओवरस्टे कार्मिक अलर्ट`,
+        detailEn: 'Personnel past return deadline requiring action',
+        detailHi: 'निर्धारित समय-सीमा से अधिक विलंबित कार्मिक',
         href: '/admin/master-leaves',
       });
     }
@@ -81,14 +78,10 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'admin-overdue',
         severity: 'warning',
-        title:
-          lang === 'hi'
-            ? `${overdueCount} फ़ाइलें >24 घंटे से लंबित`
-            : `${overdueCount} File(s) Pending > 24h`,
-        detail:
-          lang === 'hi'
-            ? 'मास्टर कंट्रोल रूम से रिमाइंडर भेजें'
-            : 'Review & send officer reminder in Control Room',
+        titleEn: `${overdueCount} File(s) Pending > 24h`,
+        titleHi: `${overdueCount} फ़ाइलें >24 घंटे से लंबित`,
+        detailEn: 'Review & send officer reminder in Control Room',
+        detailHi: 'मास्टर कंट्रोल रूम से रिमाइंडर भेजें',
         href: '/admin/master-leaves',
       });
     }
@@ -96,14 +89,10 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'admin-transfer-force',
         severity: 'info',
-        title:
-          lang === 'hi'
-            ? `${pendingTransfers} स्थानान्तरण · ${openReports} फोर्स · ${openPwdTickets} पासवर्ड अनुरोध`
-            : `${pendingTransfers} Transfer · ${openReports} Force · ${openPwdTickets} Password Ticket(s)`,
-        detail:
-          lang === 'hi'
-            ? 'ट्रांसफर रवानगी, बल विसंगति व पासवर्ड रीसेट अनुरोध देखें'
-            : 'Pending Munshi transfers, SHO reports & password reset tickets',
+        titleEn: `${pendingTransfers} Transfer · ${openReports} Force · ${openPwdTickets} Password Ticket(s)`,
+        titleHi: `${pendingTransfers} स्थानान्तरण · ${openReports} फोर्स · ${openPwdTickets} पासवर्ड अनुरोध`,
+        detailEn: 'Pending Munshi transfers, SHO reports & password reset tickets',
+        detailHi: 'ट्रांसफर रवानगी, बल विसंगति व पासवर्ड रीसेट अनुरोध देखें',
         href: '/admin/transfer-requests',
       });
     }
@@ -149,16 +138,20 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'auth-pending',
         severity: over24 > 0 ? 'critical' : over12 > 0 ? 'warning' : 'info',
-        title:
-          lang === 'hi'
-            ? `${rows.length} लंबित अवकाश आवेदन`
-            : `${rows.length} Pending Leave Approval(s)`,
-        detail:
+        titleEn: `${rows.length} Pending Leave Approval(s)`,
+        titleHi: `${rows.length} लंबित अवकाश आवेदन`,
+        detailEn:
           over24 > 0
             ? `${over24} critical (>24h) awaiting your action`
             : over12 > 0
               ? `${over12} approaching 24h SLA`
               : 'Waiting at your authority seat(s)',
+        detailHi:
+          over24 > 0
+            ? `${over24} अति आवश्यक (>24 घंटे) कार्यवाही हेतु लंबित`
+            : over12 > 0
+              ? `${over12} आवेदन 24 घंटे की सीमा के निकट`
+              : 'आपकी सीट पर निर्णय हेतु प्रतीक्षारत',
         href: '/authority/pending',
       });
     }
@@ -175,14 +168,10 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'auth-reminders',
         severity: 'warning',
-        title:
-          lang === 'hi'
-            ? `${reminderCount} अनुवर्ती रिमाइंडर`
-            : `${reminderCount} Follow-Up Reminder(s)`,
-        detail:
-          lang === 'hi'
-            ? 'सुपर एडमिन द्वारा भेजे गए रिमाइंडर'
-            : 'Reminders logged on pending applications',
+        titleEn: `${reminderCount} Follow-Up Reminder(s)`,
+        titleHi: `${reminderCount} अनुवर्ती रिमाइंडर`,
+        detailEn: 'Reminders logged on pending applications',
+        detailHi: 'सुपर एडमिन द्वारा भेजे गए रिमाइंडर',
         href: '/authority/pending',
       });
     }
@@ -211,14 +200,10 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'munshi-overstay',
         severity: 'critical',
-        title:
-          lang === 'hi'
-            ? `${overstay} ओवरस्टे कार्मिक`
-            : `${overstay} Overstay Alert(s)`,
-        detail:
-          lang === 'hi'
-            ? 'आमद समय-सीमा पार हो चुकी है'
-            : 'Unit personnel past return deadline',
+        titleEn: `${overstay} Overstay Alert(s)`,
+        titleHi: `${overstay} ओवरस्टे कार्मिक`,
+        detailEn: 'Unit personnel past return deadline',
+        detailHi: 'आमद समय-सीमा पार हो चुकी है',
         href: '/munshi/gd-desk',
       });
     }
@@ -226,14 +211,10 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'munshi-dep',
         severity: 'info',
-        title:
-          lang === 'hi'
-            ? `${readyDep} रवानगी हेतु स्वीकृत`
-            : `${readyDep} Ready for GD Departure`,
-        detail:
-          lang === 'hi'
-            ? 'जीडी रवानगी दर्ज करने हेतु लंबित'
-            : 'Approved leaves awaiting GD Departure entry',
+        titleEn: `${readyDep} Ready for GD Departure`,
+        titleHi: `${readyDep} रवानगी हेतु स्वीकृत`,
+        detailEn: 'Approved leaves awaiting GD Departure entry',
+        detailHi: 'जीडी रवानगी दर्ज करने हेतु लंबित',
         href: '/munshi/gd-desk',
       });
     }
@@ -258,11 +239,10 @@ async function loadRoleAlerts(
           row.status === 'OVERSTAY' || row.status === 'REJECTED'
             ? 'warning'
             : 'info',
-        title: `${row.leave_type} (${row.start_date}) — ${row.status}`,
-        detail:
-          lang === 'hi'
-            ? 'अवकाश इतिहास में विवरण देखें'
-            : 'View details in My Leave History',
+        titleEn: `${row.leave_type} (${row.start_date}) — ${row.status}`,
+        titleHi: `${row.leave_type} (${row.start_date}) — ${row.status}`,
+        detailEn: 'View details in My Leave History',
+        detailHi: 'अवकाश इतिहास में विवरण देखें',
         href: '/applicant/history',
       });
     }
@@ -279,16 +259,21 @@ export function HeaderNotifications() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
+  const profileId = profile?.id ?? null;
+  const profileActive = Boolean(profile?.is_active);
+  const profileRole = profile?.role ?? null;
+  const profileUnitId = profile?.unit_id ?? null;
+  const profileSeatId = profile?.seat_id ?? null;
+
   const refreshAlerts = useCallback(async () => {
-    if (!profile || !profile.is_active) return;
+    if (!profileId || !profileActive || !profileRole) return;
     setIsRefreshing(true);
     try {
       const next = await loadRoleAlerts(
-        profile.id,
-        profile.role,
-        profile.unit_id,
-        profile.seat_id,
-        language
+        profileId,
+        profileRole,
+        profileUnitId,
+        profileSeatId
       );
       setAlerts(next);
     } catch {
@@ -296,17 +281,16 @@ export function HeaderNotifications() {
     } finally {
       setIsRefreshing(false);
     }
-  }, [profile, language]);
+  }, [profileId, profileActive, profileRole, profileUnitId, profileSeatId]);
 
   useEffect(() => {
-    if (!profile || !profile.is_active) return;
+    if (!profileId || !profileActive || !profileRole) return;
     let cancelled = false;
     loadRoleAlerts(
-      profile.id,
-      profile.role,
-      profile.unit_id,
-      profile.seat_id,
-      language
+      profileId,
+      profileRole,
+      profileUnitId,
+      profileSeatId
     )
       .then((next) => {
         if (!cancelled) setAlerts(next);
@@ -317,7 +301,7 @@ export function HeaderNotifications() {
     return () => {
       cancelled = true;
     };
-  }, [profile, language]);
+  }, [profileId, profileActive, profileRole, profileUnitId, profileSeatId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -391,6 +375,7 @@ export function HeaderNotifications() {
                 <li key={item.id}>
                   <Link
                     href={item.href}
+                    prefetch={false}
                     onClick={() => setIsOpen(false)}
                     className="flex items-start gap-2.5 px-4 py-3 transition-colors hover:bg-slate-50"
                   >
@@ -403,10 +388,10 @@ export function HeaderNotifications() {
                     )}
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-slate-900">
-                        {item.title}
+                        {language === 'hi' ? item.titleHi : item.titleEn}
                       </p>
                       <p className="mt-0.5 text-[11px] text-slate-500">
-                        {item.detail}
+                        {language === 'hi' ? item.detailHi : item.detailEn}
                       </p>
                     </div>
                   </Link>

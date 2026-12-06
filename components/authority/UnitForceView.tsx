@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -240,23 +240,31 @@ export function UnitForceView() {
   const [pnoOrName, setPnoOrName] = useState('');
   const [details, setDetails] = useState('');
   const [isSubmittingReport, setIsSubmittingReport] = useState(false);
+  const languageRef = useRef(language);
+  const profileId = profile?.id ?? null;
+  const profileUnitId = profile?.unit_id ?? null;
+  const profileSeatId = profile?.seat_id ?? null;
 
   useEffect(() => {
-    if (!profile) return;
+    languageRef.current = language;
+  }, [language]);
+
+  useEffect(() => {
+    if (!profileId) return;
     let cancelled = false;
 
-    resolveLevel1Units(profile.id, profile.unit_id, profile.seat_id)
+    resolveLevel1Units(profileId, profileUnitId, profileSeatId)
       .then((list) => {
         if (cancelled) return;
         setUnits(list);
         const preferred =
-          list.find((u) => u.id === profile.unit_id)?.id ?? list[0]?.id ?? '';
+          list.find((u) => u.id === profileUnitId)?.id ?? list[0]?.id ?? '';
         setSelectedUnitId(preferred);
       })
       .catch((err) => {
         if (!cancelled) {
           toast.error(
-            language === 'hi'
+            languageRef.current === 'hi'
               ? 'यूनिट विवरण लोड करने में त्रुटि'
               : 'Failed to load assigned unit',
             err instanceof Error ? err.message : undefined
@@ -270,7 +278,7 @@ export function UnitForceView() {
     return () => {
       cancelled = true;
     };
-  }, [profile, toast, language]);
+  }, [profileId, profileUnitId, profileSeatId, toast]);
 
   const loadUnitForce = useCallback(
     async (unitId: string) => {
@@ -284,7 +292,7 @@ export function UnitForceView() {
         setReports(res.reports);
       } catch (err) {
         toast.error(
-          language === 'hi'
+          languageRef.current === 'hi'
             ? 'यूनिट फोर्स सूची लोड करने में त्रुटि'
             : 'Failed to load unit force directory',
           err instanceof Error ? err.message : undefined
@@ -293,7 +301,7 @@ export function UnitForceView() {
         setIsLoadingForce(false);
       }
     },
-    [toast, language]
+    [toast]
   );
 
   useEffect(() => {
@@ -311,7 +319,7 @@ export function UnitForceView() {
       .catch((err) => {
         if (!cancelled) {
           toast.error(
-            language === 'hi'
+            languageRef.current === 'hi'
               ? 'यूनिट फोर्स सूची लोड करने में त्रुटि'
               : 'Failed to load unit force directory',
             err instanceof Error ? err.message : undefined
@@ -325,7 +333,7 @@ export function UnitForceView() {
     return () => {
       cancelled = true;
     };
-  }, [selectedUnitId, toast, language]);
+  }, [selectedUnitId, toast]);
 
   const ranksById = useMemo(() => {
     const map: Record<string, RankSnippet> = {};

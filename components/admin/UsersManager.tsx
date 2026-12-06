@@ -23,7 +23,6 @@ import {
   Users,
   UserX,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { createClient } from '@/lib/supabase/client';
 import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useLanguage } from '@/components/providers/LanguageProvider';
@@ -36,6 +35,7 @@ import {
 } from '@/components/ui/SearchableSelect';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import type {
+  Profile,
   ProfileWithDetails,
   Rank,
   Seat,
@@ -152,28 +152,14 @@ async function syncSeatHolderOnProfileChange(
 
 async function fetchAllProfiles(
   supabase: ReturnType<typeof createClient>
-): Promise<ProfileWithDetails[]> {
-  const rows = await fetchAllRange<Record<string, unknown>>((from, to) =>
+): Promise<Profile[]> {
+  return fetchAllRange<Profile>((from, to) =>
     supabase
       .from('profiles')
-      .select(
-        `
-        *,
-        rank:ranks (id, name_en, name_hi, code),
-        unit:units (id, name_en, name_hi, unit_type),
-        seat:seats (id, seat_code, title_en, title_hi, authority_level)
-      `
-      )
+      .select('*')
       .order('created_at', { ascending: false })
       .range(from, to)
   );
-
-  return rows.map((row) => ({
-    ...row,
-    rank: Array.isArray(row.rank) ? row.rank[0] ?? null : row.rank ?? null,
-    unit: Array.isArray(row.unit) ? row.unit[0] ?? null : row.unit ?? null,
-    seat: Array.isArray(row.seat) ? row.seat[0] ?? null : row.seat ?? null,
-  })) as ProfileWithDetails[];
 }
 
 async function fetchPersonnelDirectory(): Promise<{
@@ -183,18 +169,16 @@ async function fetchPersonnelDirectory(): Promise<{
   seats: Seat[];
 }> {
   const supabase = createClient();
-  const [normalizedProfiles, ranksRes, unitsRes, seatsRes] = await Promise.all([
+  const [rawProfiles, ranksRes, unitsRes, seatsRes] = await Promise.all([
     fetchAllProfiles(supabase),
     supabase
       .from('ranks')
       .select('*')
-      .eq('is_active', true)
       .order('is_gazetted', { ascending: true })
       .order('created_at', { ascending: true }),
     supabase
       .from('units')
       .select('*')
-      .eq('is_active', true)
       .order('name_en', { ascending: true })
       .range(0, 999),
     supabase
@@ -208,11 +192,31 @@ async function fetchPersonnelDirectory(): Promise<{
   if (unitsRes.error) throw unitsRes.error;
   if (seatsRes.error) throw seatsRes.error;
 
+  const allRanks = (ranksRes.data ?? []) as Rank[];
+  const allUnits = (unitsRes.data ?? []) as Unit[];
+  const allSeats = (seatsRes.data ?? []) as Seat[];
+
+  const ranksById = new Map<string, Rank>();
+  allRanks.forEach((r) => ranksById.set(r.id, r));
+
+  const unitsById = new Map<string, Unit>();
+  allUnits.forEach((u) => unitsById.set(u.id, u));
+
+  const seatsById = new Map<string, Seat>();
+  allSeats.forEach((s) => seatsById.set(s.id, s));
+
+  const normalizedProfiles: ProfileWithDetails[] = rawProfiles.map((row) => ({
+    ...row,
+    rank: row.rank_id ? ranksById.get(row.rank_id) ?? null : null,
+    unit: row.unit_id ? unitsById.get(row.unit_id) ?? null : null,
+    seat: row.seat_id ? seatsById.get(row.seat_id) ?? null : null,
+  }));
+
   return {
     profiles: normalizedProfiles,
-    activeRanks: (ranksRes.data ?? []) as Rank[],
-    units: (unitsRes.data ?? []) as Unit[],
-    seats: (seatsRes.data ?? []) as Seat[],
+    activeRanks: allRanks.filter((r) => r.is_active),
+    units: allUnits.filter((u) => u.is_active),
+    seats: allSeats,
   };
 }
 
@@ -733,7 +737,8 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
     setIsImportModalOpen(true);
   }
 
-  function handleDownloadSampleTemplate() {
+  async function handleDownloadSampleTemplate() {
+    const XLSX = await import('xlsx');
     const sampleData = [
       {
         'PNO Number': '182045678',
@@ -764,6 +769,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
     setImportProgress(null);
 
     try {
+      const XLSX = await import('xlsx');
       const arrayBuffer = await file.arrayBuffer();
       const workbook = XLSX.read(arrayBuffer, { type: 'array' });
       const firstSheet = workbook.Sheets[workbook.SheetNames[0]];

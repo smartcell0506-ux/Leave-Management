@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import type { ProfileWithDetails } from '@/types/database';
@@ -34,6 +34,17 @@ export function AuthProvider({
   const [email, setEmail] = useState<string | null>(initialEmail);
   const [profile, setProfile] = useState<ProfileWithDetails | null>(initialProfile);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const profileStateRef = useRef({
+    userId: initialUserId,
+    hasProfile: Boolean(initialProfile),
+  });
+
+  useEffect(() => {
+    profileStateRef.current = {
+      userId,
+      hasProfile: Boolean(profile),
+    };
+  }, [userId, profile]);
 
   const refreshProfile = useCallback(async () => {
     if (!isSupabaseConfigured()) return;
@@ -110,9 +121,13 @@ export function AuthProvider({
       }
 
       if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
-        setUserId(session.user.id);
+        const nextUserId = session.user.id;
+        const alreadyLoaded =
+          profileStateRef.current.userId === nextUserId &&
+          profileStateRef.current.hasProfile;
+        setUserId(nextUserId);
         setEmail(session.user.email ?? null);
-        if (event === 'SIGNED_IN') {
+        if (event === 'SIGNED_IN' && !alreadyLoaded) {
           void refreshProfile();
         }
       }

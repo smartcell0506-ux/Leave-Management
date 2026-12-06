@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -425,6 +425,11 @@ export function PendingApprovalsInbox() {
   const { profile } = useAuth();
   const { language } = useLanguage();
   const toast = useToast();
+  const languageRef = useRef(language);
+
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
 
   const [data, setData] = useState<PendingInboxData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -499,14 +504,17 @@ export function PendingApprovalsInbox() {
     return () => window.clearInterval(timer);
   }, []);
 
+  const profileId = profile?.id ?? null;
+  const profileSeatId = profile?.seat_id ?? null;
+
   const reloadInbox = useCallback(async () => {
-    if (!profile) return;
+    if (!profileId) return;
     try {
-      const next = await fetchPendingInboxData(profile.id, profile.seat_id);
+      const next = await fetchPendingInboxData(profileId, profileSeatId);
       setData(next);
     } catch (err) {
       toast.error(
-        language === 'hi'
+        languageRef.current === 'hi'
           ? 'लंबित आवेदन लोड करने में त्रुटि'
           : 'Failed to load pending approvals',
         err instanceof Error ? err.message : undefined
@@ -514,20 +522,20 @@ export function PendingApprovalsInbox() {
     } finally {
       setIsLoading(false);
     }
-  }, [profile, toast, language]);
+  }, [profileId, profileSeatId, toast]);
 
   useEffect(() => {
-    if (!profile) return;
+    if (!profileId) return;
     let cancelled = false;
 
-    fetchPendingInboxData(profile.id, profile.seat_id)
+    fetchPendingInboxData(profileId, profileSeatId)
       .then((res) => {
         if (!cancelled) setData(res);
       })
       .catch((err) => {
         if (!cancelled) {
           toast.error(
-            language === 'hi'
+            languageRef.current === 'hi'
               ? 'लंबित आवेदन लोड करने में त्रुटि'
               : 'Failed to load pending approvals',
             err instanceof Error ? err.message : undefined
@@ -541,7 +549,7 @@ export function PendingApprovalsInbox() {
     return () => {
       cancelled = true;
     };
-  }, [profile, toast, language]);
+  }, [profileId, profileSeatId, toast]);
 
   function openReviewModal(app: LeaveApplication) {
     setReviewApp(app);

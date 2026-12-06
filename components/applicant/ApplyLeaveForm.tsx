@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -200,16 +200,26 @@ export function ApplyLeaveForm() {
   const [leaveAddress, setLeaveAddress] = useState('');
   const [contactMobile, setContactMobile] = useState(profile?.mobile ?? '');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const languageRef = useRef(language);
+  const profileId = profile?.id ?? null;
+  const profileRankId = profile?.rank_id ?? null;
+  const profileUnitId = profile?.unit_id ?? null;
+  const profileRole = profile?.role ?? null;
+  const profileSeatId = profile?.seat_id ?? null;
 
   useEffect(() => {
-    if (!profile) return;
+    languageRef.current = language;
+  }, [language]);
+
+  useEffect(() => {
+    if (!profileId) return;
     let cancelled = false;
 
     fetchApplicantFormContext(
-      profile.id,
-      profile.rank_id,
-      profile.unit_id,
-      profile.role === 'AUTHORITY' ? profile.seat_id : null
+      profileId,
+      profileRankId,
+      profileUnitId,
+      profileRole === 'AUTHORITY' ? profileSeatId : null
     )
       .then((res) => {
         if (cancelled) return;
@@ -230,7 +240,9 @@ export function ApplyLeaveForm() {
       .catch((err) => {
         if (!cancelled) {
           toast.error(
-            language === 'hi' ? 'डेटा लोड करने में त्रुटि' : 'Failed to load leave rules',
+            languageRef.current === 'hi'
+              ? 'डेटा लोड करने में त्रुटि'
+              : 'Failed to load leave rules',
             err instanceof Error ? err.message : undefined
           );
         }
@@ -242,7 +254,7 @@ export function ApplyLeaveForm() {
     return () => {
       cancelled = true;
     };
-  }, [profile, toast, language]);
+  }, [profileId, profileRankId, profileUnitId, profileRole, profileSeatId, toast]);
 
   const activeRule = useMemo(() => {
     if (!selectedLeaveType) return null;

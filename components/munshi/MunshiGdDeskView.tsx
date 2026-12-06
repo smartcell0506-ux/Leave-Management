@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -233,11 +233,17 @@ export function MunshiGdDeskView() {
 
   // Printable Pass Modal
   const [passAppId, setPassAppId] = useState<string | null>(null);
+  const languageRef = useRef(language);
+  const profileUnitId = profile?.unit_id ?? null;
+
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
 
   const reloadDesk = useCallback(async () => {
-    if (!profile?.unit_id) return;
+    if (!profileUnitId) return;
     try {
-      const res = await fetchMunshiDeskData(profile.unit_id);
+      const res = await fetchMunshiDeskData(profileUnitId);
       setApplications(res.applications);
       setApplicantsById(res.applicantsById);
       setRanksById(res.ranksById);
@@ -246,7 +252,7 @@ export function MunshiGdDeskView() {
       setTransferRequests(res.transferRequests);
     } catch (err) {
       toast.error(
-        language === 'hi'
+        languageRef.current === 'hi'
           ? 'जीडी डेस्क लोड करने में त्रुटि'
           : 'Failed to load GD desk',
         err instanceof Error ? err.message : undefined
@@ -254,13 +260,13 @@ export function MunshiGdDeskView() {
     } finally {
       setIsLoading(false);
     }
-  }, [profile, toast, language]);
+  }, [profileUnitId, toast]);
 
   useEffect(() => {
-    if (!profile?.unit_id) return;
+    if (!profileUnitId) return;
     let cancelled = false;
 
-    fetchMunshiDeskData(profile.unit_id)
+    fetchMunshiDeskData(profileUnitId)
       .then((res) => {
         if (cancelled) return;
         setApplications(res.applications);
@@ -273,7 +279,7 @@ export function MunshiGdDeskView() {
       .catch((err) => {
         if (!cancelled) {
           toast.error(
-            language === 'hi'
+            languageRef.current === 'hi'
               ? 'जीडी डेस्क लोड करने में त्रुटि'
               : 'Failed to load GD desk',
             err instanceof Error ? err.message : undefined
@@ -287,7 +293,7 @@ export function MunshiGdDeskView() {
     return () => {
       cancelled = true;
     };
-  }, [profile?.unit_id, toast, language]);
+  }, [profileUnitId, toast]);
 
   const outgoingTransfers = useMemo(
     () => transferRequests.filter((t) => t.from_unit_id === profile?.unit_id),

@@ -210,10 +210,6 @@ export const ROLE_DEFAULT_ROUTES: Record<UserRole, string> = {
   APPLICANT: '/applicant/apply',
 };
 
-export function getNavItemsForRole(role: UserRole): NavItem[] {
-  return NAV_ITEMS.filter((item) => item.roles.includes(role));
-}
-
 function isNavItemAllowed(
   item: NavItem,
   role: UserRole,
@@ -251,14 +247,6 @@ export function getNavItemsForProfile(
   return NAV_ITEMS.filter((item) =>
     isNavItemAllowed(item, role, authorityLevel, seatCode)
   );
-}
-
-export function isRouteAllowedForRole(pathname: string, role: UserRole): boolean {
-  const matched = NAV_ITEMS.find(
-    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
-  );
-  if (!matched) return true;
-  return matched.roles.includes(role);
 }
 
 export function isRouteAllowedForProfile(

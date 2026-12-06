@@ -18,9 +18,21 @@ interface BulkImportStaffBody {
 }
 
 interface FailedImportItem {
-  pno_number: string;
+  pno: string;
   error: string;
 }
+
+interface PreparedRow {
+  pnoNumber: string;
+  fullName: string;
+  normalizedMobile: string | null;
+  rankId: string | null;
+  unitId: string | null;
+  authEmail: string;
+}
+
+const MAX_BATCH_ROWS = 50;
+const AUTH_CONCURRENCY = 5;
 
 function makeAdminClient(supabaseUrl: string, serviceRoleKey: string) {
   return createSupabaseAdmin(supabaseUrl, serviceRoleKey, {
@@ -29,33 +41,6 @@ function makeAdminClient(supabaseUrl: string, serviceRoleKey: string) {
       persistSession: false,
     },
   });
-}
-
-async function buildAuthEmailLookup(
-  adminClient: ReturnType<typeof makeAdminClient>
-): Promise<Map<string, string>> {
-  const emailToId = new Map<string, string>();
-  const perPage = 1000;
-  let page = 1;
-
-  while (true) {
-    const { data, error } = await adminClient.auth.admin.listUsers({
-      page,
-      perPage,
-    });
-    if (error || !data?.users?.length) break;
-
-    for (const u of data.users) {
-      if (u.email) {
-        emailToId.set(u.email.toLowerCase(), u.id);
-      }
-    }
-
-    if (data.users.length < perPage) break;
-    page += 1;
-  }
-
-  return emailToId;
 }
 
 export async function POST(request: Request) {
@@ -116,6 +101,15 @@ export async function POST(request: Request) {
       );
     }
 
+    if (inputRows.length > MAX_BATCH_ROWS) {
+      return NextResponse.json(
+        {
+          error: `Batch size exceeds limit of ${MAX_BATCH_ROWS} rows per request.`,
+        },
+        { status: 400 }
+      );
+    }
+
     const adminClient = makeAdminClient(supabaseUrl, serviceRoleKey);
 
     const [ranksRes, unitsRes] = await Promise.all([
@@ -144,9 +138,10 @@ export async function POST(request: Request) {
     }
 
     let createdCount = 0;
-    let updatedCount = 0;
+    let skippedCount = 0;
     const failed: FailedImportItem[] = [];
-    let emailLookupCache: Map<string, string> | null = null;
+    const preparedRows: PreparedRow[] = [];
+    const seenBatchPnos = new Set<string>();
 
     for (const rawRow of inputRows) {
       const pnoNumber = (rawRow.pno_number ?? '').trim().toUpperCase();
@@ -154,16 +149,22 @@ export async function POST(request: Request) {
 
       if (!pnoNumber || !fullName) {
         failed.push({
-          pno_number: pnoNumber || 'MISSING_PNO',
+          pno: pnoNumber || 'MISSING_PNO',
           error: 'PNO Number and Full Name are required.',
         });
         continue;
       }
 
+      if (seenBatchPnos.has(pnoNumber)) {
+        skippedCount += 1;
+        continue;
+      }
+      seenBatchPnos.add(pnoNumber);
+
       const pnoSlug = pnoNumber.toLowerCase().replace(/[^a-z0-9_-]/g, '');
       if (!pnoSlug) {
         failed.push({
-          pno_number: pnoNumber,
+          pno: pnoNumber,
           error: 'Invalid PNO Number format.',
         });
         continue;
@@ -175,7 +176,7 @@ export async function POST(request: Request) {
 
       if ((rawRow.mobile ?? '').trim() && !normalizedMobile) {
         failed.push({
-          pno_number: pnoNumber,
+          pno: pnoNumber,
           error: 'Invalid mobile number (requires 10 digits).',
         });
         continue;
@@ -192,85 +193,168 @@ export async function POST(request: Request) {
           ? unitLookup.get(rawRow.unit_name.trim().toLowerCase()) ?? null
           : null);
 
-      const authEmail = `${pnoSlug}@pno.ayodhyapolice.in`;
-      let authUserId: string | null = null;
-      let existedInAuth = false;
+      preparedRows.push({
+        pnoNumber,
+        fullName,
+        normalizedMobile,
+        rankId: resolvedRankId,
+        unitId: resolvedUnitId,
+        authEmail: `${pnoSlug}@pno.ayodhyapolice.in`,
+      });
+    }
 
-      const { data: createdAuth, error: createError } =
-        await adminClient.auth.admin.createUser({
-          email: authEmail,
-          password: defaultPassword,
-          email_confirm: true,
-          user_metadata: {
-            full_name: fullName,
-            pno_number: pnoNumber,
-            mobile: normalizedMobile,
-          },
-        });
+    if (preparedRows.length === 0) {
+      return NextResponse.json({ createdCount, skippedCount, failed });
+    }
 
-      if (!createError && createdAuth.user) {
-        authUserId = createdAuth.user.id;
+    // Single batch query to skip any PNOs that already exist in public.profiles
+    const candidatePnos = preparedRows.map((r) => r.pnoNumber);
+    const { data: existingProfiles, error: existingErr } = await adminClient
+      .from('profiles')
+      .select('pno_number')
+      .in('pno_number', candidatePnos);
+
+    if (existingErr) {
+      return NextResponse.json({ error: existingErr.message }, { status: 400 });
+    }
+
+    const existingPnoSet = new Set<string>(
+      (existingProfiles ?? [])
+        .map((p) => (p.pno_number ?? '').trim().toUpperCase())
+        .filter(Boolean)
+    );
+
+    const newRows: PreparedRow[] = [];
+    for (const row of preparedRows) {
+      if (existingPnoSet.has(row.pnoNumber)) {
+        skippedCount += 1;
       } else {
-        const msg = (createError?.message ?? '').toLowerCase();
-        const isAlreadyRegistered =
-          msg.includes('already') ||
-          msg.includes('exists') ||
-          msg.includes('registered');
+        newRows.push(row);
+      }
+    }
 
-        if (isAlreadyRegistered) {
-          if (!emailLookupCache) {
-            emailLookupCache = await buildAuthEmailLookup(adminClient);
-          }
-          authUserId = emailLookupCache.get(authEmail) ?? null;
-          existedInAuth = Boolean(authUserId);
-        }
+    if (newRows.length === 0) {
+      return NextResponse.json({ createdCount, skippedCount, failed });
+    }
 
-        if (!authUserId) {
+    // Create Auth users in parallel chunks of 5 using Promise.allSettled
+    const profilesToUpsert: Array<{
+      id: string;
+      pno_number: string;
+      full_name: string;
+      mobile: string | null;
+      rank_id: string | null;
+      unit_id: string | null;
+      role: 'APPLICANT';
+      is_active: boolean;
+    }> = [];
+
+    const seenBatchMobiles = new Set<string>();
+
+    for (let i = 0; i < newRows.length; i += AUTH_CONCURRENCY) {
+      const slice = newRows.slice(i, i + AUTH_CONCURRENCY);
+      const settled = await Promise.allSettled(
+        slice.map(async (row) => {
+          const { data: createdAuth, error: createError } =
+            await adminClient.auth.admin.createUser({
+              email: row.authEmail,
+              password: defaultPassword,
+              email_confirm: true,
+              user_metadata: {
+                full_name: row.fullName,
+                pno_number: row.pnoNumber,
+                mobile: row.normalizedMobile,
+              },
+            });
+
+          return { row, createdAuth, createError };
+        })
+      );
+
+      for (let j = 0; j < settled.length; j += 1) {
+        const outcome = settled[j];
+        const row = slice[j];
+
+        if (outcome.status === 'rejected') {
           failed.push({
-            pno_number: pnoNumber,
-            error: createError?.message || 'Unable to create auth account.',
+            pno: row.pnoNumber,
+            error:
+              outcome.reason instanceof Error
+                ? outcome.reason.message
+                : 'Auth request failed.',
           });
           continue;
         }
-      }
 
-      const { error: upsertError } = await adminClient
-        .from('profiles')
-        .upsert(
-          {
-            id: authUserId,
-            pno_number: pnoNumber,
-            full_name: fullName,
-            mobile: normalizedMobile,
-            rank_id: resolvedRankId,
-            unit_id: resolvedUnitId,
+        const { createdAuth, createError } = outcome.value;
+        if (!createError && createdAuth.user) {
+          let mobileForProfile = row.normalizedMobile;
+          if (mobileForProfile && seenBatchMobiles.has(mobileForProfile)) {
+            mobileForProfile = null;
+          } else if (mobileForProfile) {
+            seenBatchMobiles.add(mobileForProfile);
+          }
+
+          profilesToUpsert.push({
+            id: createdAuth.user.id,
+            pno_number: row.pnoNumber,
+            full_name: row.fullName,
+            mobile: mobileForProfile,
+            rank_id: row.rankId,
+            unit_id: row.unitId,
             role: 'APPLICANT',
             is_active: true,
-          },
-          { onConflict: 'id' }
-        );
+          });
+        } else {
+          const msg = (createError?.message ?? '').toLowerCase();
+          const isAlreadyRegistered =
+            msg.includes('already') ||
+            msg.includes('exists') ||
+            msg.includes('registered');
 
-      if (upsertError) {
-        if (!existedInAuth) {
-          await adminClient.auth.admin.deleteUser(authUserId);
+          if (isAlreadyRegistered) {
+            skippedCount += 1;
+          } else {
+            failed.push({
+              pno: row.pnoNumber,
+              error: createError?.message || 'Unable to create auth account.',
+            });
+          }
         }
-        failed.push({
-          pno_number: pnoNumber,
-          error: upsertError.message,
-        });
-        continue;
       }
+    }
 
-      if (existedInAuth) {
-        updatedCount += 1;
+    // One single bulk upsert into public.profiles for the entire batch
+    if (profilesToUpsert.length > 0) {
+      const { error: batchUpsertError } = await adminClient
+        .from('profiles')
+        .upsert(profilesToUpsert, { onConflict: 'id' });
+
+      if (!batchUpsertError) {
+        createdCount += profilesToUpsert.length;
       } else {
-        createdCount += 1;
+        // Fallback per-row upsert only if a batch constraint (e.g. duplicate mobile) triggered
+        for (const profileRow of profilesToUpsert) {
+          const { error: singleErr } = await adminClient
+            .from('profiles')
+            .upsert(profileRow, { onConflict: 'id' });
+
+          if (!singleErr) {
+            createdCount += 1;
+          } else {
+            await adminClient.auth.admin.deleteUser(profileRow.id);
+            failed.push({
+              pno: profileRow.pno_number,
+              error: singleErr.message,
+            });
+          }
+        }
       }
     }
 
     return NextResponse.json({
       createdCount,
-      updatedCount,
+      skippedCount,
       failed,
     });
   } catch (err) {

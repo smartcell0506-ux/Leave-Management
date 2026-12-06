@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRightLeft,
@@ -15,6 +15,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  StopCircle,
   Upload,
   UserCheck,
   Users,
@@ -76,21 +77,27 @@ interface ParsedImportRow {
   mobileError: boolean;
 }
 
-interface BulkImportResult {
+interface BulkImportProgress {
+  total: number;
+  processed: number;
   createdCount: number;
-  updatedCount: number;
-  failed: Array<{ pno_number: string; error: string }>;
+  skippedCount: number;
+  failed: Array<{ pno: string; error: string }>;
+  cancelled: boolean;
+  finished: boolean;
 }
 
-async function fetchPersonnelDirectory(): Promise<{
-  profiles: ProfileWithDetails[];
-  activeRanks: Rank[];
-  units: Unit[];
-  seats: Seat[];
-}> {
-  const supabase = createClient();
-  const [profilesRes, ranksRes, unitsRes, seatsRes] = await Promise.all([
-    supabase
+const IMPORT_CHUNK_SIZE = 50;
+
+async function fetchAllProfiles(
+  supabase: ReturnType<typeof createClient>
+): Promise<ProfileWithDetails[]> {
+  const allRows: ProfileWithDetails[] = [];
+  const pageSize = 1000;
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await supabase
       .from('profiles')
       .select(
         `
@@ -100,7 +107,35 @@ async function fetchPersonnelDirectory(): Promise<{
         seat:seats (id, seat_code, title_en, title_hi, authority_level)
       `
       )
-      .order('created_at', { ascending: false }),
+      .order('created_at', { ascending: false })
+      .range(from, from + pageSize - 1);
+
+    if (error) throw error;
+
+    const rows = (data ?? []).map((row) => ({
+      ...row,
+      rank: Array.isArray(row.rank) ? row.rank[0] ?? null : row.rank ?? null,
+      unit: Array.isArray(row.unit) ? row.unit[0] ?? null : row.unit ?? null,
+      seat: Array.isArray(row.seat) ? row.seat[0] ?? null : row.seat ?? null,
+    })) as ProfileWithDetails[];
+
+    allRows.push(...rows);
+    if (rows.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return allRows;
+}
+
+async function fetchPersonnelDirectory(): Promise<{
+  profiles: ProfileWithDetails[];
+  activeRanks: Rank[];
+  units: Unit[];
+  seats: Seat[];
+}> {
+  const supabase = createClient();
+  const [normalizedProfiles, ranksRes, unitsRes, seatsRes] = await Promise.all([
+    fetchAllProfiles(supabase),
     supabase
       .from('ranks')
       .select('*')
@@ -120,17 +155,9 @@ async function fetchPersonnelDirectory(): Promise<{
       .order('seat_code', { ascending: true }),
   ]);
 
-  if (profilesRes.error) throw profilesRes.error;
   if (ranksRes.error) throw ranksRes.error;
   if (unitsRes.error) throw unitsRes.error;
   if (seatsRes.error) throw seatsRes.error;
-
-  const normalizedProfiles = (profilesRes.data ?? []).map((row) => ({
-    ...row,
-    rank: Array.isArray(row.rank) ? row.rank[0] ?? null : row.rank ?? null,
-    unit: Array.isArray(row.unit) ? row.unit[0] ?? null : row.unit ?? null,
-    seat: Array.isArray(row.seat) ? row.seat[0] ?? null : row.seat ?? null,
-  })) as ProfileWithDetails[];
 
   return {
     profiles: normalizedProfiles,
@@ -152,6 +179,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [unitFilter, setUnitFilter] = useState('ALL');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL');
+  const [displayLimit, setDisplayLimit] = useState(100);
 
   // Add / Edit Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -193,7 +221,11 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
   const [importPassword, setImportPassword] = useState('Ayodhya@2026');
   const [showImportPassword, setShowImportPassword] = useState(false);
   const [isImportingStaff, setIsImportingStaff] = useState(false);
-  const [importResult, setImportResult] = useState<BulkImportResult | null>(null);
+  const [isStoppingImport, setIsStoppingImport] = useState(false);
+  const [importProgress, setImportProgress] = useState<BulkImportProgress | null>(
+    null
+  );
+  const cancelImportRef = useRef(false);
 
   // 1-Click Transfer Unit Modal state
   const [transferTarget, setTransferTarget] = useState<ProfileWithDetails | null>(null);
@@ -608,11 +640,13 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
   }
 
   function openImportStaffModal() {
+    cancelImportRef.current = false;
     setImportFileName('');
     setParsedImportRows([]);
     setImportPassword('Ayodhya@2026');
     setShowImportPassword(false);
-    setImportResult(null);
+    setIsStoppingImport(false);
+    setImportProgress(null);
     setIsImportModalOpen(true);
   }
 
@@ -644,7 +678,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
     if (!file) return;
 
     setImportFileName(file.name);
-    setImportResult(null);
+    setImportProgress(null);
 
     try {
       const arrayBuffer = await file.arrayBuffer();
@@ -746,6 +780,11 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
     }
   }
 
+  function handleCancelImport() {
+    cancelImportRef.current = true;
+    setIsStoppingImport(true);
+  }
+
   async function handleBulkImportSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (parsedImportRows.length === 0) return;
@@ -758,59 +797,134 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
       return;
     }
 
+    cancelImportRef.current = false;
+    setIsStoppingImport(false);
     setIsImportingStaff(true);
-    setImportResult(null);
-    try {
-      const res = await fetch('/api/admin/bulk-import-staff', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          defaultPassword: importPassword,
-          rows: parsedImportRows.map((r) => ({
-            pno_number: r.pno_number,
-            full_name: r.full_name,
-            rank_id: r.rank_id,
-            rank_name: r.raw_rank,
-            unit_id: r.unit_id,
-            unit_name: r.raw_unit,
-            mobile: r.mobile,
-          })),
-        }),
-      });
 
-      const result = (await res.json()) as Partial<BulkImportResult> & {
-        error?: string;
-      };
-      if (!res.ok) {
-        throw new Error(result.error || 'Bulk staff import failed.');
+    const total = parsedImportRows.length;
+    let processed = 0;
+    let createdCount = 0;
+    let skippedCount = 0;
+    const allFailed: Array<{ pno: string; error: string }> = [];
+    let wasCancelled = false;
+
+    setImportProgress({
+      total,
+      processed: 0,
+      createdCount: 0,
+      skippedCount: 0,
+      failed: [],
+      cancelled: false,
+      finished: false,
+    });
+
+    try {
+      for (let offset = 0; offset < total; offset += IMPORT_CHUNK_SIZE) {
+        if (cancelImportRef.current) {
+          wasCancelled = true;
+          break;
+        }
+
+        const chunk = parsedImportRows.slice(offset, offset + IMPORT_CHUNK_SIZE);
+        const res = await fetch('/api/admin/bulk-import-staff', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            defaultPassword: importPassword,
+            rows: chunk.map((r) => ({
+              pno_number: r.pno_number,
+              full_name: r.full_name,
+              rank_id: r.rank_id,
+              rank_name: r.raw_rank,
+              unit_id: r.unit_id,
+              unit_name: r.raw_unit,
+              mobile: r.mobile,
+            })),
+          }),
+        });
+
+        const result = (await res.json()) as {
+          createdCount?: number;
+          skippedCount?: number;
+          failed?: Array<{ pno?: string; error?: string }>;
+          error?: string;
+        };
+
+        if (!res.ok) {
+          throw new Error(result.error || 'Bulk staff import batch failed.');
+        }
+
+        const chunkCreated = result.createdCount ?? 0;
+        const chunkSkipped = result.skippedCount ?? 0;
+        const chunkFailed = Array.isArray(result.failed)
+          ? result.failed.map((item) => ({
+              pno: item.pno ?? 'UNKNOWN',
+              error: item.error ?? 'Unknown error',
+            }))
+          : [];
+
+        processed += chunk.length;
+        createdCount += chunkCreated;
+        skippedCount += chunkSkipped;
+        allFailed.push(...chunkFailed);
+
+        setImportProgress({
+          total,
+          processed,
+          createdCount,
+          skippedCount,
+          failed: [...allFailed],
+          cancelled: false,
+          finished: false,
+        });
+
+        if (cancelImportRef.current) {
+          wasCancelled = true;
+          break;
+        }
       }
 
-      const normalized: BulkImportResult = {
-        createdCount: result.createdCount ?? 0,
-        updatedCount: result.updatedCount ?? 0,
-        failed: Array.isArray(result.failed) ? result.failed : [],
-      };
-      setImportResult(normalized);
+      setImportProgress({
+        total,
+        processed,
+        createdCount,
+        skippedCount,
+        failed: allFailed,
+        cancelled: wasCancelled,
+        finished: true,
+      });
+
       await loadData();
 
-      if (normalized.failed.length === 0) {
+      if (wasCancelled) {
+        toast.info(
+          'Import paused / stopped',
+          `Processed ${processed} / ${total} · Created ${createdCount} · Skipped ${skippedCount}. You can safely re-run to resume.`
+        );
+      } else if (allFailed.length === 0) {
         toast.success(
           'Staff import complete',
-          `Created ${normalized.createdCount}, Updated ${normalized.updatedCount}.`
+          `Processed ${processed} / ${total} · Created ${createdCount} · Skipped ${skippedCount}.`
         );
       } else {
         toast.error(
           'Import completed with errors',
-          `Created ${normalized.createdCount}, Updated ${normalized.updatedCount}, Failed ${normalized.failed.length}.`
+          `Created ${createdCount} · Skipped ${skippedCount} · Failed ${allFailed.length}.`
         );
       }
     } catch (err) {
+      setImportProgress((prev) =>
+        prev
+          ? { ...prev, cancelled: wasCancelled, finished: true }
+          : null
+      );
       toast.error(
         'Bulk import failed',
         err instanceof Error ? err.message : 'Please try again.'
       );
     } finally {
       setIsImportingStaff(false);
+      setIsStoppingImport(false);
     }
   }
 
@@ -1032,7 +1146,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredProfiles.map((p) => (
+                {filteredProfiles.slice(0, displayLimit).map((p) => (
                   <tr key={p.id} className="transition-colors hover:bg-slate-50/70">
                     <td className="px-4 py-3.5 font-mono text-xs font-semibold text-slate-800">
                       {p.pno_number}
@@ -1169,6 +1283,28 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
               </tbody>
             </table>
           </div>
+          {filteredProfiles.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/60 px-4 py-3 text-xs text-slate-600">
+              <span>
+                Showing{' '}
+                <strong className="text-slate-900">
+                  {Math.min(displayLimit, filteredProfiles.length)}
+                </strong>{' '}
+                of{' '}
+                <strong className="text-slate-900">{filteredProfiles.length}</strong>{' '}
+                personnel
+              </span>
+              {filteredProfiles.length > displayLimit && (
+                <button
+                  type="button"
+                  onClick={() => setDisplayLimit((prev) => prev + 200)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                >
+                  Show 200 More
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1871,37 +2007,71 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
             </div>
           )}
 
-          {importResult && (
-            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
-              <div className="flex items-center gap-2 font-semibold text-slate-900">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                <span>Staff Import Summary</span>
+          {importProgress && (
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-semibold text-slate-900">
+                  {isImportingStaff ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-[#0F2744]" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  )}
+                  <span>
+                    {isImportingStaff
+                      ? isStoppingImport
+                        ? 'Stopping after current 50-row batch...'
+                        : 'Importing Staff in 50-Row Batches...'
+                      : importProgress.cancelled
+                        ? 'Import Stopped / Paused Safely'
+                        : 'Staff Import Complete'}
+                  </span>
+                </div>
+                <span className="font-mono font-bold text-[#0F2744]">
+                  {importProgress.total > 0
+                    ? Math.round(
+                        (importProgress.processed / importProgress.total) * 100
+                      )
+                    : 0}
+                  %
+                </span>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-center">
-                  <p className="text-[11px] font-medium text-emerald-700">Created</p>
-                  <p className="mt-0.5 text-base font-bold text-emerald-900">
-                    {importResult.createdCount}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-center">
-                  <p className="text-[11px] font-medium text-sky-700">Updated</p>
-                  <p className="mt-0.5 text-base font-bold text-sky-900">
-                    {importResult.updatedCount}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-center">
-                  <p className="text-[11px] font-medium text-rose-700">Failed</p>
-                  <p className="mt-0.5 text-base font-bold text-rose-900">
-                    {importResult.failed.length}
-                  </p>
-                </div>
+
+              {/* Real-time Progress Bar */}
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    importProgress.cancelled
+                      ? 'bg-amber-500'
+                      : 'bg-[#0F2744]'
+                  }`}
+                  style={{
+                    width: `${
+                      importProgress.total > 0
+                        ? Math.min(
+                            100,
+                            (importProgress.processed / importProgress.total) * 100
+                          )
+                        : 0
+                    }%`,
+                  }}
+                />
               </div>
-              {importResult.failed.length > 0 && (
+
+              {/* Live Counters Line */}
+              <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-[11px] font-semibold text-slate-800">
+                Processed: {importProgress.processed} / {importProgress.total} | Created:{' '}
+                <span className="text-emerald-700">{importProgress.createdCount}</span> |
+                Skipped (Already Exists):{' '}
+                <span className="text-amber-700">{importProgress.skippedCount}</span> |
+                Failed:{' '}
+                <span className="text-rose-700">{importProgress.failed.length}</span>
+              </div>
+
+              {importProgress.failed.length > 0 && (
                 <div className="max-h-32 space-y-1 overflow-y-auto rounded-lg border border-rose-200 bg-white p-2 text-[11px] text-rose-700">
-                  {importResult.failed.map((item, idx) => (
-                    <p key={`${item.pno_number}-${idx}`}>
-                      <span className="font-mono font-semibold">{item.pno_number}</span>:{' '}
+                  {importProgress.failed.map((item, idx) => (
+                    <p key={`${item.pno}-${idx}`}>
+                      <span className="font-mono font-semibold">{item.pno}</span>:{' '}
                       {item.error}
                     </p>
                   ))}
@@ -1910,15 +2080,28 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
             </div>
           )}
 
-          <div className="flex justify-end gap-2.5 pt-2">
-            <button
-              type="button"
-              disabled={isImportingStaff}
-              onClick={() => setIsImportModalOpen(false)}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              {importResult ? 'Close' : 'Cancel'}
-            </button>
+          <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+            {isImportingStaff ? (
+              <button
+                type="button"
+                disabled={isStoppingImport}
+                onClick={handleCancelImport}
+                className="inline-flex items-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+              >
+                <StopCircle className="h-4 w-4" />
+                <span>
+                  {isStoppingImport ? 'Stopping...' : 'Stop / Cancel'}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsImportModalOpen(false)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {importProgress?.finished ? 'Close' : 'Cancel'}
+              </button>
+            )}
             <button
               type="submit"
               disabled={

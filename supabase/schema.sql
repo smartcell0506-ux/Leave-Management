@@ -1260,3 +1260,10 @@ VALUES
   ('Computer Operator Grade B', 'कम्प्यूटर ऑपरेटर ग्रेड बी', 'CO_GRADE_B', false, true),
   ('DSP', 'पुलिस उपाधीक्षक', 'DSP', true, false)
 ON CONFLICT (code) DO NOTHING;
+
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL ROUTINES IN SCHEMA public TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO service_role;

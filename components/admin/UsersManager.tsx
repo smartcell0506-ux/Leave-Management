@@ -1164,47 +1164,45 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
       </div>
 
       {/* Filters & Search */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="relative flex-1 lg:max-w-sm">
+      <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="relative sm:col-span-2">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by PNO, Name, or Mobile..."
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <select
-            aria-label="Filter by Unit"
-            value={unitFilter}
-            onChange={(e) => setUnitFilter(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-          >
-            <option value="ALL">All Units</option>
-            {units.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name_en}
-              </option>
-            ))}
-          </select>
+        <select
+          aria-label="Filter by Unit"
+          value={unitFilter}
+          onChange={(e) => setUnitFilter(e.target.value)}
+          className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+        >
+          <option value="ALL">All Units</option>
+          {units.map((u) => (
+            <option key={u.id} value={u.id}>
+              {u.name_en}
+            </option>
+          ))}
+        </select>
 
-          <select
-            aria-label="Filter by Role"
-            value={roleFilter}
-            onChange={(e) => setRoleFilter(e.target.value as RoleFilter)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-          >
-            <option value="ALL">All Roles</option>
-            {ROLE_OPTIONS.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
-        </div>
+        <select
+          aria-label="Filter by Role"
+          value={roleFilter}
+          onChange={(e) => setRoleFilter(e.target.value as RoleFilter)}
+          className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+        >
+          <option value="ALL">All Roles</option>
+          {ROLE_OPTIONS.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* Personnel Table */}
@@ -1225,14 +1223,15 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-              <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-4 py-3.5">
-                    {language === 'hi' ? 'पीएनओ संख्या' : 'PNO Number'}
-                  </th>
+        <div className="-mx-3.5 overflow-x-auto px-3.5 sm:mx-0 sm:px-0">
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+            <div className="overflow-x-auto">
+              <table className="min-w-[820px] w-full divide-y divide-slate-200 text-left text-sm">
+                <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="sticky left-0 z-10 bg-slate-50 px-4 py-3.5 md:static">
+                      {language === 'hi' ? 'पीएनओ संख्या' : 'PNO Number'}
+                    </th>
                   <th className="px-4 py-3.5">
                     {language === 'hi' ? 'पूरा नाम' : 'Full Name'}
                   </th>
@@ -1261,7 +1260,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                   const isSuperAdminAccount = p.role === 'SUPER_ADMIN';
                   return (
                     <tr key={p.id} className="transition-colors hover:bg-slate-50/70">
-                      <td className="px-4 py-3.5 font-mono text-xs font-semibold text-slate-800">
+                      <td className="sticky left-0 z-10 bg-white px-4 py-3.5 font-mono text-xs font-semibold text-slate-800 md:static md:bg-transparent">
                         <button
                           type="button"
                           onClick={() => setLeaveProfileTarget(p)}
@@ -1467,13 +1466,14 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                 <button
                   type="button"
                   onClick={() => setDisplayLimit((prev) => prev + 200)}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                  className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
                 >
                   Show 200 More
                 </button>
               )}
             </div>
           )}
+          </div>
         </div>
       )}
 

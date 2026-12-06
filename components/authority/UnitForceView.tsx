@@ -646,9 +646,81 @@ export function UnitForceView() {
               </p>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+            <>
+              {/* Mobile Card View (< 768px) */}
+              <div className="space-y-3 md:hidden">
+                {filteredStaff.map(({ member, rank, activeLeave, dutyStatus }) => (
+                  <div
+                    key={member.id}
+                    className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-sm font-semibold text-slate-900">
+                            {member.full_name}
+                          </p>
+                          {member.role !== 'APPLICANT' && (
+                            <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                              {member.role}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 font-mono text-xs font-semibold text-slate-600">
+                          PNO: {member.pno_number || '—'}
+                        </p>
+                      </div>
+
+                      {dutyStatus === 'ON_DUTY' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                          <CheckCircle2 className="h-3 w-3" />
+                          <span>{language === 'hi' ? 'ड्यूटी पर' : 'On Duty'}</span>
+                        </span>
+                      ) : dutyStatus === 'OVERSTAY' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
+                          <AlertTriangle className="h-3 w-3" />
+                          <span>{language === 'hi' ? 'ओवरस्टे' : 'Overstay'}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700">
+                          <Clock className="h-3 w-3" />
+                          <span>{language === 'hi' ? 'अवकाश पर' : 'On Leave'}</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+                      {rank && (
+                        <span className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800">
+                          {language === 'hi' ? rank.name_hi : rank.name_en} ({rank.code})
+                        </span>
+                      )}
+                      {(member.mobile || member.cug_number) && (
+                        <a
+                          href={`tel:${member.mobile || member.cug_number}`}
+                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700"
+                        >
+                          <Phone className="h-3 w-3 text-slate-400" />
+                          <span>{member.mobile || member.cug_number}</span>
+                        </a>
+                      )}
+                    </div>
+
+                    {activeLeave && dutyStatus !== 'ON_DUTY' && (
+                      <p className="mt-2 text-xs text-slate-600">
+                        {activeLeave.leave_type} ·{' '}
+                        {formatDisplayDate(activeLeave.start_date, language)} –{' '}
+                        {formatDisplayDate(activeLeave.end_date, language)}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop Table View */}
+              <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs md:block">
+                <div className="overflow-x-auto">
+                  <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
                   <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="px-4 py-3.5">
@@ -747,6 +819,7 @@ export function UnitForceView() {
                 </table>
               </div>
             </div>
+            </>
           )}
 
           {/* Previously Submitted Discrepancy Reports */}

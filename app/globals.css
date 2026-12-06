@@ -4,11 +4,17 @@
   html,
   body {
     height: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
     background-color: #f8fafc;
     color: #0f172a;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 @media print {

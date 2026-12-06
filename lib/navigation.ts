@@ -176,13 +176,13 @@ export const NAV_ITEMS: NavItem[] = [
     roles: ['MUNSHI'],
     section: 'munshi',
   },
-  // APPLICANT & DUAL-MODE AUTHORITY PERSONAL LEAVE
+  // APPLICANT & DUAL-MODE AUTHORITY / MUNSHI PERSONAL LEAVE
   {
     id: 'applicant-dashboard',
     href: '/applicant/dashboard',
     labelKey: 'dashboard',
     icon: 'layout-dashboard',
-    roles: ['APPLICANT', 'AUTHORITY'],
+    roles: ['APPLICANT', 'AUTHORITY', 'MUNSHI'],
     section: 'personal',
   },
   {
@@ -190,7 +190,7 @@ export const NAV_ITEMS: NavItem[] = [
     href: '/applicant/apply',
     labelKey: 'applyLeave',
     icon: 'file-plus-2',
-    roles: ['APPLICANT', 'AUTHORITY'],
+    roles: ['APPLICANT', 'AUTHORITY', 'MUNSHI'],
     section: 'personal',
   },
   {
@@ -198,7 +198,7 @@ export const NAV_ITEMS: NavItem[] = [
     href: '/applicant/history',
     labelKey: 'myLeaveHistory',
     icon: 'clock',
-    roles: ['APPLICANT', 'AUTHORITY'],
+    roles: ['APPLICANT', 'AUTHORITY', 'MUNSHI'],
     section: 'personal',
   },
   {
@@ -206,7 +206,7 @@ export const NAV_ITEMS: NavItem[] = [
     href: '/applicant/profile',
     labelKey: 'myProfile',
     icon: 'user-check',
-    roles: ['APPLICANT', 'AUTHORITY'],
+    roles: ['APPLICANT', 'AUTHORITY', 'MUNSHI'],
     section: 'personal',
   },
 ];

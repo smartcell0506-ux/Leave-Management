@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowRight,
@@ -47,6 +48,30 @@ type DeskTab =
   | 'OVERSTAY'
   | 'RETURNED'
   | 'TRANSFER_RAVANAGI';
+
+function MunshiTabQuerySync({
+  onSelectTab,
+}: {
+  onSelectTab: (tab: DeskTab) => void;
+}) {
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const onSelectRef = useRef(onSelectTab);
+
+  useEffect(() => {
+    onSelectRef.current = onSelectTab;
+  }, [onSelectTab]);
+
+  useEffect(() => {
+    if (tabParam === 'transfers') {
+      queueMicrotask(() => onSelectRef.current('TRANSFER_RAVANAGI'));
+    } else if (tabParam === null) {
+      queueMicrotask(() => onSelectRef.current('APPROVED'));
+    }
+  }, [tabParam]);
+
+  return null;
+}
 
 type ApplicantSnippet = Pick<
   Profile,
@@ -806,6 +831,14 @@ export function MunshiGdDeskView() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
+      <Suspense fallback={null}>
+        <MunshiTabQuerySync
+          onSelectTab={(nextTab) => {
+            setActiveTab(nextTab);
+            setPrioritySlice('NONE');
+          }}
+        />
+      </Suspense>
       {/* Page Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
@@ -1068,9 +1101,111 @@ export function MunshiGdDeskView() {
                 </p>
               </div>
             ) : (
-              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-                <div className="overflow-x-auto">
-                  <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+              <>
+                {/* Mobile Card View — Transfer Ravanagi (< 768px) */}
+                <div className="space-y-3 md:hidden">
+                  {filteredTransferRequests.map((req) => {
+                    const person = applicantsById[req.personnel_id];
+                    const rank = person?.rank_id ? ranksById[person.rank_id] : null;
+                    const otherUnit =
+                      unitsById[
+                        transferSubTab === 'INCOMING'
+                          ? req.from_unit_id
+                          : req.to_unit_id
+                      ];
+
+                    return (
+                      <div
+                        key={req.id}
+                        className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-semibold text-slate-900">
+                              {person?.full_name ?? '—'}
+                            </p>
+                            <p className="mt-0.5 font-mono text-xs text-slate-500">
+                              {person?.pno_number ?? '—'}
+                              {rank ? ` · ${rank.code}` : ''}
+                            </p>
+                          </div>
+                          {req.joined_at ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                              <CheckCircle2 className="h-3 w-3" />
+                              <span>Joined: {req.joining_gd_no}</span>
+                            </span>
+                          ) : req.status === 'APPROVED' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                              <CheckCircle2 className="h-3 w-3" />
+                              <span>{language === 'hi' ? 'स्वीकृत' : 'Approved'}</span>
+                            </span>
+                          ) : req.status === 'PENDING' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                              <Clock className="h-3 w-3" />
+                              <span>{language === 'hi' ? 'लंबित' : 'Pending'}</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[11px] font-semibold text-red-700">
+                              <XCircle className="h-3 w-3" />
+                              <span>{language === 'hi' ? 'अस्वीकृत' : 'Rejected'}</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mt-2.5 space-y-1 rounded-xl bg-slate-50 p-3 text-xs text-slate-700">
+                          <p className="font-semibold text-slate-900">
+                            {transferSubTab === 'INCOMING'
+                              ? language === 'hi'
+                                ? 'पूर्व इकाई:'
+                                : 'From:'
+                              : language === 'hi'
+                                ? 'गंतव्य इकाई:'
+                                : 'To:'}{' '}
+                            {otherUnit
+                              ? language === 'hi'
+                                ? otherUnit.name_hi
+                                : otherUnit.name_en
+                              : '—'}
+                          </p>
+                          <p className="font-mono text-[11px] text-slate-600">
+                            Order: {req.transfer_order_no} · GD: {req.ravanagi_gd_no} (
+                            {formatDisplayDate(req.ravanagi_date, language)})
+                          </p>
+                          {req.remarks && (
+                            <p className="text-[11px] text-slate-500">{req.remarks}</p>
+                          )}
+                          {req.rejection_reason && (
+                            <p className="text-[11px] font-medium text-red-600">
+                              {req.rejection_reason}
+                            </p>
+                          )}
+                        </div>
+
+                        {transferSubTab === 'INCOMING' && !req.joined_at && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setJoiningTarget(req);
+                              setJoiningGdNo('');
+                              setJoiningDate(getTodayIstYmd());
+                            }}
+                            className="mt-3 inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                          >
+                            <LogIn className="h-4 w-4" />
+                            <span>
+                              {language === 'hi' ? 'आमद दर्ज करें' : 'Confirm Joining'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table View — Transfer Ravanagi */}
+                <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs md:block">
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
                     <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       <tr>
                         <th className="px-4 py-3.5">
@@ -1246,6 +1381,7 @@ export function MunshiGdDeskView() {
                   </table>
                 </div>
               </div>
+              </>
             )
           ) : filteredApps.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
@@ -1258,9 +1394,117 @@ export function MunshiGdDeskView() {
               </p>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+            <>
+              {/* Mobile Card View — GD Desk (< 768px) */}
+              <div className="space-y-3 md:hidden">
+                {filteredApps.map((app) => {
+                  const applicant = applicantsById[app.applicant_id];
+                  const rank = applicant?.rank_id
+                    ? ranksById[applicant.rank_id]
+                    : null;
+                  const isOverstay = app.status === 'OVERSTAY';
+
+                  return (
+                    <div
+                      key={app.id}
+                      className={`rounded-2xl border p-4 shadow-2xs ${
+                        isOverstay
+                          ? 'border-red-200 bg-red-50/40'
+                          : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-semibold text-slate-900">
+                            {applicant?.full_name ?? '—'}
+                          </p>
+                          <p className="mt-0.5 font-mono text-xs text-slate-500">
+                            {applicant?.pno_number ?? '—'}
+                            {rank ? ` · ${rank.code}` : ''}
+                          </p>
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                            isOverstay
+                              ? 'border-red-300 bg-red-100 text-red-800'
+                              : app.status === 'APPROVED'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : app.status === 'DEPARTED'
+                                  ? 'border-sky-200 bg-sky-50 text-sky-700'
+                                  : 'border-slate-200 bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {isOverstay && <AlertTriangle className="h-3 w-3" />}
+                          <span>{app.status as ApplicationStatus}</span>
+                        </span>
+                      </div>
+
+                      <div className="mt-2.5 space-y-1 rounded-xl bg-slate-50 p-3 text-xs text-slate-700">
+                        <p className="font-semibold text-slate-900">
+                          {app.leave_type} · {app.current_recommended_days}d (
+                          {formatDisplayDate(app.start_date, 'en')} –{' '}
+                          {formatDisplayDate(app.end_date, 'en')})
+                        </p>
+                        <p className="text-[11px] text-slate-600">
+                          <span className="font-semibold text-emerald-700">Dep:</span>{' '}
+                          {formatShortDate(addDaysToYmd(app.start_date, -1), 'en')}, 12:00 PM ·{' '}
+                          <span className="font-semibold text-amber-700">Ret:</span>{' '}
+                          {formatShortDate(addDaysToYmd(app.end_date, 1), 'en')}, 12:00 PM
+                        </p>
+                        {(app.gd_departure_no || app.gd_return_no) && (
+                          <p className="font-mono text-[11px] text-slate-700">
+                            {app.gd_departure_no ? `Dep GD: ${app.gd_departure_no}` : ''}{' '}
+                            {app.gd_return_no ? `· Ret GD: ${app.gd_return_no}` : ''}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setPassAppId(app.id)}
+                          className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:w-auto"
+                        >
+                          <Printer className="h-4 w-4" />
+                          <span>Leave Pass</span>
+                        </button>
+
+                        {app.status === 'APPROVED' && (
+                          <button
+                            type="button"
+                            onClick={() => openDepartModal(app)}
+                            className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-3 py-2 text-xs font-semibold text-white hover:bg-[#16365C] sm:w-auto"
+                          >
+                            <LogOutIcon className="h-4 w-4" />
+                            <span>रवानगी दर्ज करें (Depart)</span>
+                          </button>
+                        )}
+
+                        {(app.status === 'DEPARTED' ||
+                          app.status === 'OVERSTAY') && (
+                          <button
+                            type="button"
+                            onClick={() => openReturnModal(app)}
+                            className={`inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold text-white sm:w-auto ${
+                              isOverstay
+                                ? 'bg-red-600 hover:bg-red-700'
+                                : 'bg-emerald-600 hover:bg-emerald-700'
+                            }`}
+                          >
+                            <LogIn className="h-4 w-4" />
+                            <span>आमद दर्ज करें (Return)</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table View — GD Desk */}
+              <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs md:block">
+                <div className="overflow-x-auto">
+                  <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
                   <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="px-4 py-3.5">Personnel / PNO</th>
@@ -1401,6 +1645,7 @@ export function MunshiGdDeskView() {
                 </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}

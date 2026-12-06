@@ -259,9 +259,131 @@ export function LeaveHistoryView() {
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+        <>
+          {/* Mobile Card View (< 768px) */}
+          <div className="space-y-3 md:hidden">
+            {applications.map((app) => {
+              const refId = `#${app.id.slice(0, 8).toUpperCase()}`;
+              const withdrawable = canWithdrawApplication(app, logsByApp);
+              const pendingInfo =
+                app.status === 'PENDING'
+                  ? getPendingDuration(app.stage_received_at, nowMs, language)
+                  : null;
+
+              return (
+                <div
+                  key={app.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-800">
+                          {app.leave_type}
+                        </span>
+                        <span className="font-mono text-xs font-semibold text-slate-800">
+                          {refId}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-xs font-medium text-slate-700">
+                        {formatDisplayDate(app.start_date, language)} –{' '}
+                        {formatDisplayDate(app.end_date, language)} ·{' '}
+                        <span className="font-semibold text-slate-900">
+                          {app.applied_days}d / {app.current_recommended_days}d
+                        </span>
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                        STATUS_BADGE_STYLES[app.status]
+                      }`}
+                    >
+                      {app.status}
+                    </span>
+                  </div>
+
+                  <div className="mt-2.5 rounded-xl bg-slate-50 px-3 py-2 text-xs">
+                    <p className="font-medium text-slate-800">
+                      {getSeatLabel(app.current_seat_id)}
+                    </p>
+                    {pendingInfo && (
+                      <p
+                        className={`mt-0.5 text-[11px] ${
+                          pendingInfo.isOver24h
+                            ? 'font-semibold text-amber-700'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        {pendingInfo.label}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setTrackingApp(app)}
+                      className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#0F2744]/20 bg-[#0F2744]/5 px-3 py-2 text-xs font-semibold text-[#0F2744] transition-colors hover:bg-[#0F2744]/10 sm:w-auto"
+                    >
+                      <Eye className="h-4 w-4" />
+                      <span>
+                        {language === 'hi' ? 'ट्रैक / विवरण' : 'Track / Details'}
+                      </span>
+                    </button>
+
+                    {['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(
+                      app.status
+                    ) && (
+                      <button
+                        type="button"
+                        onClick={() => setPassAppId(app.id)}
+                        className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 sm:w-auto"
+                      >
+                        <Printer className="h-4 w-4" />
+                        <span>
+                          {language === 'hi' ? 'अवकाश प्रमाण-पत्र' : 'Leave Pass'}
+                        </span>
+                      </button>
+                    )}
+
+                    {withdrawable && (
+                      <button
+                        type="button"
+                        onClick={() => setWithdrawTarget(app)}
+                        className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 sm:w-auto"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        <span>
+                          {language === 'hi' ? 'वापस लें' : 'Withdraw'}
+                        </span>
+                      </button>
+                    )}
+
+                    {app.status === 'APPROVED' && !app.departed_at && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCancelTarget(app);
+                          setCancelReason('');
+                        }}
+                        className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-100 sm:w-auto"
+                      >
+                        <XCircle className="h-4 w-4" />
+                        <span>
+                          {language === 'hi' ? 'अवकाश निरस्त' : 'Cancel Leave'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Table View */}
+          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs md:block">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
               <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="px-4 py-3.5">
@@ -433,6 +555,7 @@ export function LeaveHistoryView() {
             </table>
           </div>
         </div>
+        </>
       )}
 
       <ApplicantLeaveModals

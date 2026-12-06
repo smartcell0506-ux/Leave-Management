@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -16,6 +17,7 @@ import {
   LogOut,
   Menu,
   ShieldAlert,
+  User as UserIcon,
   X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
@@ -25,16 +27,232 @@ import {
   getNavItemsForProfile,
   isRouteAllowedForProfile,
   ROLE_DEFAULT_ROUTES,
+  type NavIconKey,
 } from '@/lib/navigation';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 import { HeaderNotifications } from '@/components/layout/HeaderNotifications';
 import { HqNoticeBanner } from '@/components/layout/HqNoticeBanner';
 import { NavIcon } from '@/components/layout/NavIcon';
 import { Modal } from '@/components/ui/Modal';
+import type { AuthorityLevel, UserRole } from '@/types/database';
 
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+interface MobileBottomTab {
+  id: string;
+  href: string;
+  label: string;
+  icon: NavIconKey;
+  badge?: number;
+  isActive: (pathname: string, tabParam: string | null) => boolean;
+}
+
+function MobileBottomNav({
+  role,
+  authorityLevel,
+  language,
+  authorityPendingCount,
+  pendingTransferForceCount,
+}: {
+  role: UserRole;
+  authorityLevel?: AuthorityLevel | null;
+  language: 'en' | 'hi';
+  authorityPendingCount: number;
+  pendingTransferForceCount: number;
+}) {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get('tab');
+
+  const tabs: MobileBottomTab[] = useMemo(() => {
+    if (role === 'APPLICANT') {
+      return [
+        {
+          id: 'mb-dashboard',
+          href: '/applicant/dashboard',
+          label: language === 'hi' ? 'डैशबोर्ड' : 'Dashboard',
+          icon: 'layout-dashboard',
+          isActive: (p) => p === '/applicant/dashboard',
+        },
+        {
+          id: 'mb-apply',
+          href: '/applicant/apply',
+          label: language === 'hi' ? 'आवेदन' : 'Apply',
+          icon: 'file-plus-2',
+          isActive: (p) => p.startsWith('/applicant/apply'),
+        },
+        {
+          id: 'mb-history',
+          href: '/applicant/history',
+          label: language === 'hi' ? 'इतिहास' : 'History',
+          icon: 'clock',
+          isActive: (p) => p.startsWith('/applicant/history'),
+        },
+        {
+          id: 'mb-profile',
+          href: '/applicant/profile',
+          label: language === 'hi' ? 'प्रोफ़ाइल' : 'Profile',
+          icon: 'user-check',
+          isActive: (p) => p.startsWith('/applicant/profile'),
+        },
+      ];
+    }
+
+    if (role === 'AUTHORITY') {
+      const canViewUnitForce = authorityLevel === 1;
+      return [
+        {
+          id: 'mb-pending',
+          href: '/authority/pending',
+          label: language === 'hi' ? 'लंबित' : 'Pending',
+          icon: 'clipboard-check',
+          badge: authorityPendingCount,
+          isActive: (p) => p.startsWith('/authority/pending'),
+        },
+        {
+          id: 'mb-auth-history',
+          href: '/authority/history',
+          label: language === 'hi' ? 'इतिहास' : 'History',
+          icon: 'history',
+          isActive: (p) => p.startsWith('/authority/history'),
+        },
+        canViewUnitForce
+          ? {
+              id: 'mb-unit-force',
+              href: '/authority/unit-force',
+              label: language === 'hi' ? 'बल स्थिति' : 'Unit Force',
+              icon: 'users-round',
+              isActive: (p) => p.startsWith('/authority/unit-force'),
+            }
+          : {
+              id: 'mb-unit-status',
+              href: '/authority/unit-status',
+              label: language === 'hi' ? 'इकाई अवकाश' : 'Unit Status',
+              icon: 'activity',
+              isActive: (p) => p.startsWith('/authority/unit-status'),
+            },
+        {
+          id: 'mb-my-leave',
+          href: '/applicant/dashboard',
+          label: language === 'hi' ? 'मेरा अवकाश' : 'My Leave',
+          icon: 'layout-dashboard',
+          isActive: (p) => p.startsWith('/applicant'),
+        },
+      ];
+    }
+
+    if (role === 'MUNSHI') {
+      return [
+        {
+          id: 'mb-gd-desk',
+          href: '/munshi/gd-desk',
+          label: language === 'hi' ? 'जीडी डेस्क' : 'GD Desk',
+          icon: 'book-open-check',
+          isActive: (p, t) => p.startsWith('/munshi/gd-desk') && t !== 'transfers',
+        },
+        {
+          id: 'mb-transfers',
+          href: '/munshi/gd-desk?tab=transfers',
+          label: language === 'hi' ? 'स्थानान्तरण' : 'Transfers',
+          icon: 'arrow-left-right',
+          isActive: (p, t) => p.startsWith('/munshi/gd-desk') && t === 'transfers',
+        },
+        {
+          id: 'mb-my-leave',
+          href: '/applicant/dashboard',
+          label: language === 'hi' ? 'मेरा अवकाश' : 'My Leave',
+          icon: 'layout-dashboard',
+          isActive: (p) =>
+            p === '/applicant/dashboard' ||
+            p.startsWith('/applicant/apply') ||
+            p.startsWith('/applicant/history'),
+        },
+        {
+          id: 'mb-profile',
+          href: '/applicant/profile',
+          label: language === 'hi' ? 'प्रोफ़ाइल' : 'Profile',
+          icon: 'user-check',
+          isActive: (p) => p.startsWith('/applicant/profile'),
+        },
+      ];
+    }
+
+    return [
+      {
+        id: 'mb-admin-dashboard',
+        href: '/admin/dashboard',
+        label: language === 'hi' ? 'डैशबोर्ड' : 'Dashboard',
+        icon: 'layout-dashboard',
+        isActive: (p) => p.startsWith('/admin/dashboard'),
+      },
+      {
+        id: 'mb-admin-tracker',
+        href: '/admin/master-leaves',
+        label: language === 'hi' ? 'ट्रैकर' : 'Tracker',
+        icon: 'list-checks',
+        isActive: (p) => p.startsWith('/admin/master-leaves'),
+      },
+      {
+        id: 'mb-admin-transfers',
+        href: '/admin/transfer-requests',
+        label: language === 'hi' ? 'स्थानान्तरण' : 'Transfers',
+        icon: 'arrow-left-right',
+        badge: pendingTransferForceCount,
+        isActive: (p) => p.startsWith('/admin/transfer-requests'),
+      },
+      {
+        id: 'mb-admin-users',
+        href: '/admin/users',
+        label: language === 'hi' ? 'कार्मिक' : 'Users',
+        icon: 'users',
+        isActive: (p) => p.startsWith('/admin/users'),
+      },
+    ];
+  }, [
+    role,
+    authorityLevel,
+    language,
+    authorityPendingCount,
+    pendingTransferForceCount,
+  ]);
+
+  return (
+    <nav
+      aria-label="Mobile Bottom Navigation"
+      className="no-print pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden"
+    >
+      <div className="grid grid-cols-4 gap-1 px-1.5 py-1">
+        {tabs.map((tab) => {
+          const active = tab.isActive(pathname, tabParam);
+          return (
+            <Link
+              key={tab.id}
+              href={tab.href}
+              prefetch={false}
+              className={`relative flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-center transition-colors ${
+                active
+                  ? 'bg-[#0F2744]/8 text-[#0F2744]'
+                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <div className="relative">
+                <NavIcon
+                  name={tab.icon}
+                  className={`h-5 w-5 ${active ? 'text-[#0F2744]' : 'text-slate-500'}`}
+                />
+                {typeof tab.badge === 'number' && tab.badge > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 py-0.2 text-[9px] font-bold text-[#0F2744]">
+                    {tab.badge > 99 ? '99+' : tab.badge}
+                  </span>
+                )}
+              </div>
+              <span className="max-w-full truncate text-[11px] font-semibold leading-none">
+                {tab.label}
+              </span>
+            </Link>
+          );
+        })}
+      </div>
+    </nav>
+  );
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -52,9 +270,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement | null>(null);
   const [pendingTransferForceCount, setPendingTransferForceCount] = useState(0);
-  const [installPromptEvent, setInstallPromptEvent] =
-    useState<BeforeInstallPromptEvent | null>(null);
+  const [authorityPendingCount, setAuthorityPendingCount] = useState(0);
+  const [canInstallPwa, setCanInstallPwa] = useState(false);
+  const [hasNativePrompt, setHasNativePrompt] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -160,28 +381,108 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [profile?.id, profile?.role, profile?.is_active]);
 
   useEffect(() => {
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setInstallPromptEvent(e as BeforeInstallPromptEvent);
+    if (!profile?.is_active || profile.role !== 'AUTHORITY') return;
+    let cancelled = false;
+
+    async function fetchAuthorityPendingBadge() {
+      if (!profile) return;
+      const supabase = createClient();
+      const seatOr = profile.seat_id
+        ? `id.eq.${profile.seat_id},user_id.eq.${profile.id},acting_user_id.eq.${profile.id}`
+        : `user_id.eq.${profile.id},acting_user_id.eq.${profile.id}`;
+      const { data: heldSeatsData } = await supabase
+        .from('seats')
+        .select('id')
+        .or(seatOr);
+      if (cancelled) return;
+
+      const seatIds = (heldSeatsData ?? []).map((s: { id: string }) => s.id);
+      if (seatIds.length === 0) {
+        setAuthorityPendingCount(0);
+        return;
+      }
+
+      const { count } = await supabase
+        .from('leave_applications')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'PENDING')
+        .in('current_seat_id', seatIds)
+        .neq('applicant_id', profile.id);
+
+      if (!cancelled) {
+        setAuthorityPendingCount(count ?? 0);
+      }
+    }
+
+    fetchAuthorityPendingBadge().catch(() => undefined);
+
+    const handleRefresh = () => {
+      fetchAuthorityPendingBadge().catch(() => undefined);
     };
-    const onInstalled = () => {
-      setInstallPromptEvent(null);
-    };
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    window.addEventListener('appinstalled', onInstalled);
+    window.addEventListener('ayodhya:refresh-authority-badges', handleRefresh);
+
     return () => {
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-      window.removeEventListener('appinstalled', onInstalled);
+      cancelled = true;
+      window.removeEventListener('ayodhya:refresh-authority-badges', handleRefresh);
+    };
+  }, [profile, pathname]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    function syncPwaAvailability() {
+      const nav = window.navigator as Navigator & { standalone?: boolean };
+      const standalone =
+        window.matchMedia('(display-mode: standalone)').matches ||
+        nav.standalone === true;
+      if (standalone) {
+        setCanInstallPwa(false);
+        setHasNativePrompt(false);
+        return;
+      }
+
+      const win = window as Window & { __ayodhyaInstallPrompt?: unknown };
+      const hasPrompt = Boolean(win.__ayodhyaInstallPrompt);
+      const ua = window.navigator.userAgent;
+      const isIosSafari =
+        /iphone|ipad|ipod/i.test(ua) &&
+        /safari/i.test(ua) &&
+        !/crios|fxios|edgios|opios|chrome/i.test(ua);
+
+      setHasNativePrompt(hasPrompt);
+      setCanInstallPwa(hasPrompt || isIosSafari);
+    }
+
+    queueMicrotask(syncPwaAvailability);
+    window.addEventListener('ayodhya:pwa-availability-changed', syncPwaAvailability);
+    window.addEventListener('beforeinstallprompt', syncPwaAvailability);
+    window.addEventListener('appinstalled', syncPwaAvailability);
+
+    return () => {
+      window.removeEventListener('ayodhya:pwa-availability-changed', syncPwaAvailability);
+      window.removeEventListener('beforeinstallprompt', syncPwaAvailability);
+      window.removeEventListener('appinstalled', syncPwaAvailability);
     };
   }, []);
 
-  async function handleInstallPwa() {
-    if (!installPromptEvent) return;
-    await installPromptEvent.prompt();
-    const choice = await installPromptEvent.userChoice;
-    if (choice.outcome === 'accepted') {
-      setInstallPromptEvent(null);
+  useEffect(() => {
+    if (!isUserMenuOpen) return;
+    function handleOutsideClick(e: MouseEvent) {
+      if (
+        userMenuRef.current &&
+        !userMenuRef.current.contains(e.target as Node)
+      ) {
+        setIsUserMenuOpen(false);
+      }
     }
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [isUserMenuOpen]);
+
+  function handleInstallPwa() {
+    setIsMobileMenuOpen(false);
+    setIsUserMenuOpen(false);
+    window.dispatchEvent(new CustomEvent('ayodhya:trigger-pwa-install'));
   }
 
   const navItems = profile
@@ -274,7 +575,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+    <div className="flex min-h-screen max-w-full overflow-x-hidden bg-slate-50 text-slate-900">
       {/* Mobile Drawer Backdrop */}
       {isMobileMenuOpen && (
         <div
@@ -401,6 +702,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Sidebar Collapse Footer */}
         <div className="border-t border-slate-200 p-3">
+          {canInstallPwa && !isCollapsed && (
+            <button
+              type="button"
+              onClick={handleInstallPwa}
+              className="mb-2 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100 lg:hidden"
+            >
+              <Download className="h-4 w-4" />
+              <span>
+                {language === 'hi' ? 'मोबाइल ऐप इंस्टॉल करें' : 'Install App'}
+              </span>
+            </button>
+          )}
+
           {!isCollapsed && profile && (
             <div className="mb-2 rounded-xl bg-slate-50 px-3 py-2">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -433,29 +747,40 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content Column */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 max-w-full flex-1 flex-col">
         {/* Top Header */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => setIsMobileMenuOpen(true)}
-              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+              className="inline-flex min-h-[42px] min-w-[42px] shrink-0 items-center justify-center rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
               aria-label={t.header.openMenu}
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="hidden sm:block">
+
+            <Link
+              href={profile ? ROLE_DEFAULT_ROUTES[profile.role] : '/'}
+              className="flex min-w-0 items-center gap-2 md:hidden"
+            >
+              <EmblemPlaceholder size="sm" label={t.login.emblemAlt} />
+              <span className="truncate text-sm font-bold tracking-tight text-[#0F1E3D]">
+                {t.portalName}
+              </span>
+            </Link>
+
+            <div className="hidden md:block">
               <p className="text-xs font-medium text-slate-500">
                 {t.portalName} &middot; {t.portalSubtitle}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 sm:gap-3">
-            {/* User Name + Seat/Rank Badge */}
-            <div className="flex items-center gap-2.5">
-              <div className="hidden text-right sm:block">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+            {/* Desktop Profile Info + Actions */}
+            <div className="hidden items-center gap-2.5 md:flex">
+              <div className="text-right">
                 <p className="text-sm font-semibold leading-tight text-slate-900">
                   {profile?.full_name || email || 'Officer'}
                 </p>
@@ -478,40 +803,42 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {seatOrRankBadge}
                 </span>
               )}
-            </div>
 
-            <div className="h-5 w-px bg-slate-200" aria-hidden="true" />
+              <div className="h-5 w-px bg-slate-200" aria-hidden="true" />
+            </div>
 
             {/* In-App Notifications Bell */}
             <HeaderNotifications />
 
-            {installPromptEvent && (
+            {/* Desktop Install App Button */}
+            {hasNativePrompt && (
               <button
                 type="button"
                 onClick={handleInstallPwa}
                 title={
                   language === 'hi' ? 'मोबाइल ऐप इंस्टॉल करें' : 'Install App'
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100"
+                className="hidden min-h-[38px] items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100 md:inline-flex"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">
-                  {language === 'hi' ? 'ऐप इंस्टॉल' : 'Install App'}
-                </span>
+                <span>{language === 'hi' ? 'ऐप इंस्टॉल' : 'Install App'}</span>
               </button>
             )}
 
-            {/* Language Toggle */}
+            {/* Compact Bilingual Toggle */}
             <button
               type="button"
               onClick={toggleLanguage}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100"
+              className="inline-flex min-h-[38px] items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100"
             >
               <Languages className="h-3.5 w-3.5 text-slate-500" />
-              <span>{t.header.languageToggle}</span>
+              <span className="md:hidden">
+                {language === 'en' ? 'हिं' : 'EN'}
+              </span>
+              <span className="hidden md:inline">{t.header.languageToggle}</span>
             </button>
 
-            {/* Change Password Button */}
+            {/* Desktop Change Password + Logout */}
             {hasValidProfile && (
               <button
                 type="button"
@@ -523,36 +850,123 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   setIsPasswordModalOpen(true);
                 }}
                 title={language === 'hi' ? 'पासवर्ड बदलें' : 'Change Password'}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100"
+                className="hidden min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 md:inline-flex"
               >
                 <KeyRound className="h-3.5 w-3.5 text-slate-500" />
-                <span className="hidden md:inline">
-                  {language === 'hi' ? 'पासवर्ड बदलें' : 'Password'}
-                </span>
+                <span>{language === 'hi' ? 'पासवर्ड बदलें' : 'Password'}</span>
               </button>
             )}
 
-            {/* Logout Button */}
             <button
               type="button"
               onClick={signOut}
               disabled={isSigningOut}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+              className="hidden min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-60 md:inline-flex"
             >
               {isSigningOut ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <LogOut className="h-3.5 w-3.5" />
               )}
-              <span className="hidden sm:inline">
+              <span>
                 {isSigningOut ? t.header.loggingOut : t.header.logout}
               </span>
             </button>
+
+            {/* Mobile User Avatar / Dropdown Menu */}
+            <div ref={userMenuRef} className="relative md:hidden">
+              <button
+                type="button"
+                onClick={() => setIsUserMenuOpen((prev) => !prev)}
+                aria-expanded={isUserMenuOpen}
+                aria-label="User account menu"
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100"
+              >
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#0F2744] text-[11px] font-bold text-white">
+                  <UserIcon className="h-3.5 w-3.5" />
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+              </button>
+
+              {isUserMenuOpen && (
+                <div className="absolute right-0 mt-2 w-64 origin-top-right rounded-2xl border border-slate-200 bg-white p-3 shadow-xl ring-1 ring-slate-900/5">
+                  <div className="border-b border-slate-100 pb-2.5">
+                    <p className="truncate text-sm font-semibold text-slate-900">
+                      {profile?.full_name || email || 'Officer'}
+                    </p>
+                    {profile?.pno_number && (
+                      <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                        PNO: {profile.pno_number}
+                      </p>
+                    )}
+                    {seatOrRankBadge && (
+                      <span className="mt-1.5 inline-flex max-w-full truncate rounded-md border border-[#0F2744]/15 bg-[#0F2744]/5 px-2 py-0.5 text-[11px] font-semibold text-[#0F2744]">
+                        {allHeldSeatTitles.length > 1
+                          ? allHeldSeatTitles.join(' · ')
+                          : seatOrRankBadge}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mt-2 space-y-1">
+                    {canInstallPwa && (
+                      <button
+                        type="button"
+                        onClick={handleInstallPwa}
+                        className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-sky-800 hover:bg-sky-50"
+                      >
+                        <Download className="h-4 w-4 text-sky-600" />
+                        <span>
+                          {language === 'hi'
+                            ? 'मोबाइल ऐप इंस्टॉल करें'
+                            : 'Install Mobile App'}
+                        </span>
+                      </button>
+                    )}
+
+                    {hasValidProfile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUserMenuOpen(false);
+                          setNewPassword('');
+                          setConfirmPassword('');
+                          setShowNewPassword(false);
+                          setPasswordFeedback(null);
+                          setIsPasswordModalOpen(true);
+                        }}
+                        className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <KeyRound className="h-4 w-4 text-slate-500" />
+                        <span>
+                          {language === 'hi' ? 'पासवर्ड बदलें' : 'Change Password'}
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUserMenuOpen(false);
+                        void signOut();
+                      }}
+                      disabled={isSigningOut}
+                      className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      <span>
+                        {isSigningOut ? t.header.loggingOut : t.header.logout}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
         {/* Page Body */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">
+        <main className="min-w-0 max-w-full flex-1 overflow-x-hidden p-3.5 pb-24 sm:p-6 md:pb-8 lg:p-8">
           {showMissingProfileError ? (
             <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-amber-200 bg-white p-8 text-center shadow-xs">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
@@ -601,10 +1015,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
 
         {/* Minimal Footer */}
-        <footer className="border-t border-slate-200 bg-white px-6 py-3 text-center">
+        <footer className="hidden border-t border-slate-200 bg-white px-6 py-3 text-center md:block">
           <p className="text-xs text-slate-500">{t.footerText}</p>
         </footer>
       </div>
+
+      {hasValidProfile && profile && (
+        <Suspense fallback={null}>
+          <MobileBottomNav
+            role={profile.role}
+            authorityLevel={profile.seat?.authority_level}
+            language={language}
+            authorityPendingCount={authorityPendingCount}
+            pendingTransferForceCount={pendingTransferForceCount}
+          />
+        </Suspense>
+      )}
 
       {/* Self-Service Change Password Modal */}
       <Modal

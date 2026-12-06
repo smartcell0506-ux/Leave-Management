@@ -1139,14 +1139,15 @@ export function SeatsManager() {
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-              <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-5 py-3.5">
-                    {language === 'hi' ? 'सीट कोड' : 'Seat Code'}
-                  </th>
+        <div className="-mx-3.5 overflow-x-auto px-3.5 sm:mx-0 sm:px-0">
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+            <div className="overflow-x-auto">
+              <table className="min-w-[760px] w-full divide-y divide-slate-200 text-left text-sm">
+                <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="sticky left-0 z-10 bg-slate-50 px-5 py-3.5 md:static">
+                      {language === 'hi' ? 'सीट कोड' : 'Seat Code'}
+                    </th>
                   <th className="px-5 py-3.5">
                     {language === 'hi' ? 'पद नाम (EN / HI)' : 'Title (EN / HI)'}
                   </th>
@@ -1178,16 +1179,16 @@ export function SeatsManager() {
 
                   return (
                     <tr key={seat.id} className="transition-colors hover:bg-slate-50/70">
-                      <td className="px-5 py-3.5">
+                      <td className="sticky left-0 z-10 bg-white px-5 py-3.5 md:static md:bg-transparent">
                         <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-semibold text-slate-800">
                           {seat.seat_code}
                         </span>
                       </td>
-                      <td className="px-5 py-3.5">
+                      <td className="sticky left-0 z-10 bg-white px-5 py-3.5 md:static md:bg-transparent">
                         <p className="font-medium text-slate-900">{seat.title_en}</p>
                         <p className="text-xs text-slate-500">{seat.title_hi}</p>
                       </td>
-                      <td className="px-5 py-3.5">
+                      <td className="sticky left-0 z-10 bg-white px-5 py-3.5 md:static md:bg-transparent">
                         <span
                           className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-semibold ${
                             LEVEL_BADGE_STYLES[seat.authority_level]
@@ -1196,7 +1197,7 @@ export function SeatsManager() {
                           {AUTHORITY_LEVEL_LABELS[seat.authority_level]}
                         </span>
                       </td>
-                      <td className="px-5 py-3.5">
+                      <td className="sticky left-0 z-10 bg-white px-5 py-3.5 md:static md:bg-transparent">
                         {seat.current_officer_name || linkedOfficer ? (
                           <div>
                             <p className="font-medium text-slate-900">
@@ -1263,6 +1264,7 @@ export function SeatsManager() {
                 })}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}

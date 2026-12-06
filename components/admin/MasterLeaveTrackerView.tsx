@@ -869,7 +869,7 @@ export function MasterLeaveTrackerView() {
 
       {/* Filters Bar */}
       <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
@@ -1004,14 +1004,15 @@ export function MasterLeaveTrackerView() {
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-              <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-4 py-3.5">
-                    {language === 'hi' ? 'आवेदक' : 'Applicant'}
-                  </th>
+        <div className="-mx-3.5 overflow-x-auto px-3.5 sm:mx-0 sm:px-0">
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+            <div className="overflow-x-auto">
+              <table className="min-w-[740px] w-full divide-y divide-slate-200 text-left text-xs">
+                <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="sticky left-0 z-10 bg-slate-50 px-4 py-3.5 md:static">
+                      {language === 'hi' ? 'आवेदक' : 'Applicant'}
+                    </th>
                   <th className="px-4 py-3.5">
                     {language === 'hi' ? 'अवकाश विवरण' : 'Leave Details'}
                   </th>
@@ -1225,12 +1226,13 @@ export function MasterLeaveTrackerView() {
               <button
                 type="button"
                 onClick={() => setDisplayLimit((prev) => prev + 100)}
-                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
               >
                 Load More ({filteredApplications.length - displayLimit} remaining)
               </button>
             </div>
           )}
+          </div>
         </div>
       )}
 

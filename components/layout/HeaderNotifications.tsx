@@ -33,7 +33,7 @@ async function loadRoleAlerts(
 
   if (role === 'SUPER_ADMIN') {
     const cutoff24Iso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const [overstayRes, overdueRes, transferRes, discrepancyRes] =
+    const [overstayRes, overdueRes, transferRes, discrepancyRes, resetRes] =
       await Promise.all([
         supabase
           .from('leave_applications')
@@ -52,12 +52,17 @@ async function loadRoleAlerts(
           .from('force_discrepancy_reports')
           .select('id', { count: 'exact', head: true })
           .eq('status', 'OPEN'),
+        supabase
+          .from('password_reset_requests')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'OPEN'),
       ]);
 
     const overstayCount = overstayRes.count ?? 0;
     const overdueCount = overdueRes.count ?? 0;
     const pendingTransfers = transferRes.count ?? 0;
     const openReports = discrepancyRes.count ?? 0;
+    const openPwdTickets = resetRes.count ?? 0;
 
     if (overstayCount > 0) {
       alerts.push({
@@ -89,18 +94,18 @@ async function loadRoleAlerts(
         href: '/admin/master-leaves',
       });
     }
-    if (pendingTransfers > 0 || openReports > 0) {
+    if (pendingTransfers > 0 || openReports > 0 || openPwdTickets > 0) {
       alerts.push({
         id: 'admin-transfer-force',
         severity: 'info',
         title:
           lang === 'hi'
-            ? `${pendingTransfers} स्थानान्तरण / ${openReports} फोर्स रिपोर्ट`
-            : `${pendingTransfers} Transfer(s) · ${openReports} Force Report(s)`,
+            ? `${pendingTransfers} स्थानान्तरण · ${openReports} फोर्स · ${openPwdTickets} पासवर्ड अनुरोध`
+            : `${pendingTransfers} Transfer · ${openReports} Force · ${openPwdTickets} Password Ticket(s)`,
         detail:
           lang === 'hi'
-            ? 'स्थानान्तरण रवानगी व बल विसंगति अनुरोधों की समीक्षा करें'
-            : 'Pending Munshi transfers & SHO force discrepancy reports',
+            ? 'ट्रांसफर रवानगी, बल विसंगति व पासवर्ड रीसेट अनुरोध देखें'
+            : 'Pending Munshi transfers, SHO reports & password reset tickets',
         href: '/admin/transfer-requests',
       });
     }

@@ -19,7 +19,9 @@ export type NavIconKey =
   | 'clock'
   | 'arrow-left-right'
   | 'users-round'
-  | 'user-check';
+  | 'user-check'
+  | 'megaphone'
+  | 'scroll-text';
 
 export type NavSection = 'admin' | 'authority' | 'personal' | 'munshi';
 
@@ -59,6 +61,22 @@ export const NAV_ITEMS: NavItem[] = [
     href: '/admin/transfer-requests',
     labelKey: 'transferRequests',
     icon: 'arrow-left-right',
+    roles: ['SUPER_ADMIN'],
+    section: 'admin',
+  },
+  {
+    id: 'admin-notices',
+    href: '/admin/notices',
+    labelKey: 'notices',
+    icon: 'megaphone',
+    roles: ['SUPER_ADMIN'],
+    section: 'admin',
+  },
+  {
+    id: 'admin-audit-logs',
+    href: '/admin/audit-logs',
+    labelKey: 'auditLogs',
+    icon: 'scroll-text',
     roles: ['SUPER_ADMIN'],
     section: 'admin',
   },

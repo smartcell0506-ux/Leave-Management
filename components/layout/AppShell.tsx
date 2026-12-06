@@ -28,6 +28,7 @@ import {
 } from '@/lib/navigation';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 import { HeaderNotifications } from '@/components/layout/HeaderNotifications';
+import { HqNoticeBanner } from '@/components/layout/HqNoticeBanner';
 import { NavIcon } from '@/components/layout/NavIcon';
 import { Modal } from '@/components/ui/Modal';
 
@@ -116,7 +117,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
     async function fetchAdminPendingCounts() {
       const supabase = createClient();
-      const [transferRes, reportRes] = await Promise.all([
+      const [transferRes, reportRes, resetRes] = await Promise.all([
         supabase
           .from('unit_transfer_requests')
           .select('id', { count: 'exact', head: true })
@@ -125,10 +126,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           .from('force_discrepancy_reports')
           .select('id', { count: 'exact', head: true })
           .eq('status', 'OPEN'),
+        supabase
+          .from('password_reset_requests')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'OPEN'),
       ]);
 
       if (cancelled) return;
-      const total = (transferRes.count ?? 0) + (reportRes.count ?? 0);
+      const total =
+        (transferRes.count ?? 0) +
+        (reportRes.count ?? 0) +
+        (resetRes.count ?? 0);
       setPendingTransferForceCount(total);
     }
 
@@ -519,7 +527,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </Link>
             </div>
           ) : (
-            children
+            <>
+              <HqNoticeBanner />
+              {children}
+            </>
           )}
         </main>
 

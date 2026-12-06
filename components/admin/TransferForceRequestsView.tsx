@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  KeyRound,
   Loader2,
   RefreshCw,
   Search,
@@ -27,6 +28,8 @@ import type {
   DiscrepancyIssueType,
   DiscrepancyReportStatus,
   ForceDiscrepancyReport,
+  PasswordResetRequest,
+  PasswordResetTicketStatus,
   Profile,
   Rank,
   TransferRequestStatus,
@@ -34,7 +37,7 @@ import type {
   UnitTransferRequest,
 } from '@/types/database';
 
-type ActiveTab = 'TRANSFERS' | 'DISCREPANCIES';
+type ActiveTab = 'TRANSFERS' | 'DISCREPANCIES' | 'PASSWORD_RESETS';
 
 type PersonSnippet = Pick<
   Profile,
@@ -89,32 +92,40 @@ function getSupabaseErrorMessage(err: unknown): string {
 async function fetchTransferAndDiscrepancyData(): Promise<{
   transfers: UnitTransferRequest[];
   reports: ForceDiscrepancyReport[];
+  passwordTickets: PasswordResetRequest[];
   profilesById: Record<string, PersonSnippet>;
   ranksById: Record<string, RankSnippet>;
   unitsById: Record<string, UnitSnippet>;
 }> {
   const supabase = createClient();
 
-  const [transfersRes, reportsRes, ranksRes, unitsRes] = await Promise.all([
-    supabase
-      .from('unit_transfer_requests')
-      .select('*')
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('force_discrepancy_reports')
-      .select('*')
-      .order('created_at', { ascending: false }),
-    supabase.from('ranks').select('id, name_en, name_hi, code'),
-    supabase.from('units').select('id, name_en, name_hi, unit_type'),
-  ]);
+  const [transfersRes, reportsRes, ticketsRes, ranksRes, unitsRes] =
+    await Promise.all([
+      supabase
+        .from('unit_transfer_requests')
+        .select('*')
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('force_discrepancy_reports')
+        .select('*')
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('password_reset_requests')
+        .select('*')
+        .order('created_at', { ascending: false }),
+      supabase.from('ranks').select('id, name_en, name_hi, code'),
+      supabase.from('units').select('id, name_en, name_hi, unit_type'),
+    ]);
 
   if (transfersRes.error) throw transfersRes.error;
   if (reportsRes.error) throw reportsRes.error;
+  if (ticketsRes.error) throw ticketsRes.error;
   if (ranksRes.error) throw ranksRes.error;
   if (unitsRes.error) throw unitsRes.error;
 
   const transfers = (transfersRes.data ?? []) as UnitTransferRequest[];
   const reports = (reportsRes.data ?? []) as ForceDiscrepancyReport[];
+  const passwordTickets = (ticketsRes.data ?? []) as PasswordResetRequest[];
 
   const ranksById: Record<string, RankSnippet> = {};
   ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
@@ -131,6 +142,7 @@ async function fetchTransferAndDiscrepancyData(): Promise<{
       [
         ...transfers.flatMap((t) => [t.personnel_id, t.requested_by, t.reviewed_by]),
         ...reports.flatMap((r) => [r.reported_by, r.resolved_by]),
+        ...passwordTickets.flatMap((p) => [p.profile_id, p.resolved_by]),
       ].filter((id): id is string => Boolean(id))
     )
   );
@@ -151,6 +163,7 @@ async function fetchTransferAndDiscrepancyData(): Promise<{
   return {
     transfers,
     reports,
+    passwordTickets,
     profilesById,
     ranksById,
     unitsById,
@@ -164,6 +177,7 @@ export function TransferForceRequestsView() {
 
   const [transfers, setTransfers] = useState<UnitTransferRequest[]>([]);
   const [reports, setReports] = useState<ForceDiscrepancyReport[]>([]);
+  const [passwordTickets, setPasswordTickets] = useState<PasswordResetRequest[]>([]);
   const [profilesById, setProfilesById] = useState<Record<string, PersonSnippet>>({});
   const [ranksById, setRanksById] = useState<Record<string, RankSnippet>>({});
   const [unitsById, setUnitsById] = useState<Record<string, UnitSnippet>>({});
@@ -177,6 +191,9 @@ export function TransferForceRequestsView() {
   const [reportStatusFilter, setReportStatusFilter] = useState<
     'ALL' | DiscrepancyReportStatus
   >('OPEN');
+  const [ticketStatusFilter, setTicketStatusFilter] = useState<
+    'ALL' | PasswordResetTicketStatus
+  >('OPEN');
 
   const [processingTransferId, setProcessingTransferId] = useState<string | null>(null);
   const [rejectTarget, setRejectTarget] = useState<UnitTransferRequest | null>(null);
@@ -184,6 +201,7 @@ export function TransferForceRequestsView() {
   const [isRejecting, setIsRejecting] = useState(false);
 
   const [resolvingReportId, setResolvingReportId] = useState<string | null>(null);
+  const [updatingTicketId, setUpdatingTicketId] = useState<string | null>(null);
   const lastLoadErrorRef = useRef<{ key: string; at: number } | null>(null);
 
   const reportLoadErrorOnce = useCallback(
@@ -213,6 +231,7 @@ export function TransferForceRequestsView() {
       lastLoadErrorRef.current = null;
       setTransfers(res.transfers);
       setReports(res.reports);
+      setPasswordTickets(res.passwordTickets);
       setProfilesById(res.profilesById);
       setRanksById(res.ranksById);
       setUnitsById(res.unitsById);
@@ -233,6 +252,7 @@ export function TransferForceRequestsView() {
         lastLoadErrorRef.current = null;
         setTransfers(res.transfers);
         setReports(res.reports);
+        setPasswordTickets(res.passwordTickets);
         setProfilesById(res.profilesById);
         setRanksById(res.ranksById);
         setUnitsById(res.unitsById);
@@ -257,9 +277,66 @@ export function TransferForceRequestsView() {
       approvedTransfers: transfers.filter((t) => t.status === 'APPROVED').length,
       openReports: reports.filter((r) => r.status === 'OPEN').length,
       resolvedReports: reports.filter((r) => r.status === 'RESOLVED').length,
+      openPwdTickets: passwordTickets.filter((t) => t.status === 'OPEN').length,
     }),
-    [transfers, reports]
+    [transfers, reports, passwordTickets]
   );
+
+  const filteredPasswordTickets = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return passwordTickets.filter((t) => {
+      if (ticketStatusFilter !== 'ALL' && t.status !== ticketStatusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const person = t.profile_id ? profilesById[t.profile_id] : undefined;
+      return (
+        t.pno_number.toLowerCase().includes(q) ||
+        t.mobile.toLowerCase().includes(q) ||
+        (person?.full_name ?? '').toLowerCase().includes(q) ||
+        (t.remarks ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [passwordTickets, ticketStatusFilter, searchQuery, profilesById]);
+
+  async function handleUpdatePasswordTicket(
+    ticket: PasswordResetRequest,
+    nextStatus: 'RESOLVED' | 'REJECTED'
+  ) {
+    if (!profile) return;
+    setUpdatingTicketId(ticket.id);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from('password_reset_requests')
+        .update({
+          status: nextStatus,
+          resolved_by: profile.id,
+          resolved_at: new Date().toISOString(),
+        })
+        .eq('id', ticket.id);
+      if (error) throw error;
+
+      toast.success(
+        nextStatus === 'RESOLVED'
+          ? language === 'hi'
+            ? 'पासवर्ड टिकट पूर्ण चिह्नित'
+            : 'Password Ticket Marked Resolved'
+          : language === 'hi'
+            ? 'टिकट अस्वीकृत'
+            : 'Password Ticket Rejected'
+      );
+      await loadData();
+      dispatchAdminBadgeRefresh();
+    } catch (err) {
+      toast.error(
+        'Update Failed',
+        getSupabaseErrorMessage(err)
+      );
+    } finally {
+      setUpdatingTicketId(null);
+    }
+  }
 
   const filteredTransfers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -623,6 +700,33 @@ export function TransferForceRequestsView() {
                 {counts.openReports}
               </span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('PASSWORD_RESETS')}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+                activeTab === 'PASSWORD_RESETS'
+                  ? 'bg-[#0F2744] text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <span>
+                {language === 'hi'
+                  ? 'पासवर्ड रीसेट अनुरोध'
+                  : 'Password Reset Tickets'}
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                  activeTab === 'PASSWORD_RESETS'
+                    ? 'bg-white/20 text-white'
+                    : counts.openPwdTickets > 0
+                      ? 'bg-indigo-100 text-indigo-800'
+                      : 'bg-white text-slate-600'
+                }`}
+              >
+                {counts.openPwdTickets}
+              </span>
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -663,7 +767,7 @@ export function TransferForceRequestsView() {
                   {language === 'hi' ? 'अस्वीकृत (REJECTED)' : 'Rejected'}
                 </option>
               </select>
-            ) : (
+            ) : activeTab === 'DISCREPANCIES' ? (
               <select
                 aria-label="Filter discrepancy status"
                 value={reportStatusFilter}
@@ -680,6 +784,30 @@ export function TransferForceRequestsView() {
                 </option>
                 <option value="RESOLVED">
                   {language === 'hi' ? 'समाधान पूर्ण (RESOLVED)' : 'Resolved'}
+                </option>
+              </select>
+            ) : (
+              <select
+                aria-label="Filter password ticket status"
+                value={ticketStatusFilter}
+                onChange={(e) =>
+                  setTicketStatusFilter(
+                    e.target.value as 'ALL' | PasswordResetTicketStatus
+                  )
+                }
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+              >
+                <option value="ALL">
+                  {language === 'hi' ? 'सभी स्थितियाँ' : 'All Statuses'}
+                </option>
+                <option value="OPEN">
+                  {language === 'hi' ? 'लंबित (OPEN)' : 'Open'}
+                </option>
+                <option value="RESOLVED">
+                  {language === 'hi' ? 'पूर्ण (RESOLVED)' : 'Resolved'}
+                </option>
+                <option value="REJECTED">
+                  {language === 'hi' ? 'अस्वीकृत (REJECTED)' : 'Rejected'}
                 </option>
               </select>
             )}
@@ -823,6 +951,17 @@ export function TransferForceRequestsView() {
                                   {formatTimestampIst(req.reviewed_at, language)}
                                 </p>
                               )}
+                              {req.joined_at ? (
+                                <p className="mt-1 inline-flex rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-800">
+                                  Joined: {req.joining_gd_no}
+                                </p>
+                              ) : (
+                                <p className="mt-1 text-[10px] font-medium text-amber-700">
+                                  {language === 'hi'
+                                    ? 'गंतव्य आमद प्रतीक्षारत'
+                                    : 'Awaiting Dest. Joining'}
+                                </p>
+                              )}
                             </div>
                           ) : (
                             <div>
@@ -876,6 +1015,132 @@ export function TransferForceRequestsView() {
                           ) : (
                             <span className="text-xs text-slate-400">—</span>
                           )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
+      ) : activeTab === 'PASSWORD_RESETS' ? (
+        filteredPasswordTickets.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
+            <KeyRound className="mx-auto h-8 w-8 text-slate-400" />
+            <p className="mt-3 text-sm font-semibold text-slate-900">
+              {language === 'hi'
+                ? 'कोई पासवर्ड रीसेट अनुरोध नहीं मिला'
+                : 'No Password Reset Tickets Found'}
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'पीएनओ व नाम' : 'PNO & Personnel'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'मोबाइल' : 'Verified Mobile'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'टिप्पणी / समय' : 'Remarks & Time'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'स्थिति' : 'Status'}
+                    </th>
+                    <th className="px-4 py-3.5 text-right">
+                      {language === 'hi' ? 'कार्यवाही' : 'Actions'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredPasswordTickets.map((ticket) => {
+                    const person = ticket.profile_id
+                      ? profilesById[ticket.profile_id]
+                      : undefined;
+                    const isBusy = updatingTicketId === ticket.id;
+                    return (
+                      <tr key={ticket.id} className="align-top hover:bg-slate-50/70">
+                        <td className="px-4 py-3.5">
+                          <p className="text-sm font-semibold text-slate-900">
+                            {person?.full_name ?? 'Active Personnel'}
+                          </p>
+                          <p className="font-mono text-[11px] text-slate-500">
+                            PNO: {ticket.pno_number}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3.5 font-mono font-semibold text-slate-800">
+                          {ticket.mobile}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <p className="text-slate-700">{ticket.remarks || '—'}</p>
+                          <p className="mt-0.5 text-[10px] text-slate-400">
+                            {formatTimestampIst(ticket.created_at, language)}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <span
+                            className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                              ticket.status === 'OPEN'
+                                ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                : ticket.status === 'RESOLVED'
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                  : 'border-red-200 bg-red-50 text-red-700'
+                            }`}
+                          >
+                            {ticket.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 text-right">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <Link
+                              href="/admin/users"
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5 text-[#0F2744]" />
+                              <span>
+                                {language === 'hi' ? 'रीसेट / यूज़र खोलें' : 'Open User Mgmt'}
+                              </span>
+                            </Link>
+                            {ticket.status === 'OPEN' && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    handleUpdatePasswordTicket(ticket, 'RESOLVED')
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+                                >
+                                  {isBusy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                  )}
+                                  <span>
+                                    {language === 'hi' ? 'पूर्ण' : 'Mark Resolved'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    handleUpdatePasswordTicket(ticket, 'REJECTED')
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
+                                >
+                                  <XCircle className="h-3.5 w-3.5" />
+                                  <span>
+                                    {language === 'hi' ? 'अस्वीकार' : 'Reject'}
+                                  </span>
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );

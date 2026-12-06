@@ -131,7 +131,7 @@ async function fetchMunshiDeskData(unitId: string): Promise<{
     supabase
       .from('unit_transfer_requests')
       .select('*')
-      .eq('from_unit_id', unitId)
+      .or(`from_unit_id.eq.${unitId},and(to_unit_id.eq.${unitId},status.eq.APPROVED)`)
       .order('created_at', { ascending: false }),
   ]);
 
@@ -192,7 +192,19 @@ export function MunshiGdDeskView() {
   const [transferRequests, setTransferRequests] = useState<UnitTransferRequest[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<DeskTab>('APPROVED');
+  const [transferSubTab, setTransferSubTab] = useState<'OUTGOING' | 'INCOMING'>(
+    'OUTGOING'
+  );
+  const [prioritySlice, setPrioritySlice] = useState<
+    'NONE' | 'DEPARTING_TODAY' | 'RETURNING_TODAY'
+  >('NONE');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Incoming Joining Confirmation Modal
+  const [joiningTarget, setJoiningTarget] = useState<UnitTransferRequest | null>(null);
+  const [joiningGdNo, setJoiningGdNo] = useState('');
+  const [joiningDate, setJoiningDate] = useState(() => getTodayIstYmd());
+  const [isSavingJoining, setIsSavingJoining] = useState(false);
 
   // Transfer Ravanagi Modal
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
@@ -277,15 +289,52 @@ export function MunshiGdDeskView() {
     };
   }, [profile?.unit_id, toast, language]);
 
+  const outgoingTransfers = useMemo(
+    () => transferRequests.filter((t) => t.from_unit_id === profile?.unit_id),
+    [transferRequests, profile?.unit_id]
+  );
+
+  const incomingTransfers = useMemo(
+    () =>
+      transferRequests.filter(
+        (t) => t.to_unit_id === profile?.unit_id && t.status === 'APPROVED'
+      ),
+    [transferRequests, profile?.unit_id]
+  );
+
+  const todayYmd = getTodayIstYmd();
+
+  const todayPriority = useMemo(() => {
+    const departingTodaySet = new Set(
+      applications
+        .filter(
+          (a) =>
+            a.status === 'APPROVED' && addDaysToYmd(a.start_date, -1) <= todayYmd
+        )
+        .map((a) => a.id)
+    );
+    const returningTodaySet = new Set(
+      applications
+        .filter(
+          (a) => a.status === 'DEPARTED' && addDaysToYmd(a.end_date, 1) === todayYmd
+        )
+        .map((a) => a.id)
+    );
+    return { departingTodaySet, returningTodaySet };
+  }, [applications, todayYmd]);
+
   const counts = useMemo(
     () => ({
       APPROVED: applications.filter((a) => a.status === 'APPROVED').length,
       DEPARTED: applications.filter((a) => a.status === 'DEPARTED').length,
       OVERSTAY: applications.filter((a) => a.status === 'OVERSTAY').length,
       RETURNED: applications.filter((a) => a.status === 'RETURNED').length,
-      TRANSFER_RAVANAGI: transferRequests.filter((t) => t.status === 'PENDING').length,
+      TRANSFER_RAVANAGI:
+        outgoingTransfers.filter((t) => t.status === 'PENDING').length +
+        incomingTransfers.filter((t) => !t.joined_at).length,
+      awaitingIncomingJoining: incomingTransfers.filter((t) => !t.joined_at).length,
     }),
-    [applications, transferRequests]
+    [applications, outgoingTransfers, incomingTransfers]
   );
 
   const unitsById = useMemo(() => {
@@ -324,26 +373,49 @@ export function MunshiGdDeskView() {
   );
 
   const filteredTransferRequests = useMemo(() => {
+    const source =
+      transferSubTab === 'OUTGOING' ? outgoingTransfers : incomingTransfers;
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return transferRequests;
-    return transferRequests.filter((req) => {
+    if (!q) return source;
+    return source.filter((req) => {
       const person = applicantsById[req.personnel_id];
-      const toUnit = unitsById[req.to_unit_id];
+      const otherUnit =
+        unitsById[transferSubTab === 'OUTGOING' ? req.to_unit_id : req.from_unit_id];
       return (
         (person?.full_name ?? '').toLowerCase().includes(q) ||
         (person?.pno_number ?? '').toLowerCase().includes(q) ||
         req.transfer_order_no.toLowerCase().includes(q) ||
         req.ravanagi_gd_no.toLowerCase().includes(q) ||
-        (toUnit?.name_en ?? '').toLowerCase().includes(q) ||
-        (toUnit?.name_hi ?? '').toLowerCase().includes(q)
+        (req.joining_gd_no ?? '').toLowerCase().includes(q) ||
+        (otherUnit?.name_en ?? '').toLowerCase().includes(q) ||
+        (otherUnit?.name_hi ?? '').toLowerCase().includes(q)
       );
     });
-  }, [transferRequests, applicantsById, unitsById, searchQuery]);
+  }, [
+    transferSubTab,
+    outgoingTransfers,
+    incomingTransfers,
+    applicantsById,
+    unitsById,
+    searchQuery,
+  ]);
 
   const filteredApps = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return applications.filter((app) => {
       if (app.status !== activeTab) return false;
+      if (
+        prioritySlice === 'DEPARTING_TODAY' &&
+        !todayPriority.departingTodaySet.has(app.id)
+      ) {
+        return false;
+      }
+      if (
+        prioritySlice === 'RETURNING_TODAY' &&
+        !todayPriority.returningTodaySet.has(app.id)
+      ) {
+        return false;
+      }
       if (!q) return true;
       const applicant = applicantsById[app.applicant_id];
       return (
@@ -353,7 +425,49 @@ export function MunshiGdDeskView() {
         (app.gd_return_no ?? '').toLowerCase().includes(q)
       );
     });
-  }, [applications, applicantsById, activeTab, searchQuery]);
+  }, [
+    applications,
+    applicantsById,
+    activeTab,
+    prioritySlice,
+    todayPriority,
+    searchQuery,
+  ]);
+
+  async function handleConfirmTransferJoining(
+    e: React.FormEvent<HTMLFormElement>
+  ) {
+    e.preventDefault();
+    if (!joiningTarget || !joiningGdNo.trim() || !joiningDate) return;
+
+    setIsSavingJoining(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.rpc('confirm_unit_transfer_joining', {
+        p_request_id: joiningTarget.id,
+        p_joining_gd_no: joiningGdNo.trim(),
+        p_joining_date: joiningDate,
+      });
+      if (error) throw error;
+
+      toast.success(
+        language === 'hi'
+          ? 'स्थानान्तरण आमद दर्ज हुई'
+          : 'Transfer Joining Recorded',
+        `GD No: ${joiningGdNo.trim()}`
+      );
+      setJoiningTarget(null);
+      setJoiningGdNo('');
+      await reloadDesk();
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'आमद दर्ज करने में त्रुटि' : 'Failed to record joining',
+        err instanceof Error ? err.message : 'Unable to save joining GD.'
+      );
+    } finally {
+      setIsSavingJoining(false);
+    }
+  }
 
   function openTransferModal() {
     setTransferPersonnelId('');
@@ -735,6 +849,75 @@ export function MunshiGdDeskView() {
         </div>
       ) : (
         <>
+          {/* Today's Priority Morning Alert Strip */}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (prioritySlice === 'DEPARTING_TODAY') {
+                  setPrioritySlice('NONE');
+                } else {
+                  setActiveTab('APPROVED');
+                  setPrioritySlice('DEPARTING_TODAY');
+                }
+              }}
+              className={`flex items-center justify-between rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+                prioritySlice === 'DEPARTING_TODAY'
+                  ? 'border-[#0F2744] bg-[#0F2744]/5 ring-2 ring-[#0F2744]/15'
+                  : 'border-emerald-200/80 bg-white hover:border-emerald-300'
+              }`}
+            >
+              <div>
+                <p className="text-xs font-semibold text-emerald-800">
+                  {language === 'hi'
+                    ? 'आज रवानगी हेतु पात्र (Eligible to Depart Today)'
+                    : 'Eligible to Depart Today'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {language === 'hi'
+                    ? 'फ़िल्टर करने के लिए क्लिक करें'
+                    : 'Click to filter Ready for Departure list'}
+                </p>
+              </div>
+              <span className="rounded-xl bg-emerald-50 px-3 py-1.5 text-lg font-bold text-emerald-700">
+                {todayPriority.departingTodaySet.size}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (prioritySlice === 'RETURNING_TODAY') {
+                  setPrioritySlice('NONE');
+                } else {
+                  setActiveTab('DEPARTED');
+                  setPrioritySlice('RETURNING_TODAY');
+                }
+              }}
+              className={`flex items-center justify-between rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+                prioritySlice === 'RETURNING_TODAY'
+                  ? 'border-amber-500 bg-amber-50 ring-2 ring-amber-500/20'
+                  : 'border-amber-200/80 bg-white hover:border-amber-300'
+              }`}
+            >
+              <div>
+                <p className="text-xs font-semibold text-amber-800">
+                  {language === 'hi'
+                    ? 'आज 12:00 PM तक आमद देय (Due to Return Today)'
+                    : 'Due to Return Today by 12:00 PM'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {language === 'hi'
+                    ? 'ओवरस्टे से पहले जीडी आमद हेतु संपर्क करें'
+                    : 'Track today’s returns before 12 PM overstay cutoff'}
+                </p>
+              </div>
+              <span className="rounded-xl bg-amber-50 px-3 py-1.5 text-lg font-bold text-amber-700">
+                {todayPriority.returningTodaySet.size}
+              </span>
+            </button>
+          </div>
+
           {/* Tabs + Search */}
           <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
             <div className="flex flex-wrap gap-2">
@@ -754,7 +937,10 @@ export function MunshiGdDeskView() {
                   <button
                     key={tab.key}
                     type="button"
-                    onClick={() => setActiveTab(tab.key)}
+                    onClick={() => {
+                      setActiveTab(tab.key);
+                      setPrioritySlice('NONE');
+                    }}
                     className={`inline-flex items-center gap-2 rounded-xl border border-transparent px-3.5 py-2 text-xs font-semibold transition-colors ${badgeTone}`}
                   >
                     <span>{tab.label}</span>
@@ -793,18 +979,58 @@ export function MunshiGdDeskView() {
               </div>
 
               {activeTab === 'TRANSFER_RAVANAGI' && (
-                <button
-                  type="button"
-                  onClick={openTransferModal}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>
-                    {language === 'hi'
-                      ? '+ स्थानान्तरण रवानगी अनुरोध'
-                      : '+ Request Transfer Ravanagi'}
-                  </span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setTransferSubTab('OUTGOING')}
+                      className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${
+                        transferSubTab === 'OUTGOING'
+                          ? 'bg-white text-[#0F2744] shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {language === 'hi'
+                        ? `प्रस्थान रवानगी (${outgoingTransfers.length})`
+                        : `Outgoing Ravanagi (${outgoingTransfers.length})`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTransferSubTab('INCOMING')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition-colors ${
+                        transferSubTab === 'INCOMING'
+                          ? 'bg-white text-[#0F2744] shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <span>
+                        {language === 'hi'
+                          ? 'स्थानान्तरण आमद (Incoming)'
+                          : 'Incoming Joining (Aamad)'}
+                      </span>
+                      {counts.awaitingIncomingJoining > 0 && (
+                        <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                          {counts.awaitingIncomingJoining}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+
+                  {transferSubTab === 'OUTGOING' && (
+                    <button
+                      type="button"
+                      onClick={openTransferModal}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>
+                        {language === 'hi'
+                          ? '+ स्थानान्तरण रवानगी अनुरोध'
+                          : '+ Request Transfer Ravanagi'}
+                      </span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -817,14 +1043,22 @@ export function MunshiGdDeskView() {
               <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
                 <CheckCircle2 className="mx-auto h-8 w-8 text-slate-400" />
                 <p className="mt-3 text-sm font-semibold text-slate-900">
-                  {language === 'hi'
-                    ? 'कोई स्थानान्तरण रवानगी अनुरोध नहीं'
-                    : 'No Transfer Ravanagi Requests'}
+                  {transferSubTab === 'INCOMING'
+                    ? language === 'hi'
+                      ? 'कोई आगामी स्थानान्तरण आमद नहीं'
+                      : 'No Incoming Approved Transfers'
+                    : language === 'hi'
+                      ? 'कोई स्थानान्तरण रवानगी अनुरोध नहीं'
+                      : 'No Transfer Ravanagi Requests'}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  {language === 'hi'
-                    ? 'स्थानान्तरित कार्मिक की रवानगी दर्ज करने के लिए "+ स्थानान्तरण रवानगी अनुरोध" पर क्लिक करें।'
-                    : 'Click "+ Request Transfer Ravanagi" to submit an outward transfer request to Smart Cell.'}
+                  {transferSubTab === 'INCOMING'
+                    ? language === 'hi'
+                      ? 'स्मार्ट सेल द्वारा अन्य थानों से आपके थाने में स्वीकृत स्थानान्तरण यहाँ दिखेंगे।'
+                      : 'Transfers approved by Smart Cell into your unit will appear here for Joining GD confirmation.'
+                    : language === 'hi'
+                      ? 'स्थानान्तरित कार्मिक की रवानगी दर्ज करने के लिए "+ स्थानान्तरण रवानगी अनुरोध" पर क्लिक करें।'
+                      : 'Click "+ Request Transfer Ravanagi" to submit an outward transfer request to Smart Cell.'}
                 </p>
               </div>
             ) : (
@@ -837,7 +1071,13 @@ export function MunshiGdDeskView() {
                           {language === 'hi' ? 'कार्मिक / पीएनओ' : 'Personnel / PNO'}
                         </th>
                         <th className="px-4 py-3.5">
-                          {language === 'hi' ? 'गंतव्य इकाई' : 'Destination Unit'}
+                          {transferSubTab === 'INCOMING'
+                            ? language === 'hi'
+                              ? 'पूर्व इकाई (जहाँ से आए)'
+                              : 'Transferred From Unit'
+                            : language === 'hi'
+                              ? 'गंतव्य इकाई'
+                              : 'Destination Unit'}
                         </th>
                         <th className="px-4 py-3.5">
                           {language === 'hi'
@@ -845,10 +1085,16 @@ export function MunshiGdDeskView() {
                             : 'Order & Ravanagi GD'}
                         </th>
                         <th className="px-4 py-3.5">
-                          {language === 'hi' ? 'अनुरोधकर्ता' : 'Requested By'}
+                          {language === 'hi' ? 'आमद स्थिति' : 'Destination Joining'}
                         </th>
-                        <th className="px-4 py-3.5">
-                          {language === 'hi' ? 'स्थिति' : 'Status'}
+                        <th className="px-4 py-3.5 text-right">
+                          {transferSubTab === 'INCOMING'
+                            ? language === 'hi'
+                              ? 'कार्यवाही'
+                              : 'Action'
+                            : language === 'hi'
+                              ? 'स्थिति'
+                              : 'Approval Status'}
                         </th>
                       </tr>
                     </thead>
@@ -856,8 +1102,12 @@ export function MunshiGdDeskView() {
                       {filteredTransferRequests.map((req) => {
                         const person = applicantsById[req.personnel_id];
                         const rank = person?.rank_id ? ranksById[person.rank_id] : null;
-                        const toUnit = unitsById[req.to_unit_id];
-                        const requester = applicantsById[req.requested_by];
+                        const otherUnit =
+                          unitsById[
+                            transferSubTab === 'INCOMING'
+                              ? req.from_unit_id
+                              : req.to_unit_id
+                          ];
                         return (
                           <tr key={req.id} className="align-top hover:bg-slate-50/70">
                             <td className="px-4 py-3.5">
@@ -873,16 +1123,16 @@ export function MunshiGdDeskView() {
                               <div className="inline-flex items-center gap-1.5 font-medium text-slate-800">
                                 <ArrowRight className="h-3.5 w-3.5 text-[#0F2744]" />
                                 <span>
-                                  {toUnit
+                                  {otherUnit
                                     ? language === 'hi'
-                                      ? toUnit.name_hi
-                                      : toUnit.name_en
+                                      ? otherUnit.name_hi
+                                      : otherUnit.name_en
                                     : '—'}
                                 </span>
                               </div>
-                              {toUnit && (
+                              {otherUnit && (
                                 <p className="mt-0.5 text-[10px] text-slate-400">
-                                  {toUnit.unit_type}
+                                  {otherUnit.unit_type}
                                 </p>
                               )}
                             </td>
@@ -901,16 +1151,57 @@ export function MunshiGdDeskView() {
                                 </p>
                               )}
                             </td>
-                            <td className="px-4 py-3.5 text-slate-600">
-                              <p className="font-medium text-slate-800">
-                                {requester?.full_name ?? 'Unit Munshi'}
-                              </p>
-                              <p className="text-[11px] text-slate-400">
-                                {formatTimestampIst(req.created_at, language)}
-                              </p>
-                            </td>
                             <td className="px-4 py-3.5">
-                              {req.status === 'PENDING' ? (
+                              {req.joined_at ? (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                    <CheckCircle2 className="h-3 w-3" />
+                                    <span>Joined: {req.joining_gd_no}</span>
+                                  </span>
+                                  {req.joining_date && (
+                                    <p className="mt-0.5 text-[10px] text-slate-500">
+                                      {formatDisplayDate(req.joining_date, language)}
+                                    </p>
+                                  )}
+                                </div>
+                              ) : req.status === 'APPROVED' ? (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                                  <Clock className="h-3 w-3" />
+                                  <span>
+                                    {language === 'hi'
+                                      ? 'आमद प्रतीक्षारत'
+                                      : 'Awaiting Joining Aamad'}
+                                  </span>
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5 text-right">
+                              {transferSubTab === 'INCOMING' ? (
+                                !req.joined_at ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setJoiningTarget(req);
+                                      setJoiningGdNo('');
+                                      setJoiningDate(getTodayIstYmd());
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                                  >
+                                    <LogIn className="h-3.5 w-3.5" />
+                                    <span>
+                                      {language === 'hi'
+                                        ? 'आमद दर्ज करें'
+                                        : 'Confirm Joining'}
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <span className="text-[11px] font-semibold text-emerald-700">
+                                    {language === 'hi' ? 'पूर्ण' : 'Completed'}
+                                  </span>
+                                )
+                              ) : req.status === 'PENDING' ? (
                                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
                                   <Clock className="h-3 w-3" />
                                   <span>
@@ -920,21 +1211,14 @@ export function MunshiGdDeskView() {
                                   </span>
                                 </span>
                               ) : req.status === 'APPROVED' ? (
-                                <div>
-                                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                                    <CheckCircle2 className="h-3 w-3" />
-                                    <span>
-                                      {language === 'hi' ? 'स्वीकृत' : 'Approved'}
-                                    </span>
+                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  <span>
+                                    {language === 'hi' ? 'स्वीकृत' : 'Approved'}
                                   </span>
-                                  {req.reviewed_at && (
-                                    <p className="mt-0.5 text-[10px] text-slate-400">
-                                      {formatTimestampIst(req.reviewed_at, language)}
-                                    </p>
-                                  )}
-                                </div>
+                                </span>
                               ) : (
-                                <div>
+                                <div className="text-right">
                                   <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[11px] font-semibold text-red-700">
                                     <XCircle className="h-3 w-3" />
                                     <span>
@@ -1465,6 +1749,76 @@ export function MunshiGdDeskView() {
                 {language === 'hi'
                   ? 'स्मार्ट सेल को भेजें'
                   : 'Submit Transfer Request'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Incoming Transfer Joining (Aamad) Modal */}
+      <Modal
+        open={Boolean(joiningTarget)}
+        onClose={() => !isSavingJoining && setJoiningTarget(null)}
+        title={
+          language === 'hi'
+            ? 'स्थानान्तरण आमद दर्ज करें / Confirm Transfer Joining'
+            : 'Confirm Incoming Transfer Joining'
+        }
+        subtitle={
+          joiningTarget
+            ? `${applicantsById[joiningTarget.personnel_id]?.full_name ?? ''} (${
+                applicantsById[joiningTarget.personnel_id]?.pno_number ?? ''
+              })`
+            : undefined
+        }
+      >
+        <form onSubmit={handleConfirmTransferJoining} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'आमद जीडी संख्या' : 'Joining GD Number'}{' '}
+              <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={joiningGdNo}
+              onChange={(e) => setJoiningGdNo(e.target.value)}
+              placeholder="e.g. GD-14/2026"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'आमद दिनांक' : 'Joining Date'}{' '}
+              <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="date"
+              required
+              value={joiningDate}
+              onChange={(e) => setJoiningDate(e.target.value)}
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isSavingJoining}
+              onClick={() => setJoiningTarget(null)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              disabled={isSavingJoining}
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+            >
+              {isSavingJoining && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>
+                {language === 'hi' ? 'आमद पुष्टि करें' : 'Confirm Joining'}
               </span>
             </button>
           </div>

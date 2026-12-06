@@ -38,6 +38,8 @@ export interface Translations {
     dashboard: string;
     masterLeaves: string;
     transferRequests: string;
+    notices: string;
+    auditLogs: string;
     hobRegister: string;
     units: string;
     seats: string;
@@ -108,6 +110,8 @@ export const translations: Record<Language, Translations> = {
       dashboard: 'Dashboard',
       masterLeaves: 'Master Leave Tracker',
       transferRequests: 'Transfer & Force Requests',
+      notices: 'HQ Notices & Orders',
+      auditLogs: 'Security Audit Logs',
       hobRegister: 'HOB / EL Register',
       units: 'Units & Thanas',
       seats: 'Authority Seats',
@@ -179,6 +183,8 @@ export const translations: Record<Language, Translations> = {
       dashboard: 'डैशबोर्ड',
       masterLeaves: 'मास्टर अवकाश ट्रैकर',
       transferRequests: 'स्थानान्तरण एवं फोर्स अनुरोध',
+      notices: 'मुख्यालय आदेश एवं सूचनाएं',
+      auditLogs: 'सुरक्षा ऑडिट लॉग',
       hobRegister: 'एचओबी / ईएल रजिस्टर',
       units: 'इकाइयाँ एवं थाने',
       seats: 'अधिकारी पद (सीटें)',

@@ -2,10 +2,21 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, Eye, EyeOff, Languages, Loader2, Lock, Phone } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  HelpCircle,
+  Languages,
+  Loader2,
+  Lock,
+  Phone,
+} from 'lucide-react';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
+import { Modal } from '@/components/ui/Modal';
 
 function resolveDeterministicAuthEmail(identifier: string): string | null {
   const clean = identifier.trim();
@@ -38,7 +49,7 @@ function resolveDeterministicAuthEmail(identifier: string): string | null {
 
 export function LoginForm() {
   const router = useRouter();
-  const { t, toggleLanguage } = useLanguage();
+  const { language, t, toggleLanguage } = useLanguage();
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -46,7 +57,61 @@ export function LoginForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Forgot Password / Help modal state
+  const [isForgotOpen, setIsForgotOpen] = useState(false);
+  const [resetPno, setResetPno] = useState('');
+  const [resetMobile, setResetMobile] = useState('');
+  const [resetRemarks, setResetRemarks] = useState('');
+  const [isSubmittingReset, setIsSubmittingReset] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
   const supabaseConfigured = isSupabaseConfigured();
+
+  async function handleForgotSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setResetFeedback(null);
+    setIsSubmittingReset(true);
+    try {
+      const res = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pno_number: resetPno,
+          mobile: resetMobile,
+          remarks: resetRemarks,
+        }),
+      });
+      const json = (await res.json()) as { error?: string; success?: boolean };
+      if (!res.ok) {
+        setResetFeedback({
+          type: 'error',
+          text: json.error || 'Unable to submit reset request.',
+        });
+        return;
+      }
+
+      setResetFeedback({
+        type: 'success',
+        text:
+          language === 'hi'
+            ? 'पासवर्ड रीसेट अनुरोध स्मार्ट सेल को भेज दिया गया है।'
+            : 'Password reset request sent to Smart Cell Ayodhya. Please contact Smart Cell for your new password.',
+      });
+      setResetPno('');
+      setResetMobile('');
+      setResetRemarks('');
+    } catch {
+      setResetFeedback({
+        type: 'error',
+        text: 'Network error. Please try again.',
+      });
+    } finally {
+      setIsSubmittingReset(false);
+    }
+  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -286,6 +351,24 @@ export function LoginForm() {
               {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>{isSubmitting ? t.login.submittingButton : t.login.submitButton}</span>
             </button>
+
+            <div className="pt-1 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetFeedback(null);
+                  setIsForgotOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-[#0F1E3D]"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+                <span>
+                  {language === 'hi'
+                    ? 'पासवर्ड भूल गए? / स्मार्ट सेल सहायता'
+                    : 'Forgot Password? / Request Smart Cell Reset'}
+                </span>
+              </button>
+            </div>
           </form>
         </div>
       </main>
@@ -294,6 +377,109 @@ export function LoginForm() {
       <footer className="mt-6 w-full max-w-md text-center">
         <p className="text-xs text-slate-500">{t.footerText}</p>
       </footer>
+
+      {/* Forgot Password Modal */}
+      <Modal
+        open={isForgotOpen}
+        onClose={() => !isSubmittingReset && setIsForgotOpen(false)}
+        title={
+          language === 'hi'
+            ? 'पासवर्ड रीसेट सहायता'
+            : 'Forgot Password / Login Help'
+        }
+        subtitle={
+          language === 'hi'
+            ? 'अपना पीएनओ और पंजीकृत मोबाइल नंबर सत्यापित कर स्मार्ट सेल को अनुरोध भेजें'
+            : 'Verify your PNO & registered mobile to submit a reset ticket to Smart Cell'
+        }
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleForgotSubmit} className="space-y-4">
+          {resetFeedback && (
+            <div
+              role="alert"
+              className={`flex items-start gap-2 rounded-xl border p-3 text-xs font-medium ${
+                resetFeedback.type === 'success'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-red-200 bg-red-50 text-red-800'
+              }`}
+            >
+              {resetFeedback.type === 'success' ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              ) : (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              )}
+              <span>{resetFeedback.text}</span>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'पीएनओ / कोड' : 'PNO Number / Office Code'}{' '}
+              <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={resetPno}
+              onChange={(e) => setResetPno(e.target.value)}
+              placeholder="e.g. 182045678"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F1E3D] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'पंजीकृत मोबाइल / CUG' : 'Registered Mobile / CUG'}{' '}
+              <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="tel"
+              required
+              value={resetMobile}
+              onChange={(e) => setResetMobile(e.target.value)}
+              placeholder="10-digit mobile number"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F1E3D] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'थाना / टिप्पणी (वैकल्पिक)' : 'Unit / Remarks (Optional)'}
+            </label>
+            <input
+              type="text"
+              value={resetRemarks}
+              onChange={(e) => setResetRemarks(e.target.value)}
+              placeholder={
+                language === 'hi' ? 'उदा. थाना कोतवाली नगर' : 'e.g. Thana Kotwali Nagar'
+              }
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F1E3D] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isSubmittingReset}
+              onClick={() => setIsForgotOpen(false)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {language === 'hi' ? 'बंद करें' : 'Close'}
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmittingReset}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F1E3D] px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+            >
+              {isSubmittingReset && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>
+                {language === 'hi' ? 'अनुरोध भेजें' : 'Submit Reset Request'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -3,11 +3,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   CalendarClock,
   CheckCircle2,
   Clock,
   Download,
   FileSpreadsheet,
+  Gauge,
   LayoutDashboard,
   Loader2,
   Printer,
@@ -29,6 +31,7 @@ import {
 } from '@/lib/leave-schedule';
 import type {
   ApplicationStatus,
+  ApprovalLog,
   LeaveApplication,
   LeaveType,
   Profile,
@@ -55,6 +58,10 @@ interface ExecutiveDashboardData {
   ranksById: Record<string, RankSnippet>;
   seatsById: Record<string, SeatSnippet>;
   applications: LeaveApplication[];
+  approvalLogs: Pick<
+    ApprovalLog,
+    'id' | 'application_id' | 'actor_seat_id' | 'action' | 'created_at'
+  >[];
 }
 
 function escapeCsvCell(value: string | number | null | undefined): string {
@@ -75,34 +82,51 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
     supabase.rpc('expire_unactioned_leaves'),
   ]);
 
-  const [unitsRes, profiles, ranksRes, seatsRes, applications] = await Promise.all([
-    supabase
-      .from('units')
-      .select('*')
-      .eq('is_active', true)
-      .order('unit_type', { ascending: true })
-      .order('name_en', { ascending: true })
-      .range(0, 999),
-    fetchAllRange<ProfileSnippet>((from, to) =>
+  const [unitsRes, profiles, ranksRes, seatsRes, applications, approvalLogs] =
+    await Promise.all([
       supabase
-        .from('profiles')
-        .select('id, pno_number, full_name, rank_id, unit_id, is_active')
-        .order('id', { ascending: true })
-        .range(from, to)
-    ),
-    supabase.from('ranks').select('id, name_en, name_hi, code'),
-    supabase
-      .from('seats')
-      .select('id, seat_code, title_en, title_hi, authority_level')
-      .range(0, 999),
-    fetchAllRange<LeaveApplication>((from, to) =>
-      supabase
-        .from('leave_applications')
+        .from('units')
         .select('*')
-        .order('created_at', { ascending: false })
-        .range(from, to)
-    ),
-  ]);
+        .eq('is_active', true)
+        .order('unit_type', { ascending: true })
+        .order('name_en', { ascending: true })
+        .range(0, 999),
+      fetchAllRange<ProfileSnippet>((from, to) =>
+        supabase
+          .from('profiles')
+          .select('id, pno_number, full_name, rank_id, unit_id, is_active')
+          .order('id', { ascending: true })
+          .range(from, to)
+      ),
+      supabase.from('ranks').select('id, name_en, name_hi, code'),
+      supabase
+        .from('seats')
+        .select('id, seat_code, title_en, title_hi, authority_level')
+        .range(0, 999),
+      fetchAllRange<LeaveApplication>((from, to) =>
+        supabase
+          .from('leave_applications')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .range(from, to)
+      ),
+      fetchAllRange<
+        Pick<ApprovalLog, 'id' | 'application_id' | 'actor_seat_id' | 'action' | 'created_at'>
+      >((from, to) =>
+        supabase
+          .from('approval_logs')
+          .select('id, application_id, actor_seat_id, action, created_at')
+          .in('action', [
+            'APPROVE',
+            'RECOMMEND',
+            'NOT_RECOMMEND',
+            'REJECT',
+            'AUTO_ESCALATE',
+          ])
+          .order('created_at', { ascending: true })
+          .range(from, to)
+      ),
+    ]);
 
   if (unitsRes.error) throw unitsRes.error;
   if (ranksRes.error) throw ranksRes.error;
@@ -124,6 +148,7 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
     ranksById,
     seatsById,
     applications,
+    approvalLogs,
   };
 }
 
@@ -312,6 +337,108 @@ export function AdminDashboardView() {
       })
       .sort((a, b) => b.hoursLate - a.hoursLate);
   }, [data, nowMs]);
+
+  const slaScorecard = useMemo(() => {
+    if (!data) return [];
+    const appCreatedById: Record<string, number> = {};
+    data.applications.forEach((a) => {
+      const ms = new Date(a.created_at).getTime();
+      if (!Number.isNaN(ms)) appCreatedById[a.id] = ms;
+    });
+
+    const prevTsByApp: Record<string, number> = {};
+    const statsBySeat: Record<
+      string,
+      {
+        seatId: string;
+        totalActions: number;
+        approvedOrRec: number;
+        rejected: number;
+        escalatedOut: number;
+        sumHours: number;
+      }
+    > = {};
+
+    for (const log of data.approvalLogs) {
+      if (!log.actor_seat_id) continue;
+      const logMs = new Date(log.created_at).getTime();
+      if (Number.isNaN(logMs)) continue;
+
+      const startMs =
+        prevTsByApp[log.application_id] ?? appCreatedById[log.application_id];
+      prevTsByApp[log.application_id] = logMs;
+
+      if (!statsBySeat[log.actor_seat_id]) {
+        statsBySeat[log.actor_seat_id] = {
+          seatId: log.actor_seat_id,
+          totalActions: 0,
+          approvedOrRec: 0,
+          rejected: 0,
+          escalatedOut: 0,
+          sumHours: 0,
+        };
+      }
+
+      const st = statsBySeat[log.actor_seat_id];
+      if (log.action === 'AUTO_ESCALATE') {
+        st.escalatedOut += 1;
+        continue;
+      }
+
+      st.totalActions += 1;
+      if (log.action === 'APPROVE' || log.action === 'RECOMMEND') {
+        st.approvedOrRec += 1;
+      } else if (log.action === 'REJECT') {
+        st.rejected += 1;
+      }
+      if (startMs && logMs >= startMs) {
+        st.sumHours += (logMs - startMs) / 3600000;
+      }
+    }
+
+    return Object.values(statsBySeat)
+      .filter((s) => s.totalActions > 0 || s.escalatedOut > 0)
+      .map((s) => ({
+        ...s,
+        seat: data.seatsById[s.seatId],
+        avgHours:
+          s.totalActions > 0
+            ? Math.round((s.sumHours / s.totalActions) * 10) / 10
+            : 0,
+      }))
+      .sort((a, b) => b.avgHours - a.avgHours)
+      .slice(0, 12);
+  }, [data]);
+
+  const monthlyTrends = useMemo(() => {
+    const yearStr = todayYmd.slice(0, 4);
+    const months = Array.from({ length: 12 }, (_, idx) => ({
+      monthIndex: idx,
+      label: new Intl.DateTimeFormat(language === 'hi' ? 'hi-IN' : 'en-IN', {
+        month: 'short',
+        timeZone: 'UTC',
+      }).format(new Date(Date.UTC(Number(yearStr) || 2026, idx, 1))),
+      CL: 0,
+      EL: 0,
+      CCL: 0,
+      MEDICAL: 0,
+      total: 0,
+    }));
+
+    for (const app of data?.applications ?? []) {
+      if (!app.start_date.startsWith(yearStr)) continue;
+      if (!['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(app.status)) {
+        continue;
+      }
+      const mIdx = Number(app.start_date.slice(5, 7)) - 1;
+      if (mIdx < 0 || mIdx > 11) continue;
+      months[mIdx][app.leave_type] += 1;
+      months[mIdx].total += 1;
+    }
+
+    const maxTotal = Math.max(1, ...months.map((m) => m.total));
+    return { months, maxTotal, yearStr };
+  }, [data, todayYmd, language]);
 
   const overduePendingItems = useMemo(() => {
     return (data?.applications ?? [])
@@ -932,6 +1059,164 @@ export function AdminDashboardView() {
                 );
               })
             )}
+          </div>
+        </section>
+      </div>
+
+      {/* Authority SLA Turnaround Scorecard & Monthly Leave Trends */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        {/* SLA Scorecard */}
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+            <div className="flex items-center gap-2">
+              <Gauge className="h-4 w-4 text-[#0F2744]" />
+              <h2 className="text-sm font-semibold text-slate-900">
+                {language === 'hi'
+                  ? 'अधिकारी निस्तारण गति (SLA Scorecard)'
+                  : 'Authority Turnaround & SLA Scorecard'}
+              </h2>
+            </div>
+            <span className="text-[11px] font-medium text-slate-500">
+              {language === 'hi' ? 'औसत निर्णय समय' : 'Avg Response Time'}
+            </span>
+          </div>
+
+          {slaScorecard.length === 0 ? (
+            <p className="px-5 py-10 text-center text-xs text-slate-500">
+              {language === 'hi'
+                ? 'स्कोरकार्ड हेतु पर्याप्त निर्णय डेटा उपलब्ध नहीं है।'
+                : 'No completed authority actions recorded yet.'}
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
+                <thead className="bg-slate-50/70 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">
+                      {language === 'hi' ? 'अधिकारी सीट' : 'Authority Seat'}
+                    </th>
+                    <th className="px-4 py-2.5">
+                      {language === 'hi' ? 'निर्णय' : 'Decided'}
+                    </th>
+                    <th className="px-4 py-2.5">
+                      {language === 'hi' ? 'औसत समय' : 'Avg Hrs'}
+                    </th>
+                    <th className="px-4 py-2.5">
+                      {language === 'hi' ? '24h एस्केलेशन' : 'Escalated'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {slaScorecard.map((row) => (
+                    <tr key={row.seatId} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-2.5 font-medium text-slate-900">
+                        {row.seat
+                          ? language === 'hi'
+                            ? row.seat.title_hi
+                            : row.seat.title_en
+                          : row.seatId.slice(0, 8)}
+                      </td>
+                      <td className="px-4 py-2.5 font-semibold text-slate-700">
+                        {row.totalActions}
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${
+                            row.avgHours >= 24
+                              ? 'border-red-200 bg-red-50 text-red-700'
+                              : row.avgHours >= 12
+                                ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          }`}
+                        >
+                          {row.avgHours}h
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 font-semibold text-purple-700">
+                        {row.escalatedOut}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* Monthly Leave Trends */}
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="h-4 w-4 text-[#0F2744]" />
+              <h2 className="text-sm font-semibold text-slate-900">
+                {language === 'hi'
+                  ? `मासिक अवकाश प्रवृत्ति (${monthlyTrends.yearStr})`
+                  : `Monthly Sanctioned Leave Trends (${monthlyTrends.yearStr})`}
+              </h2>
+            </div>
+            <div className="flex items-center gap-2 text-[10px] font-semibold">
+              <span className="inline-flex items-center gap-1 text-[#0F2744]">
+                <span className="h-2 w-2 rounded-xs bg-[#0F2744]" /> CL
+              </span>
+              <span className="inline-flex items-center gap-1 text-sky-600">
+                <span className="h-2 w-2 rounded-xs bg-sky-500" /> EL
+              </span>
+              <span className="inline-flex items-center gap-1 text-indigo-600">
+                <span className="h-2 w-2 rounded-xs bg-indigo-500" /> CCL
+              </span>
+              <span className="inline-flex items-center gap-1 text-rose-600">
+                <span className="h-2 w-2 rounded-xs bg-rose-500" /> MED
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-2 p-5">
+            {monthlyTrends.months.map((m) => {
+              const clPct = (m.CL / monthlyTrends.maxTotal) * 100;
+              const elPct = (m.EL / monthlyTrends.maxTotal) * 100;
+              const cclPct = (m.CCL / monthlyTrends.maxTotal) * 100;
+              const medPct = (m.MEDICAL / monthlyTrends.maxTotal) * 100;
+              return (
+                <div key={m.monthIndex} className="flex items-center gap-3 text-xs">
+                  <span className="w-10 shrink-0 font-semibold text-slate-600">
+                    {m.label}
+                  </span>
+                  <div className="flex h-3.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                    {clPct > 0 && (
+                      <div
+                        style={{ width: `${clPct}%` }}
+                        className="bg-[#0F2744]"
+                        title={`CL: ${m.CL}`}
+                      />
+                    )}
+                    {elPct > 0 && (
+                      <div
+                        style={{ width: `${elPct}%` }}
+                        className="bg-sky-500"
+                        title={`EL: ${m.EL}`}
+                      />
+                    )}
+                    {cclPct > 0 && (
+                      <div
+                        style={{ width: `${cclPct}%` }}
+                        className="bg-indigo-500"
+                        title={`CCL: ${m.CCL}`}
+                      />
+                    )}
+                    {medPct > 0 && (
+                      <div
+                        style={{ width: `${medPct}%` }}
+                        className="bg-rose-500"
+                        title={`Medical: ${m.MEDICAL}`}
+                      />
+                    )}
+                  </div>
+                  <span className="w-8 shrink-0 text-right font-mono font-bold text-slate-700">
+                    {m.total}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </section>
       </div>

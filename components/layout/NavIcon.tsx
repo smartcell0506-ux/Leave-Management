@@ -13,7 +13,9 @@ import {
   History,
   LayoutDashboard,
   ListChecks,
+  Megaphone,
   Scale,
+  ScrollText,
   ShieldCheck,
   UserCheck,
   Users,
@@ -64,5 +66,9 @@ export function NavIcon({ name, className = 'h-4 w-4' }: NavIconProps) {
       return <UsersRound className={className} />;
     case 'user-check':
       return <UserCheck className={className} />;
+    case 'megaphone':
+      return <Megaphone className={className} />;
+    case 'scroll-text':
+      return <ScrollText className={className} />;
   }
 }

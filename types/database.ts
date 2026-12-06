@@ -197,6 +197,10 @@ export interface UnitTransferRequest {
   reviewed_by: string | null;
   reviewed_at: string | null;
   rejection_reason: string | null;
+  joining_gd_no?: string | null;
+  joining_date?: string | null;
+  joined_recorded_by?: string | null;
+  joined_at?: string | null;
   created_at: string;
 }
 
@@ -236,4 +240,48 @@ export interface BlackoutPeriod {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export type NoticeAudience = 'ALL' | 'AUTHORITY' | 'MUNSHI' | 'APPLICANT';
+
+export interface HqNotice {
+  id: string;
+  title_en: string;
+  title_hi: string;
+  body: string;
+  target_audience: NoticeAudience;
+  is_pinned: boolean;
+  is_urgent: boolean;
+  attachment_path: string | null;
+  attachment_name: string | null;
+  is_active: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminAuditLog {
+  id: string;
+  actor_id: string | null;
+  actor_name: string;
+  action_type: string;
+  entity_type: string;
+  entity_id: string | null;
+  target_label: string | null;
+  details: string | null;
+  created_at: string;
+}
+
+export type PasswordResetTicketStatus = 'OPEN' | 'RESOLVED' | 'REJECTED';
+
+export interface PasswordResetRequest {
+  id: string;
+  pno_number: string;
+  mobile: string;
+  profile_id: string | null;
+  remarks: string | null;
+  status: PasswordResetTicketStatus;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  created_at: string;
 }

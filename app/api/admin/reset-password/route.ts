@@ -86,6 +86,33 @@ export async function POST(request: Request) {
       );
     }
 
+    const [{ data: actorProf }, { data: targetProf }] = await Promise.all([
+      adminClient
+        .from('profiles')
+        .select('full_name, pno_number')
+        .eq('id', user.id)
+        .maybeSingle(),
+      adminClient
+        .from('profiles')
+        .select('full_name, pno_number')
+        .eq('id', targetUserId)
+        .maybeSingle(),
+    ]);
+
+    await adminClient.from('admin_audit_logs').insert({
+      actor_id: user.id,
+      actor_name: actorProf
+        ? `${actorProf.full_name} (${actorProf.pno_number})`
+        : 'Super Admin',
+      action_type: 'PASSWORD_RESET',
+      entity_type: 'PROFILE',
+      entity_id: targetUserId,
+      target_label: targetProf
+        ? `${targetProf.full_name} (${targetProf.pno_number})`
+        : targetUserId,
+      details: 'Password updated by Super Admin via User Management',
+    });
+
     return NextResponse.json({ success: true });
   } catch (err) {
     return NextResponse.json(

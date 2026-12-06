@@ -9,12 +9,14 @@ import { useToast } from '@/components/providers/ToastProvider';
 interface AttachmentViewButtonProps {
   attachmentPath?: string | null;
   attachmentName?: string | null;
+  bucketName?: string;
   compact?: boolean;
 }
 
 export function AttachmentViewButton({
   attachmentPath,
   attachmentName,
+  bucketName = 'leave-attachments',
   compact = false,
 }: AttachmentViewButtonProps) {
   const { language } = useLanguage();
@@ -29,7 +31,7 @@ export function AttachmentViewButton({
     try {
       const supabase = createClient();
       const { data, error } = await supabase.storage
-        .from('leave-attachments')
+        .from(bucketName)
         .createSignedUrl(attachmentPath, 300);
 
       if (error || !data?.signedUrl) {

@@ -1,6 +1,11 @@
 import { cache } from 'react';
 import { createClient, isServerSupabaseConfigured } from '@/lib/supabase/server';
-import type { ProfileWithDetails } from '@/types/database';
+import type { ProfileWithDetails, Seat } from '@/types/database';
+
+type HeldSeatSnippet = Pick<
+  Seat,
+  'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level'
+>;
 
 export interface ServerAuthContext {
   userId: string | null;
@@ -46,6 +51,33 @@ export const getServerAuthContext = cache(async (): Promise<ServerAuthContext> =
     .eq('id', user.id)
     .maybeSingle();
 
+  let heldSeats: HeldSeatSnippet[] = [];
+  if (profileData && profileData.role === 'AUTHORITY') {
+    const seatOr = profileData.seat_id
+      ? `id.eq.${profileData.seat_id},user_id.eq.${user.id},acting_user_id.eq.${user.id}`
+      : `user_id.eq.${user.id},acting_user_id.eq.${user.id}`;
+    const { data: heldSeatsData } = await supabase
+      .from('seats')
+      .select('id, seat_code, title_en, title_hi, authority_level')
+      .or(seatOr);
+
+    heldSeats = ((heldSeatsData ?? []) as HeldSeatSnippet[]).sort((a, b) => {
+      if (a.id === profileData.seat_id) return -1;
+      if (b.id === profileData.seat_id) return 1;
+      if (b.authority_level !== a.authority_level) {
+        return b.authority_level - a.authority_level;
+      }
+      return a.title_en.localeCompare(b.title_en);
+    });
+  }
+
+  const rawSeat = profileData
+    ? Array.isArray(profileData.seat)
+      ? profileData.seat[0] ?? null
+      : profileData.seat ?? null
+    : null;
+  const resolvedSeat = rawSeat || heldSeats[0] || null;
+
   const normalizedProfile = profileData
     ? ({
         ...profileData,
@@ -55,9 +87,8 @@ export const getServerAuthContext = cache(async (): Promise<ServerAuthContext> =
         unit: Array.isArray(profileData.unit)
           ? profileData.unit[0] ?? null
           : profileData.unit ?? null,
-        seat: Array.isArray(profileData.seat)
-          ? profileData.seat[0] ?? null
-          : profileData.seat ?? null,
+        seat: resolvedSeat,
+        held_seats: heldSeats,
       } as ProfileWithDetails)
     : null;
 

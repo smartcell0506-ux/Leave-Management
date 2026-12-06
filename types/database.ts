@@ -106,6 +106,9 @@ export interface ProfileWithDetails extends Profile {
   rank: Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'> | null;
   unit: Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'> | null;
   seat: Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level'> | null;
+  held_seats?: Array<
+    Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level'>
+  >;
 }
 
 export interface LeaveApplication {

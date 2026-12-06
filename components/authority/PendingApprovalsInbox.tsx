@@ -435,6 +435,7 @@ export function PendingApprovalsInbox() {
   const [isLoading, setIsLoading] = useState(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [searchQuery, setSearchQuery] = useState('');
+  const [chargeFilter, setChargeFilter] = useState<string>('ALL');
   const [unitFilter, setUnitFilter] = useState('ALL');
   const [slaFilter, setSlaFilter] = useState<'ALL' | 'OVER_12H' | 'OVER_24H'>('ALL');
   const [selectedAppIds, setSelectedAppIds] = useState<string[]>([]);
@@ -638,10 +639,32 @@ export function PendingApprovalsInbox() {
     return nextId ? data.seatsById[nextId] ?? null : null;
   }, [reviewApp, data]);
 
+  const chargeFilterTabs = useMemo(() => {
+    if (!data || data.mySeats.length <= 1) return [];
+    const orderedSeats = [...data.mySeats].sort((a, b) => {
+      if (a.id === data.seat?.id) return -1;
+      if (b.id === data.seat?.id) return 1;
+      return a.title_en.localeCompare(b.title_en);
+    });
+    return orderedSeats.map((seatItem) => ({
+      seat: seatItem,
+      isActing: data.actingSeatIds.includes(seatItem.id),
+      count: data.applications.filter((a) => a.current_seat_id === seatItem.id).length,
+    }));
+  }, [data]);
+
+  const activeChargeFilter = useMemo(() => {
+    if (chargeFilter === 'ALL' || !data) return 'ALL';
+    return data.mySeats.some((s) => s.id === chargeFilter) ? chargeFilter : 'ALL';
+  }, [chargeFilter, data]);
+
   const filteredInboxApps = useMemo(() => {
     if (!data) return [];
     const q = searchQuery.trim().toLowerCase();
     return data.applications.filter((app) => {
+      if (activeChargeFilter !== 'ALL' && app.current_seat_id !== activeChargeFilter) {
+        return false;
+      }
       if (unitFilter !== 'ALL' && app.unit_id !== unitFilter) return false;
       if (slaFilter !== 'ALL') {
         const receivedMs = new Date(app.stage_received_at).getTime();
@@ -662,7 +685,7 @@ export function PendingApprovalsInbox() {
       }
       return true;
     });
-  }, [data, searchQuery, unitFilter, slaFilter, nowMs]);
+  }, [data, searchQuery, activeChargeFilter, unitFilter, slaFilter, nowMs]);
 
   const inboxUnitOptions = useMemo(() => {
     if (!data) return [];
@@ -906,21 +929,29 @@ export function PendingApprovalsInbox() {
               {language === 'hi' ? 'लंबित स्वीकृतियाँ' : 'Pending Approvals'}
             </h1>
             <p className="text-xs text-slate-500">
-              {data?.seat
-                ? `${language === 'hi' ? data.seat.title_hi : data.seat.title_en} (${data.seat.seat_code})`
-                : language === 'hi'
-                  ? 'आपके पद पर लंबित अवकाश आवेदन'
-                  : 'Leave applications awaiting action at your authority seat'}
+              {data?.mySeats && data.mySeats.length > 1
+                ? data.mySeats
+                    .map((s) => (language === 'hi' ? s.title_hi : s.title_en))
+                    .join(' · ')
+                : data?.seat
+                  ? `${language === 'hi' ? data.seat.title_hi : data.seat.title_en} (${data.seat.seat_code})`
+                  : language === 'hi'
+                    ? 'आपके पद पर लंबित अवकाश आवेदन'
+                    : 'Leave applications awaiting action at your authority seat'}
             </p>
           </div>
         </div>
 
         {data?.mySeats && data.mySeats.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            {data.actingSeatIds.length > 0 && (
+            {data.mySeats.length > 1 && (
               <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-800">
-                +{data.actingSeatIds.length}{' '}
-                {language === 'hi' ? 'अतिरिक्त प्रभार' : 'Addl. Charge'}
+                +{data.mySeats.length - 1}{' '}
+                {language === 'hi'
+                  ? 'अतिरिक्त प्रभार'
+                  : data.mySeats.length - 1 === 1
+                    ? 'Addl. Charge'
+                    : 'Addl. Charges'}
               </span>
             )}
             <span className="inline-flex items-center self-start rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">
@@ -930,6 +961,44 @@ export function PendingApprovalsInbox() {
           </div>
         )}
       </div>
+
+      {/* Multi-Seat Charge Filter Pill Bar */}
+      {!isLoading && data && data.mySeats.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-200/80 bg-indigo-50/50 p-3 shadow-2xs">
+          <span className="px-1 text-[11px] font-bold uppercase tracking-wider text-indigo-900">
+            {language === 'hi' ? 'प्रभार:' : 'Charges:'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setChargeFilter('ALL')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeChargeFilter === 'ALL'
+                ? 'bg-[#0F2744] text-white shadow-2xs'
+                : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {language === 'hi' ? 'सभी प्रभार' : 'All Charges'} ({data.applications.length})
+          </button>
+          {chargeFilterTabs.map((tab) => {
+            const active = activeChargeFilter === tab.seat.id;
+            return (
+              <button
+                key={tab.seat.id}
+                type="button"
+                onClick={() => setChargeFilter(tab.seat.id)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'bg-[#0F2744] text-white shadow-2xs'
+                    : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {language === 'hi' ? tab.seat.title_hi : tab.seat.title_en}
+                {tab.isActing ? (language === 'hi' ? ' (लिंक)' : ' (Acting)') : ''} ({tab.count})
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Inbox Search & SLA Filters */}
       {!isLoading && data && data.applications.length > 0 && (
@@ -1125,12 +1194,26 @@ export function PendingApprovalsInbox() {
                       <span>{language === 'hi' ? 'चुनें' : 'Select'}</span>
                     </label>
 
-                    {isActingCard && actingSeat && (
-                      <span className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">
-                        {language === 'hi' ? 'अतिरिक्त प्रभार:' : 'Additional Charge:'}{' '}
-                        {language === 'hi' ? actingSeat.title_hi : actingSeat.title_en}
-                      </span>
-                    )}
+                    {app.current_seat_id &&
+                      (data.mySeats.length > 1 || isActingCard) &&
+                      actingSeat && (
+                        <span
+                          className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-[11px] font-semibold ${
+                            isActingCard
+                              ? 'border-indigo-200 bg-indigo-50 text-indigo-800'
+                              : 'border-[#0F2744]/20 bg-[#0F2744]/5 text-[#0F2744]'
+                          }`}
+                        >
+                          {isActingCard
+                            ? language === 'hi'
+                              ? 'अतिरिक्त प्रभार:'
+                              : 'Additional Charge:'
+                            : language === 'hi'
+                              ? 'पद:'
+                              : 'For:'}{' '}
+                          {language === 'hi' ? actingSeat.title_hi : actingSeat.title_en}
+                        </span>
+                      )}
 
                     {overlap && overlap.overlapCount > 0 && (
                       <span
@@ -1196,11 +1279,11 @@ export function PendingApprovalsInbox() {
         }
         subtitle={
           reviewApplicant
-            ? `${reviewApplicant.full_name} (${reviewApplicant.pno_number}) · ${
+            ? `${reviewApplicant.full_name}${
+                reviewApplicant.pno_number ? ` (${reviewApplicant.pno_number})` : ''
+              }${
                 reviewRank
-                  ? language === 'hi'
-                    ? reviewRank.name_hi
-                    : reviewRank.name_en
+                  ? ` · ${language === 'hi' ? reviewRank.name_hi : reviewRank.name_en}`
                   : ''
               }`
             : undefined
@@ -1209,6 +1292,17 @@ export function PendingApprovalsInbox() {
       >
         {reviewApp && (
           <div className="space-y-5">
+            {data?.mySeats && data.mySeats.length > 1 && activeReviewSeat && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs text-indigo-900">
+                <span className="font-semibold">
+                  {language === 'hi' ? 'निर्णयकर्ता पद:' : 'Acting as Seat:'}{' '}
+                  {language === 'hi' ? activeReviewSeat.title_hi : activeReviewSeat.title_en}
+                </span>
+                <span className="rounded bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-800 ring-1 ring-indigo-200">
+                  {activeReviewSeat.seat_code}
+                </span>
+              </div>
+            )}
             {/* Applicant & Leave Summary */}
             <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-4">
               <div>

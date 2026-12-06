@@ -184,11 +184,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )
     : [];
 
+  const heldSeats =
+    profile?.held_seats && profile.held_seats.length > 0
+      ? profile.held_seats
+      : profile?.seat
+        ? [profile.seat]
+        : [];
+  const primaryHeldSeat = heldSeats[0] ?? profile?.seat ?? null;
+  const extraChargeCount = Math.max(0, heldSeats.length - 1);
+  const allHeldSeatTitles = heldSeats.map((s) =>
+    language === 'hi' ? s.title_hi : s.title_en
+  );
+
   const seatOrRankBadge = profile
-    ? profile.seat
-      ? language === 'hi'
-        ? profile.seat.title_hi
-        : profile.seat.title_en
+    ? primaryHeldSeat
+      ? `${language === 'hi' ? primaryHeldSeat.title_hi : primaryHeldSeat.title_en}${
+          extraChargeCount > 0
+            ? ` +${extraChargeCount} ${
+                language === 'hi'
+                  ? 'प्रभार'
+                  : extraChargeCount === 1
+                    ? 'Charge'
+                    : 'Charges'
+              }`
+            : ''
+        }`
       : profile.rank
         ? language === 'hi'
           ? profile.rank.name_hi
@@ -407,7 +427,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
 
               {seatOrRankBadge && (
-                <span className="inline-flex items-center rounded-lg border border-[#0F2744]/15 bg-[#0F2744]/5 px-2.5 py-1 text-xs font-semibold text-[#0F2744]">
+                <span
+                  title={
+                    allHeldSeatTitles.length > 1
+                      ? allHeldSeatTitles.join(' · ')
+                      : undefined
+                  }
+                  className="inline-flex items-center rounded-lg border border-[#0F2744]/15 bg-[#0F2744]/5 px-2.5 py-1 text-xs font-semibold text-[#0F2744]"
+                >
                   {seatOrRankBadge}
                 </span>
               )}

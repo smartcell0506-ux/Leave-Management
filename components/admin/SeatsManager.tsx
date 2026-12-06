@@ -592,6 +592,16 @@ export function SeatsManager() {
     return map;
   }, [officers]);
 
+  const seatCountByUserId = useMemo(() => {
+    const counts = new Map<string, number>();
+    seats.forEach((s) => {
+      if (s.user_id) {
+        counts.set(s.user_id, (counts.get(s.user_id) ?? 0) + 1);
+      }
+    });
+    return counts;
+  }, [seats]);
+
   const filteredSeats = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return seats.filter((seat) => {
@@ -614,36 +624,54 @@ export function SeatsManager() {
     const supabase = createClient();
 
     if (previousUserId && previousUserId !== nextUserId) {
-      const { data: otherSeats } = await supabase
-        .from('seats')
-        .select('id')
-        .eq('user_id', previousUserId)
-        .neq('id', seatId)
-        .limit(1);
+      const [{ data: prevProfile }, { data: otherSeats }] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('seat_id')
+          .eq('id', previousUserId)
+          .maybeSingle(),
+        supabase
+          .from('seats')
+          .select('id')
+          .eq('user_id', previousUserId)
+          .neq('id', seatId)
+          .limit(1),
+      ]);
 
       const remainingSeatId = otherSeats?.[0]?.id ?? null;
-      await supabase
-        .from('profiles')
-        .update({
-          seat_id: remainingSeatId,
-          role: remainingSeatId ? 'AUTHORITY' : 'APPLICANT',
-        })
-        .eq('id', previousUserId);
+      if (!remainingSeatId) {
+        await supabase
+          .from('profiles')
+          .update({
+            seat_id: null,
+            role: 'APPLICANT',
+          })
+          .eq('id', previousUserId);
+      } else if (prevProfile?.seat_id === seatId || !prevProfile?.seat_id) {
+        await supabase
+          .from('profiles')
+          .update({
+            seat_id: remainingSeatId,
+            role: 'AUTHORITY',
+          })
+          .eq('id', previousUserId);
+      }
     }
 
     if (nextUserId) {
-      // Ensure this officer is not left linked on another seat
-      await supabase
-        .from('seats')
-        .update({ user_id: null })
-        .eq('user_id', nextUserId)
-        .neq('id', seatId);
+      // Multi-seat / dual-charge support: do NOT unlink other seats held by this officer.
+      // Preserve their primary profiles.seat_id if already linked.
+      const { data: nextProfile } = await supabase
+        .from('profiles')
+        .select('seat_id')
+        .eq('id', nextUserId)
+        .maybeSingle();
 
       await supabase
         .from('profiles')
         .update({
           role: 'AUTHORITY',
-          seat_id: seatId,
+          seat_id: nextProfile?.seat_id ?? seatId,
         })
         .eq('id', nextUserId);
     }
@@ -1141,6 +1169,9 @@ export function SeatsManager() {
                   const linkedOfficer = seat.user_id
                     ? officerById.get(seat.user_id)
                     : undefined;
+                  const heldCount = seat.user_id
+                    ? seatCountByUserId.get(seat.user_id) ?? 0
+                    : 0;
                   const actingOfficer = seat.acting_user_id
                     ? officerById.get(seat.acting_user_id)
                     : undefined;
@@ -1172,12 +1203,21 @@ export function SeatsManager() {
                               {seat.current_officer_name || linkedOfficer?.full_name}
                             </p>
                             {linkedOfficer && (
-                              <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
-                                <UserCheck className="h-3 w-3" />
-                                {linkedOfficer.pno_number
-                                  ? `PNO: ${linkedOfficer.pno_number}`
-                                  : `Seat Login: ${seat.seat_code}`}
-                              </span>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                                  <UserCheck className="h-3 w-3" />
+                                  {linkedOfficer.pno_number
+                                    ? `PNO: ${linkedOfficer.pno_number}`
+                                    : `Linked Login: ${linkedOfficer.full_name}`}
+                                </span>
+                                {heldCount > 1 && (
+                                  <span className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                    {language === 'hi'
+                                      ? `${heldCount} पद प्रभार`
+                                      : `${heldCount} Charges`}
+                                  </span>
+                                )}
+                              </div>
                             )}
                           </div>
                         ) : (

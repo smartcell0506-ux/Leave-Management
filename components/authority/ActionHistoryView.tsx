@@ -28,6 +28,7 @@ type ActionFilter =
 
 interface ActionHistoryRow {
   log: ApprovalLog;
+  actorSeat: Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'> | null;
   application: LeaveApplication | null;
   applicant: Pick<Profile, 'id' | 'pno_number' | 'full_name'> | null;
   unit: Pick<Unit, 'id' | 'name_en' | 'name_hi'> | null;
@@ -51,6 +52,7 @@ async function fetchActionHistory(
   profileSeatId: string | null
 ): Promise<{
   seat: Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'> | null;
+  heldSeats: Array<Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'>>;
   rows: ActionHistoryRow[];
 }> {
   const supabase = createClient();
@@ -70,7 +72,7 @@ async function fetchActionHistory(
   >[];
 
   if (heldSeats.length === 0) {
-    return { seat: null, rows: [] };
+    return { seat: null, heldSeats: [], rows: [] };
   }
 
   const seatIds = heldSeats.map((s) => s.id);
@@ -96,7 +98,7 @@ async function fetchActionHistory(
 
   const logs = (logsData ?? []) as ApprovalLog[];
   if (logs.length === 0) {
-    return { seat: seatInfo, rows: [] };
+    return { seat: seatInfo, heldSeats, rows: [] };
   }
 
   const appIds = Array.from(new Set(logs.map((l) => l.application_id)));
@@ -167,6 +169,7 @@ async function fetchActionHistory(
 
   const rows: ActionHistoryRow[] = logs.map((log) => {
     const app = appsById.get(log.application_id) ?? null;
+    const actorSeat = log.actor_seat_id ? seatsById.get(log.actor_seat_id) ?? null : null;
     const applicant = app ? applicantsById.get(app.applicant_id) ?? null : null;
     const unit = app ? unitsById.get(app.unit_id) ?? null : null;
     const fl = app ? finalLogByApp.get(app.id) : undefined;
@@ -195,10 +198,10 @@ async function fetchActionHistory(
       finalDecisionLabel = 'Cancelled before departure';
     }
 
-    return { log, application: app, applicant, unit, finalDecisionLabel };
+    return { log, actorSeat, application: app, applicant, unit, finalDecisionLabel };
   });
 
-  return { seat: seatInfo, rows };
+  return { seat: seatInfo, heldSeats, rows };
 }
 
 export function ActionHistoryView() {
@@ -210,6 +213,10 @@ export function ActionHistoryView() {
     Seat,
     'id' | 'seat_code' | 'title_en' | 'title_hi'
   > | null>(null);
+  const [heldSeats, setHeldSeats] = useState<
+    Array<Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'>>
+  >([]);
+  const [chargeFilter, setChargeFilter] = useState<string>('ALL');
   const [rows, setRows] = useState<ActionHistoryRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -231,6 +238,7 @@ export function ActionHistoryView() {
       .then((res) => {
         if (cancelled) return;
         setSeat(res.seat);
+        setHeldSeats(res.heldSeats);
         setRows(res.rows);
       })
       .catch((err) => {
@@ -255,6 +263,9 @@ export function ActionHistoryView() {
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return rows.filter((row) => {
+      if (chargeFilter !== 'ALL' && row.log.actor_seat_id !== chargeFilter) {
+        return false;
+      }
       if (actionFilter !== 'ALL' && row.log.action !== actionFilter) return false;
       if (!q) return true;
       const name = row.applicant?.full_name.toLowerCase() ?? '';
@@ -262,7 +273,7 @@ export function ActionHistoryView() {
       const remarks = (row.log.remarks ?? '').toLowerCase();
       return name.includes(q) || pno.includes(q) || remarks.includes(q);
     });
-  }, [rows, searchQuery, actionFilter]);
+  }, [rows, searchQuery, actionFilter, chargeFilter]);
 
   if (!profile) return null;
 
@@ -287,6 +298,43 @@ export function ActionHistoryView() {
       </div>
 
       {/* Filters */}
+      {heldSeats.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-200/80 bg-indigo-50/50 p-3 shadow-2xs">
+          <span className="px-1 text-[11px] font-bold uppercase tracking-wider text-indigo-800">
+            {language === 'hi' ? 'प्रभार / सीट:' : 'Charge / Seat:'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setChargeFilter('ALL')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              chargeFilter === 'ALL'
+                ? 'bg-[#0F2744] text-white shadow-2xs'
+                : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {language === 'hi' ? 'सभी प्रभार' : 'All Charges'} ({rows.length})
+          </button>
+          {heldSeats.map((s) => {
+            const count = rows.filter((r) => r.log.actor_seat_id === s.id).length;
+            const active = chargeFilter === s.id;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setChargeFilter(s.id)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'bg-[#0F2744] text-white shadow-2xs'
+                    : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {language === 'hi' ? s.title_hi : s.title_en} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap gap-1.5">
           {(
@@ -401,7 +449,7 @@ export function ActionHistoryView() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredRows.map(
-                  ({ log, application, applicant, unit, finalDecisionLabel }) => (
+                  ({ log, actorSeat, application, applicant, unit, finalDecisionLabel }) => (
                   <tr key={log.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3.5">
                       <p className="font-medium text-slate-900">
@@ -437,6 +485,11 @@ export function ActionHistoryView() {
                       >
                         {log.action}
                       </span>
+                      {heldSeats.length > 1 && actorSeat && (
+                        <p className="mt-1 text-[11px] font-medium text-indigo-700">
+                          {language === 'hi' ? actorSeat.title_hi : actorSeat.title_en}
+                        </p>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-xs font-semibold text-slate-800">
                       {log.days_recommended !== null ? `${log.days_recommended}d` : '—'}

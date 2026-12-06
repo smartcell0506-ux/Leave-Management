@@ -114,14 +114,7 @@ async function syncSeatHolderOnProfileChange(
   }
 
   if (nextSeatId) {
-    // Clear any other seat previously pointing to this user
-    await supabase
-      .from('seats')
-      .update({ user_id: null })
-      .eq('user_id', targetUserId)
-      .neq('id', nextSeatId);
-
-    // Clear previous holder profile on the target seat so no duplicate seat links remain
+    // Check previous primary holders of nextSeatId without clearing multi-seat holdings of targetUserId
     const { data: prevHolders } = await supabase
       .from('profiles')
       .select('id, role')
@@ -129,11 +122,19 @@ async function syncSeatHolderOnProfileChange(
       .neq('id', targetUserId);
 
     for (const prev of prevHolders ?? []) {
+      const { data: remainingPrevSeats } = await supabase
+        .from('seats')
+        .select('id')
+        .eq('user_id', prev.id)
+        .neq('id', nextSeatId)
+        .limit(1);
+      const nextPrevSeatId = remainingPrevSeats?.[0]?.id ?? null;
+
       await supabase
         .from('profiles')
         .update({
-          seat_id: null,
-          role: prev.role === 'AUTHORITY' ? 'APPLICANT' : prev.role,
+          seat_id: nextPrevSeatId,
+          role: nextPrevSeatId ? 'AUTHORITY' : prev.role === 'AUTHORITY' ? 'APPLICANT' : prev.role,
         })
         .eq('id', prev.id);
     }

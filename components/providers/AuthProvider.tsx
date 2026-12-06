@@ -87,6 +87,33 @@ export function AuthProvider({
       .maybeSingle();
 
     if (profileData) {
+      let heldSeats: NonNullable<ProfileWithDetails['held_seats']> = [];
+      if (profileData.role === 'AUTHORITY') {
+        const seatOr = profileData.seat_id
+          ? `id.eq.${profileData.seat_id},user_id.eq.${user.id},acting_user_id.eq.${user.id}`
+          : `user_id.eq.${user.id},acting_user_id.eq.${user.id}`;
+        const { data: heldSeatsData } = await supabase
+          .from('seats')
+          .select('id, seat_code, title_en, title_hi, authority_level')
+          .or(seatOr);
+
+        heldSeats = (
+          (heldSeatsData ?? []) as NonNullable<ProfileWithDetails['held_seats']>
+        ).sort((a, b) => {
+          if (a.id === profileData.seat_id) return -1;
+          if (b.id === profileData.seat_id) return 1;
+          if (b.authority_level !== a.authority_level) {
+            return b.authority_level - a.authority_level;
+          }
+          return a.title_en.localeCompare(b.title_en);
+        });
+      }
+
+      const rawSeat = Array.isArray(profileData.seat)
+        ? profileData.seat[0] ?? null
+        : profileData.seat ?? null;
+      const resolvedSeat = rawSeat || heldSeats[0] || null;
+
       setProfile({
         ...profileData,
         rank: Array.isArray(profileData.rank)
@@ -95,9 +122,8 @@ export function AuthProvider({
         unit: Array.isArray(profileData.unit)
           ? profileData.unit[0] ?? null
           : profileData.unit ?? null,
-        seat: Array.isArray(profileData.seat)
-          ? profileData.seat[0] ?? null
-          : profileData.seat ?? null,
+        seat: resolvedSeat,
+        held_seats: heldSeats,
       } as ProfileWithDetails);
     } else {
       setProfile(null);

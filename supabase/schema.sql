@@ -713,6 +713,8 @@ BEGIN
       )
     )
   ORDER BY
+    CASE WHEN v_mobile_10 IS NOT NULL AND right(regexp_replace(coalesce(s.current_officer_mobile, ''), '[^0-9]', '', 'g'), 10) = v_mobile_10 AND s.user_id = p.id THEN 0 ELSE 1 END,
+    CASE WHEN v_mobile_10 IS NOT NULL AND right(regexp_replace(coalesce(s.cug_number, ''), '[^0-9]', '', 'g'), 10) = v_mobile_10 AND s.user_id = p.id THEN 0 ELSE 1 END,
     CASE WHEN s.seat_code IS NOT NULL AND upper(trim(s.seat_code)) = upper(v_clean) AND s.user_id = p.id THEN 0 ELSE 1 END,
     CASE WHEN s.user_id = p.id THEN 0 ELSE 1 END,
     p.created_at DESC

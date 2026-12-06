@@ -155,24 +155,44 @@ export function LoginForm() {
         let authEmail: string | null = null;
         let authPhone: string | null = null;
 
-        const { data: lookupRows, error: rpcError } = await supabase.rpc(
-          'get_login_by_identifier',
-          { p_identifier: trimmedIdentifier }
-        );
-
-        if (!rpcError && Array.isArray(lookupRows) && lookupRows.length > 0) {
-          const match = lookupRows[0] as {
-            auth_email?: string | null;
-            auth_phone?: string | null;
-          };
-          authEmail = match.auth_email ?? null;
-          authPhone = match.auth_phone ?? null;
-        } else if (rpcError) {
-          const { data: legacyEmail } = await supabase.rpc('get_login_email_by_pno', {
-            p_pno: trimmedIdentifier,
+        try {
+          const resolveRes = await fetch('/api/auth/resolve-login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifier: trimmedIdentifier }),
           });
-          if (typeof legacyEmail === 'string' && legacyEmail) {
-            authEmail = legacyEmail;
+          if (resolveRes.ok) {
+            const resolved = (await resolveRes.json()) as {
+              authEmail?: string | null;
+              authPhone?: string | null;
+            };
+            authEmail = resolved.authEmail ?? null;
+            authPhone = resolved.authPhone ?? null;
+          }
+        } catch {
+          // Fall through to RPC lookup
+        }
+
+        if (!authEmail && !authPhone) {
+          const { data: lookupRows, error: rpcError } = await supabase.rpc(
+            'get_login_by_identifier',
+            { p_identifier: trimmedIdentifier }
+          );
+
+          if (!rpcError && Array.isArray(lookupRows) && lookupRows.length > 0) {
+            const match = lookupRows[0] as {
+              auth_email?: string | null;
+              auth_phone?: string | null;
+            };
+            authEmail = match.auth_email ?? null;
+            authPhone = match.auth_phone ?? null;
+          } else if (rpcError) {
+            const { data: legacyEmail } = await supabase.rpc('get_login_email_by_pno', {
+              p_pno: trimmedIdentifier,
+            });
+            if (typeof legacyEmail === 'string' && legacyEmail) {
+              authEmail = legacyEmail;
+            }
           }
         }
 

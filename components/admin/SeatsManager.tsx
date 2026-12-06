@@ -683,7 +683,7 @@ export function SeatsManager() {
     setIsUnitDropdownOpen(false);
     setAutoAssignLevel1Routing(seat.authority_level === 1);
     setOfficerName(seat.current_officer_name ?? '');
-    setOfficerMobile(seat.current_officer_mobile ?? '');
+    setOfficerMobile(seat.current_officer_mobile ?? seat.cug_number ?? '');
     setLinkedUserId(seat.user_id ?? '');
     setSelectedSeatOfficer(currentOfficer);
     setActingUserId(seat.acting_user_id ?? '');
@@ -730,14 +730,17 @@ export function SeatsManager() {
     setLinkedUserId(officer.id);
     setSelectedSeatOfficer(officer);
     setOfficerName(officer.full_name);
-    setOfficerMobile(officer.cug_number || officer.mobile || '');
+    // Keep existing Seat Official CUG intact across officer changes; only fill if currently blank
+    setOfficerMobile((prev) =>
+      prev.trim() ? prev : officer.cug_number || ''
+    );
   }
 
   function handleClearSeatOfficer() {
     setLinkedUserId('');
     setSelectedSeatOfficer(null);
     setOfficerName('');
-    setOfficerMobile('');
+    // Preserve permanent Seat CUG Number when clearing officer
   }
 
   function handleSelectActingOfficer(officer: OfficerOption) {
@@ -756,23 +759,24 @@ export function SeatsManager() {
     setTransferUserId(seat.user_id ?? '');
     setSelectedTransferOfficer(currentOfficer);
     setTransferName(seat.current_officer_name ?? currentOfficer?.full_name ?? '');
-    setTransferMobile(
-      seat.current_officer_mobile ?? currentOfficer?.mobile ?? seat.cug_number ?? ''
-    );
+    setTransferMobile(seat.current_officer_mobile ?? seat.cug_number ?? '');
   }
 
   function handleSelectTransferOfficer(officer: OfficerOption) {
     setTransferUserId(officer.id);
     setSelectedTransferOfficer(officer);
     setTransferName(officer.full_name);
-    setTransferMobile(officer.cug_number || officer.mobile || '');
+    // Do not overwrite existing Seat CUG with the officer's personal mobile
+    setTransferMobile((prev) =>
+      prev.trim() ? prev : officer.cug_number || ''
+    );
   }
 
   function handleUnlinkTransferOfficer() {
     setTransferUserId('');
     setSelectedTransferOfficer(null);
     setTransferName('');
-    setTransferMobile('');
+    // Preserve Thana / Seat permanent CUG number when unlinking officer
   }
 
   async function handleSaveSeat(e: React.FormEvent<HTMLFormElement>) {
@@ -1436,15 +1440,18 @@ export function SeatsManager() {
 
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Officer Mobile
+                OFFICIAL SEAT CUG NUMBER (10-DIGIT)
               </label>
               <input
                 type="tel"
                 value={officerMobile}
                 onChange={(e) => setOfficerMobile(e.target.value)}
-                placeholder="10-digit mobile"
-                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                placeholder="10-digit Official Seat CUG (e.g. 9454403306)"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Thana / Seat permanent CUG used for login. Preserved when officers transfer.
+              </p>
             </div>
           </div>
 
@@ -1544,15 +1551,18 @@ export function SeatsManager() {
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              Current Officer Mobile
+              OFFICIAL SEAT CUG NUMBER (10-DIGIT)
             </label>
             <input
               type="tel"
               value={transferMobile}
               onChange={(e) => setTransferMobile(e.target.value)}
-              placeholder="10-digit mobile number"
-              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              placeholder="10-digit Official Seat CUG (e.g. 9454403306)"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
             />
+            <p className="mt-1 text-[11px] text-slate-500">
+              Permanent Thana / Seat CUG — not overwritten by the incoming officer&apos;s personal mobile.
+            </p>
           </div>
 
           <div className="flex justify-end gap-2.5 pt-2">

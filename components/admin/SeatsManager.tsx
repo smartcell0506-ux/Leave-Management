@@ -3,19 +3,22 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
+  Check,
   Edit2,
   Loader2,
   Plus,
   Search,
   ShieldCheck,
   UserCheck,
+  UserMinus,
+  X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
-import type { AuthorityLevel, Profile, Seat } from '@/types/database';
+import type { AuthorityLevel, Profile, Rank, Seat, Unit } from '@/types/database';
 
 type LevelFilter = 'ALL' | AuthorityLevel;
 
@@ -36,33 +39,118 @@ const LEVEL_BADGE_STYLES: Record<AuthorityLevel, string> = {
 type OfficerOption = Pick<
   Profile,
   'id' | 'pno_number' | 'full_name' | 'mobile' | 'role' | 'seat_id' | 'is_active'
->;
+> & {
+  rank?: Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'> | null;
+  unit?: Pick<Unit, 'id' | 'name_en' | 'name_hi'> | null;
+};
+
+function normalizeOfficerRow(row: Record<string, unknown>): OfficerOption {
+  const rankRaw = row.rank as OfficerOption['rank'] | OfficerOption['rank'][] | undefined;
+  const unitRaw = row.unit as OfficerOption['unit'] | OfficerOption['unit'][] | undefined;
+  return {
+    id: row.id as string,
+    pno_number: row.pno_number as string,
+    full_name: row.full_name as string,
+    mobile: (row.mobile as string | null) ?? null,
+    role: row.role as OfficerOption['role'],
+    seat_id: (row.seat_id as string | null) ?? null,
+    is_active: Boolean(row.is_active),
+    rank: Array.isArray(rankRaw) ? rankRaw[0] ?? null : rankRaw ?? null,
+    unit: Array.isArray(unitRaw) ? unitRaw[0] ?? null : unitRaw ?? null,
+  };
+}
 
 async function fetchSeatsAndOfficers(): Promise<{
   seats: Seat[];
   officers: OfficerOption[];
 }> {
   const supabase = createClient();
-  const [seatsRes, officersRes] = await Promise.all([
-    supabase
-      .from('seats')
-      .select('*')
-      .order('authority_level', { ascending: true })
-      .order('seat_code', { ascending: true }),
-    supabase
-      .from('profiles')
-      .select('id, pno_number, full_name, mobile, role, seat_id, is_active')
-      .eq('is_active', true)
-      .order('full_name', { ascending: true }),
-  ]);
+  const seatsRes = await supabase
+    .from('seats')
+    .select('*')
+    .order('authority_level', { ascending: true })
+    .order('seat_code', { ascending: true })
+    .range(0, 999);
 
   if (seatsRes.error) throw seatsRes.error;
-  if (officersRes.error) throw officersRes.error;
+  const seats = (seatsRes.data ?? []) as Seat[];
+
+  const linkedIds = Array.from(
+    new Set(seats.map((s) => s.user_id).filter((id): id is string => Boolean(id)))
+  );
+
+  const [authorityRes, linkedRes] = await Promise.all([
+    supabase
+      .from('profiles')
+      .select(
+        `
+        id, pno_number, full_name, mobile, role, seat_id, is_active,
+        rank:ranks (id, name_en, name_hi, code),
+        unit:units (id, name_en, name_hi)
+      `
+      )
+      .eq('is_active', true)
+      .eq('role', 'AUTHORITY')
+      .order('full_name', { ascending: true })
+      .range(0, 999),
+    linkedIds.length > 0
+      ? supabase
+          .from('profiles')
+          .select(
+            `
+            id, pno_number, full_name, mobile, role, seat_id, is_active,
+            rank:ranks (id, name_en, name_hi, code),
+            unit:units (id, name_en, name_hi)
+          `
+          )
+          .in('id', linkedIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  if (authorityRes.error) throw authorityRes.error;
+  if (linkedRes.error) throw linkedRes.error;
+
+  const byId = new Map<string, OfficerOption>();
+  for (const r of [...(authorityRes.data ?? []), ...(linkedRes.data ?? [])]) {
+    const normalized = normalizeOfficerRow(r as unknown as Record<string, unknown>);
+    byId.set(normalized.id, normalized);
+  }
 
   return {
-    seats: (seatsRes.data ?? []) as Seat[],
-    officers: (officersRes.data ?? []) as OfficerOption[],
+    seats,
+    officers: Array.from(byId.values()),
   };
+}
+
+async function searchActivePersonnel(query: string): Promise<OfficerOption[]> {
+  const supabase = createClient();
+  let req = supabase
+    .from('profiles')
+    .select(
+      `
+      id, pno_number, full_name, mobile, role, seat_id, is_active,
+      rank:ranks (id, name_en, name_hi, code),
+      unit:units (id, name_en, name_hi)
+    `
+    )
+    .eq('is_active', true)
+    .neq('role', 'SUPER_ADMIN')
+    .order('full_name', { ascending: true })
+    .limit(20);
+
+  const cleaned = query.trim().replace(/[(),]/g, ' ').trim();
+  if (cleaned) {
+    req = req.or(
+      `pno_number.ilike.%${cleaned}%,full_name.ilike.%${cleaned}%,mobile.ilike.%${cleaned}%`
+    );
+  }
+
+  const { data, error } = await req;
+  if (error) throw error;
+
+  return (data ?? []).map((r) =>
+    normalizeOfficerRow(r as unknown as Record<string, unknown>)
+  );
 }
 
 export function SeatsManager() {
@@ -89,6 +177,14 @@ export function SeatsManager() {
   // Quick Transfer / Change Officer Modal
   const [transferSeat, setTransferSeat] = useState<Seat | null>(null);
   const [transferUserId, setTransferUserId] = useState('');
+  const [selectedTransferOfficer, setSelectedTransferOfficer] =
+    useState<OfficerOption | null>(null);
+  const [transferSearchQuery, setTransferSearchQuery] = useState('');
+  const [transferSearchResults, setTransferSearchResults] = useState<
+    OfficerOption[]
+  >([]);
+  const [isSearchingOfficers, setIsSearchingOfficers] = useState(false);
+  const [isComboboxOpen, setIsComboboxOpen] = useState(false);
   const [transferName, setTransferName] = useState('');
   const [transferMobile, setTransferMobile] = useState('');
   const [isTransferring, setIsTransferring] = useState(false);
@@ -133,6 +229,36 @@ export function SeatsManager() {
     };
   }, [toast]);
 
+  // Debounced (300ms) live Supabase search across all active personnel (3,559+ scalable)
+  useEffect(() => {
+    if (!transferSeat) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setIsSearchingOfficers(true);
+      searchActivePersonnel(transferSearchQuery)
+        .then((rows) => {
+          if (!cancelled) setTransferSearchResults(rows);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setTransferSearchResults([]);
+            toast.error(
+              'Personnel search failed',
+              err instanceof Error ? err.message : 'Unable to search personnel.'
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setIsSearchingOfficers(false);
+        });
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [transferSeat, transferSearchQuery, toast]);
+
   const officerById = useMemo(() => {
     const map = new Map<string, OfficerOption>();
     officers.forEach((o) => map.set(o.id, o));
@@ -159,17 +285,39 @@ export function SeatsManager() {
     nextUserId: string | null
   ) {
     const supabase = createClient();
+
     if (previousUserId && previousUserId !== nextUserId) {
+      const { data: otherSeats } = await supabase
+        .from('seats')
+        .select('id')
+        .eq('user_id', previousUserId)
+        .neq('id', seatId)
+        .limit(1);
+
+      const remainingSeatId = otherSeats?.[0]?.id ?? null;
       await supabase
         .from('profiles')
-        .update({ seat_id: null })
-        .eq('id', previousUserId)
-        .eq('seat_id', seatId);
+        .update({
+          seat_id: remainingSeatId,
+          role: remainingSeatId ? 'AUTHORITY' : 'APPLICANT',
+        })
+        .eq('id', previousUserId);
     }
+
     if (nextUserId) {
+      // Ensure this officer is not left linked on another seat
+      await supabase
+        .from('seats')
+        .update({ user_id: null })
+        .eq('user_id', nextUserId)
+        .neq('id', seatId);
+
       await supabase
         .from('profiles')
-        .update({ seat_id: seatId })
+        .update({
+          role: 'AUTHORITY',
+          seat_id: seatId,
+        })
         .eq('id', nextUserId);
     }
   }
@@ -199,20 +347,31 @@ export function SeatsManager() {
   }
 
   function openTransferModal(seat: Seat) {
+    const currentOfficer = seat.user_id ? officerById.get(seat.user_id) ?? null : null;
     setTransferSeat(seat);
     setTransferUserId(seat.user_id ?? '');
-    setTransferName(seat.current_officer_name ?? '');
-    setTransferMobile(seat.current_officer_mobile ?? '');
+    setSelectedTransferOfficer(currentOfficer);
+    setTransferSearchQuery('');
+    setTransferSearchResults([]);
+    setIsComboboxOpen(true);
+    setTransferName(seat.current_officer_name ?? currentOfficer?.full_name ?? '');
+    setTransferMobile(seat.current_officer_mobile ?? currentOfficer?.mobile ?? seat.cug_number ?? '');
   }
 
-  function handleSelectTransferOfficer(nextId: string) {
-    setTransferUserId(nextId);
-    if (!nextId) return;
-    const selected = officerById.get(nextId);
-    if (selected) {
-      setTransferName(selected.full_name);
-      setTransferMobile(selected.mobile ?? '');
-    }
+  function handleSelectTransferOfficer(officer: OfficerOption) {
+    setTransferUserId(officer.id);
+    setSelectedTransferOfficer(officer);
+    setTransferName(officer.full_name);
+    setTransferMobile(officer.mobile ?? '');
+    setIsComboboxOpen(false);
+  }
+
+  function handleUnlinkTransferOfficer() {
+    setTransferUserId('');
+    setSelectedTransferOfficer(null);
+    setTransferName('');
+    setTransferMobile('');
+    setIsComboboxOpen(false);
   }
 
   async function handleSaveSeat(e: React.FormEvent<HTMLFormElement>) {
@@ -458,10 +617,10 @@ export function SeatsManager() {
                         </span>
                       </td>
                       <td className="px-5 py-3.5">
-                        {seat.current_officer_name ? (
+                        {seat.current_officer_name || linkedOfficer ? (
                           <div>
                             <p className="font-medium text-slate-900">
-                              {seat.current_officer_name}
+                              {seat.current_officer_name || linkedOfficer?.full_name}
                             </p>
                             {linkedOfficer && (
                               <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
@@ -477,7 +636,10 @@ export function SeatsManager() {
                         )}
                       </td>
                       <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
-                        {seat.current_officer_mobile || '—'}
+                        {seat.current_officer_mobile ||
+                          linkedOfficer?.mobile ||
+                          seat.cug_number ||
+                          '—'}
                       </td>
                       <td className="px-5 py-3.5 text-right">
                         <div className="inline-flex items-center gap-2">
@@ -667,27 +829,131 @@ export function SeatsManager() {
             ? `Seat ${transferSeat.seat_code} (${transferSeat.title_en}) — pending leave approvals stay routed to this seat.`
             : undefined
         }
+        maxWidthClass="max-w-xl"
       >
         <form onSubmit={handleTransferSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              Assign Officer Account (`user_id`)
-            </label>
-            <select
-              value={transferUserId}
-              onChange={(e) => handleSelectTransferOfficer(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-            >
-              <option value="">Unlink User Account (Vacant Seat)</option>
-              {officers.map((off) => (
-                <option key={off.id} value={off.id}>
-                  {off.full_name} ({off.pno_number}
-                  {off.mobile ? ` · ${off.mobile}` : ''})
-                </option>
-              ))}
-            </select>
-            <p className="mt-1 text-[11px] text-slate-500">
-              Selecting an officer auto-fills their name and mobile below.
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Assign Officer Account
+              </label>
+              {(transferUserId || transferName) && (
+                <button
+                  type="button"
+                  onClick={handleUnlinkTransferOfficer}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                >
+                  <UserMinus className="h-3.5 w-3.5" />
+                  <span>Unlink / Mark Seat Vacant</span>
+                </button>
+              )}
+            </div>
+
+            {/* Selected Officer Summary Chip */}
+            {transferUserId && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs">
+                <div className="min-w-0">
+                  <p className="font-semibold text-emerald-950">
+                    {selectedTransferOfficer?.full_name || transferName || 'Linked Officer'}
+                  </p>
+                  <p className="truncate text-[11px] text-emerald-800">
+                    {selectedTransferOfficer
+                      ? `PNO: ${selectedTransferOfficer.pno_number}${
+                          selectedTransferOfficer.rank
+                            ? ` · ${selectedTransferOfficer.rank.name_en}`
+                            : ''
+                        }${
+                          selectedTransferOfficer.unit
+                            ? ` · ${selectedTransferOfficer.unit.name_en}`
+                            : ''
+                        }`
+                      : `User ID linked (${transferUserId.slice(0, 8)}...)`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleUnlinkTransferOfficer}
+                  aria-label="Clear selected officer"
+                  className="rounded-md p-1 text-emerald-700 hover:bg-emerald-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Live Searchable Combobox */}
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={transferSearchQuery}
+                onFocus={() => setIsComboboxOpen(true)}
+                onChange={(e) => {
+                  setTransferSearchQuery(e.target.value);
+                  setIsComboboxOpen(true);
+                }}
+                placeholder="Search by PNO Number, Officer Name, or Mobile..."
+                className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-9 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:outline-none"
+              />
+              {isSearchingOfficers && (
+                <Loader2 className="absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 animate-spin text-slate-400" />
+              )}
+            </div>
+
+            {isComboboxOpen && (
+              <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+                {isSearchingOfficers && transferSearchResults.length === 0 ? (
+                  <p className="px-3.5 py-3 text-xs text-slate-500">
+                    Searching personnel directory...
+                  </p>
+                ) : transferSearchResults.length === 0 ? (
+                  <p className="px-3.5 py-3 text-xs text-slate-500">
+                    No active personnel matched your search.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-slate-100">
+                    {transferSearchResults.map((off) => {
+                      const isSelected = transferUserId === off.id;
+                      const rankLabel = off.rank ? off.rank.name_en : null;
+                      const unitLabel = off.unit ? off.unit.name_en : null;
+                      return (
+                        <li key={off.id}>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectTransferOfficer(off)}
+                            className={`flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-slate-50 ${
+                              isSelected ? 'bg-[#0F2744]/5' : ''
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold text-slate-900">
+                                {off.full_name}
+                                {off.pno_number && (
+                                  <span className="ml-1.5 font-mono text-[11px] font-medium text-slate-600">
+                                    · PNO: {off.pno_number}
+                                  </span>
+                                )}
+                              </p>
+                              <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                                {[rankLabel, unitLabel, off.mobile]
+                                  .filter(Boolean)
+                                  .join(' · ') || off.role}
+                              </p>
+                            </div>
+                            {isSelected && (
+                              <Check className="h-4 w-4 shrink-0 text-[#0F2744]" />
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            <p className="text-[11px] text-slate-500">
+              Search any active personnel across all 3,559+ records. Confirming automatically sets their role to AUTHORITY and links this seat.
             </p>
           </div>
 

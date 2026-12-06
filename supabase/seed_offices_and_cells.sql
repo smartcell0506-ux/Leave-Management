@@ -6,13 +6,32 @@
 -- =============================================================================
 
 -- =============================================================================
--- 1. ENSURE SPECIALIZED POLICE STATIONS (REMAINING THANAS, IF NOT PRESENT)
+-- 1. ADDITIONAL / SPECIALIZED POLICE STATIONS (unit_type = 'THANA')
 -- =============================================================================
+
+-- Standardize legacy English names if present (preserving existing profile FKs)
+UPDATE public.units
+SET name_en = 'Thana Cyber Crime',
+    name_hi = 'थाना साइबर क्राइम',
+    is_active = true
+WHERE lower(trim(name_en)) = 'cyber crime thana'
+  AND NOT EXISTS (
+    SELECT 1 FROM public.units u WHERE lower(trim(u.name_en)) = 'thana cyber crime'
+  );
+
+UPDATE public.units
+SET name_en = 'Thana AHTU',
+    name_hi = 'थाना एएचटी',
+    is_active = true
+WHERE lower(trim(name_en)) IN ('anti human trafficking thana', 'thana anti-human trafficking')
+  AND NOT EXISTS (
+    SELECT 1 FROM public.units u WHERE lower(trim(u.name_en)) = 'thana ahtu'
+  );
 
 WITH remaining_thanas(name_en, name_hi) AS (
   VALUES
-    ('Thana Anti-Human Trafficking', 'थाना एन्टी ह्यूमन ट्रैफिकिंग'),
-    ('Thana Cyber Crime', 'थाना साइबर क्राइम')
+    ('Thana Cyber Crime', 'थाना साइबर क्राइम'),
+    ('Thana AHTU', 'थाना एएचटी')
 )
 INSERT INTO public.units (name_en, name_hi, unit_type, is_active)
 SELECT s.name_en, s.name_hi, 'THANA', true
@@ -21,7 +40,6 @@ WHERE NOT EXISTS (
   SELECT 1
   FROM public.units u
   WHERE lower(trim(u.name_en)) = lower(trim(s.name_en))
-     OR trim(u.name_hi) = trim(s.name_hi)
 );
 
 -- =============================================================================

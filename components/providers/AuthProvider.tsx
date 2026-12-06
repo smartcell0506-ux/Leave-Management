@@ -9,6 +9,8 @@ interface AuthContextValue {
   userId: string | null;
   email: string | null;
   profile: ProfileWithDetails | null;
+  isLoading: boolean;
+  profileResolved: boolean;
   isSigningOut: boolean;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -33,40 +35,55 @@ export function AuthProvider({
   const [userId, setUserId] = useState<string | null>(initialUserId);
   const [email, setEmail] = useState<string | null>(initialEmail);
   const [profile, setProfile] = useState<ProfileWithDetails | null>(initialProfile);
+  const [isLoading, setIsLoading] = useState<boolean>(
+    Boolean(initialUserId && !initialProfile)
+  );
+  const [profileResolved, setProfileResolved] = useState<boolean>(
+    Boolean(initialProfile) || !initialUserId
+  );
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const isSigningOutRef = useRef(false);
   const profileStateRef = useRef({
     userId: initialUserId,
     hasProfile: Boolean(initialProfile),
+    profileResolved: Boolean(initialProfile) || !initialUserId,
   });
 
   useEffect(() => {
     profileStateRef.current = {
       userId,
       hasProfile: Boolean(profile),
+      profileResolved,
     };
-  }, [userId, profile]);
+  }, [userId, profile, profileResolved]);
 
   const refreshProfile = useCallback(async () => {
-    if (!isSupabaseConfigured()) return;
-    const supabase = createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    if (!isSupabaseConfigured() || isSigningOutRef.current) return;
+    setIsLoading(true);
+    setProfileResolved(false);
 
-    if (!user) {
-      setUserId(null);
-      setEmail(null);
-      setProfile(null);
-      return;
-    }
+    try {
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
-    setUserId(user.id);
-    setEmail(user.email ?? null);
+      if (isSigningOutRef.current) return;
 
-    const { data: profileData } = await supabase
-      .from('profiles')
-      .select(
-        `
+      if (!user) {
+        setUserId(null);
+        setEmail(null);
+        setProfile(null);
+        return;
+      }
+
+      setUserId(user.id);
+      setEmail(user.email ?? null);
+
+      const { data: profileData } = await supabase
+        .from('profiles')
+        .select(
+          `
         id,
         pno_number,
         full_name,
@@ -82,53 +99,67 @@ export function AuthProvider({
         unit:units (id, name_en, name_hi, unit_type),
         seat:seats (id, seat_code, title_en, title_hi, authority_level)
       `
-      )
-      .eq('id', user.id)
-      .maybeSingle();
+        )
+        .eq('id', user.id)
+        .maybeSingle();
 
-    if (profileData) {
-      let heldSeats: NonNullable<ProfileWithDetails['held_seats']> = [];
-      if (profileData.role === 'AUTHORITY') {
-        const seatOr = profileData.seat_id
-          ? `id.eq.${profileData.seat_id},user_id.eq.${user.id},acting_user_id.eq.${user.id}`
-          : `user_id.eq.${user.id},acting_user_id.eq.${user.id}`;
-        const { data: heldSeatsData } = await supabase
-          .from('seats')
-          .select('id, seat_code, title_en, title_hi, authority_level')
-          .or(seatOr);
+      if (isSigningOutRef.current) return;
 
-        heldSeats = (
-          (heldSeatsData ?? []) as NonNullable<ProfileWithDetails['held_seats']>
-        ).sort((a, b) => {
-          if (a.id === profileData.seat_id) return -1;
-          if (b.id === profileData.seat_id) return 1;
-          if (b.authority_level !== a.authority_level) {
-            return b.authority_level - a.authority_level;
-          }
-          return a.title_en.localeCompare(b.title_en);
-        });
+      if (profileData) {
+        let heldSeats: NonNullable<ProfileWithDetails['held_seats']> = [];
+        if (profileData.role === 'AUTHORITY') {
+          const seatOr = profileData.seat_id
+            ? `id.eq.${profileData.seat_id},user_id.eq.${user.id},acting_user_id.eq.${user.id}`
+            : `user_id.eq.${user.id},acting_user_id.eq.${user.id}`;
+          const { data: heldSeatsData } = await supabase
+            .from('seats')
+            .select('id, seat_code, title_en, title_hi, authority_level')
+            .or(seatOr);
+
+          heldSeats = (
+            (heldSeatsData ?? []) as NonNullable<ProfileWithDetails['held_seats']>
+          ).sort((a, b) => {
+            if (a.id === profileData.seat_id) return -1;
+            if (b.id === profileData.seat_id) return 1;
+            if (b.authority_level !== a.authority_level) {
+              return b.authority_level - a.authority_level;
+            }
+            return a.title_en.localeCompare(b.title_en);
+          });
+        }
+
+        const rawSeat = Array.isArray(profileData.seat)
+          ? profileData.seat[0] ?? null
+          : profileData.seat ?? null;
+        const resolvedSeat = rawSeat || heldSeats[0] || null;
+
+        setProfile({
+          ...profileData,
+          rank: Array.isArray(profileData.rank)
+            ? profileData.rank[0] ?? null
+            : profileData.rank ?? null,
+          unit: Array.isArray(profileData.unit)
+            ? profileData.unit[0] ?? null
+            : profileData.unit ?? null,
+          seat: resolvedSeat,
+          held_seats: heldSeats,
+        } as ProfileWithDetails);
+      } else {
+        setProfile(null);
       }
-
-      const rawSeat = Array.isArray(profileData.seat)
-        ? profileData.seat[0] ?? null
-        : profileData.seat ?? null;
-      const resolvedSeat = rawSeat || heldSeats[0] || null;
-
-      setProfile({
-        ...profileData,
-        rank: Array.isArray(profileData.rank)
-          ? profileData.rank[0] ?? null
-          : profileData.rank ?? null,
-        unit: Array.isArray(profileData.unit)
-          ? profileData.unit[0] ?? null
-          : profileData.unit ?? null,
-        seat: resolvedSeat,
-        held_seats: heldSeats,
-      } as ProfileWithDetails);
-    } else {
-      setProfile(null);
+    } finally {
+      if (!isSigningOutRef.current) {
+        setIsLoading(false);
+        setProfileResolved(true);
+      }
     }
   }, []);
+
+  useEffect(() => {
+    if (initialUserId && !initialProfile) {
+      void refreshProfile();
+    }
+  }, [initialUserId, initialProfile, refreshProfile]);
 
   useEffect(() => {
     if (!isSupabaseConfigured()) return;
@@ -137,23 +168,30 @@ export function AuthProvider({
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
+      if (isSigningOutRef.current) return;
+
       if (event === 'SIGNED_OUT' || !session?.user) {
-        setUserId(null);
-        setEmail(null);
-        setProfile(null);
-        router.replace('/login');
-        router.refresh();
+        isSigningOutRef.current = true;
+        setIsSigningOut(true);
+        window.location.replace('/login');
         return;
       }
 
-      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+      if (
+        event === 'INITIAL_SESSION' ||
+        event === 'SIGNED_IN' ||
+        event === 'TOKEN_REFRESHED'
+      ) {
         const nextUserId = session.user.id;
         const alreadyLoaded =
           profileStateRef.current.userId === nextUserId &&
-          profileStateRef.current.hasProfile;
+          profileStateRef.current.hasProfile &&
+          profileStateRef.current.profileResolved;
         setUserId(nextUserId);
         setEmail(session.user.email ?? null);
-        if (event === 'SIGNED_IN' && !alreadyLoaded) {
+        if (!alreadyLoaded && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION')) {
+          setIsLoading(true);
+          setProfileResolved(false);
           void refreshProfile();
         }
       }
@@ -165,19 +203,18 @@ export function AuthProvider({
   }, [router, refreshProfile]);
 
   const signOut = useCallback(async () => {
-    if (isSigningOut) return;
+    if (isSigningOutRef.current) return;
+    isSigningOutRef.current = true;
     setIsSigningOut(true);
     try {
       if (isSupabaseConfigured()) {
         const supabase = createClient();
         await supabase.auth.signOut();
       }
-      router.replace('/login');
-      router.refresh();
     } finally {
-      setIsSigningOut(false);
+      window.location.replace('/login');
     }
-  }, [isSigningOut, router]);
+  }, []);
 
   return (
     <AuthContext.Provider
@@ -185,6 +222,8 @@ export function AuthProvider({
         userId,
         email,
         profile,
+        isLoading,
+        profileResolved,
         isSigningOut,
         signOut,
         refreshProfile,

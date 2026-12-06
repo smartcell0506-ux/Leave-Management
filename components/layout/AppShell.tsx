@@ -39,7 +39,15 @@ interface BeforeInstallPromptEvent extends Event {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { profile, email, isSigningOut, signOut } = useAuth();
+  const {
+    userId,
+    profile,
+    email,
+    isLoading,
+    profileResolved,
+    isSigningOut,
+    signOut,
+  } = useAuth();
   const { language, toggleLanguage, t } = useLanguage();
 
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -223,6 +231,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     : null;
 
   const hasValidProfile = Boolean(profile && profile.is_active);
+  const showMissingProfileError =
+    Boolean(userId) &&
+    !isLoading &&
+    profileResolved &&
+    !isSigningOut &&
+    !hasValidProfile;
   const hasRouteAccess =
     hasValidProfile && profile
       ? isRouteAllowedForProfile(
@@ -232,6 +246,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           profile.seat?.seat_code
         )
       : true;
+
+  if (isSigningOut) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4">
+        <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-200 bg-white px-8 py-6 shadow-xs">
+          <Loader2 className="h-7 w-7 animate-spin text-[#0F2744]" />
+          <p className="text-sm font-semibold text-slate-800">
+            {language === 'hi' ? 'लॉग आउट हो रहा है...' : 'Signing out...'}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (isLoading || !profileResolved) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4">
+        <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-200 bg-white px-8 py-6 shadow-xs">
+          <Loader2 className="h-7 w-7 animate-spin text-[#0F2744]" />
+          <p className="text-sm font-semibold text-slate-800">
+            {language === 'hi' ? 'पोर्टल लोड हो रहा है...' : 'Loading portal...'}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900">
@@ -513,7 +553,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Page Body */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8">
-          {!hasValidProfile ? (
+          {showMissingProfileError ? (
             <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-amber-200 bg-white p-8 text-center shadow-xs">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
                 <AlertTriangle className="h-6 w-6" />

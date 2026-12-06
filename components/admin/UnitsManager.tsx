@@ -2,25 +2,42 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   Building2,
+  CheckCircle2,
   Edit2,
+  Layers,
   Loader2,
   Plus,
   Search,
+  ShieldAlert,
+  ShieldCheck,
+  UserCheck,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
-import type { Unit, UnitType } from '@/types/database';
+import { buildSeatAutoFill, syncProfileSeatLink } from '@/lib/admin/seat-sync';
+import {
+  OfficerSearchCombobox,
+  normalizeOfficerRow,
+  type OfficerOption,
+} from '@/components/admin/OfficerSearchCombobox';
+import type { RoutingMatrix, Seat, Unit, UnitType } from '@/types/database';
 
-type FilterType = 'ALL' | UnitType;
+type FilterCategory =
+  | 'ALL'
+  | 'THANA'
+  | 'SSP_OFFICE'
+  | 'MAJOR_WING'
+  | 'SENIOR_CO_OFFICE';
 
 const UNIT_TYPE_LABELS: Record<UnitType, string> = {
   THANA: 'Thana',
-  OFFICE: 'Office',
-  SSP_OFFICE: 'SSP Office',
+  OFFICE: 'Office / Wing',
+  SSP_OFFICE: 'SSP Office Cell',
 };
 
 const UNIT_TYPE_BADGE_STYLES: Record<UnitType, string> = {
@@ -29,27 +46,183 @@ const UNIT_TYPE_BADGE_STYLES: Record<UnitType, string> = {
   SSP_OFFICE: 'border-amber-200 bg-amber-50 text-amber-800',
 };
 
-async function fetchUnitsData(): Promise<Unit[]> {
-  const supabase = createClient();
-  const { data, error } = await supabase
-    .from('units')
-    .select('*')
-    .order('unit_type', { ascending: true })
-    .order('name_en', { ascending: true })
-    .range(0, 999);
+function getUnitCategory(unit: Unit): Exclude<FilterCategory, 'ALL'> {
+  if (unit.unit_type === 'THANA') return 'THANA';
+  if (unit.unit_type === 'SSP_OFFICE') return 'SSP_OFFICE';
+  const en = unit.name_en.trim();
+  if (
+    /^(CO\s|Addl\.?\s*SP\b|ASP\b|SP\b)/i.test(en) ||
+    unit.name_hi.includes('कार्यालय क्षेत्राधिकारी') ||
+    unit.name_hi.includes('अपर पुलिस अधीक्षक')
+  ) {
+    return 'SENIOR_CO_OFFICE';
+  }
+  return 'MAJOR_WING';
+}
 
-  if (error) throw error;
-  return (data ?? []) as Unit[];
+function getSeatSuggestionIds(unit: Unit, seats: Seat[]): {
+  level2Id: string;
+  level3Id: string;
+  level4Id: string;
+} {
+  const byCode = new Map<string, Seat>();
+  seats.forEach((s) => byCode.set(s.seat_code.toUpperCase(), s));
+
+  const findCode = (candidates: string[]) => {
+    for (const c of candidates) {
+      const hit = byCode.get(c.toUpperCase());
+      if (hit) return hit.id;
+    }
+    return '';
+  };
+
+  const defaultSsp =
+    seats.find((s) => s.seat_code.toUpperCase() === 'SSP') ??
+    seats.find((s) => s.seat_code.toUpperCase() === 'SSP_AYODHYA') ??
+    seats.find((s) => s.authority_level === 4);
+
+  let level2Id = '';
+  let level3Id = '';
+
+  const nameLower = unit.name_en.toLowerCase();
+  if (unit.unit_type === 'SSP_OFFICE') {
+    level2Id = findCode(['CO_OFFICE']);
+    level3Id = findCode(['ASP_CITY', 'ASP_PROTOCOL_TRAFFIC']);
+  } else if (nameLower.includes('traffic')) {
+    level2Id = findCode(['CO_TRAFFIC']);
+    level3Id = findCode(['ASP_PROTOCOL_TRAFFIC', 'ASP_CITY']);
+  } else if (nameLower.includes('line')) {
+    level2Id = findCode(['CO_LINES']);
+    level3Id = findCode(['ASP_CITY']);
+  } else if (nameLower.includes('up-112') || nameLower.includes('up 112')) {
+    level2Id = findCode(['CO_OFFICE', 'CO_LINES']);
+    level3Id = findCode(['ASP_CITY']);
+  } else if (unit.unit_type === 'OFFICE') {
+    const mapPairs: Array<[string, string, string]> = [
+      ['co city', 'CO_CITY', 'ASP_CITY'],
+      ['co ayodhya', 'CO_AYODHYA', 'ASP_CITY'],
+      ['co bikapur', 'CO_BIKAPUR', 'ASP_RURAL'],
+      ['co milkipur', 'CO_MILKIPUR', 'ASP_RURAL'],
+      ['co sadar', 'CO_SADAR', 'ASP_RURAL'],
+      ['co rudauli', 'CO_RUDAULI', 'ASP_RURAL'],
+      ['co parisar', 'CO_PARISAR', 'ASP_SECURITY'],
+      ['co office', 'CO_OFFICE', 'ASP_CITY'],
+      ['addl. sp city', '', 'ASP_CITY'],
+      ['addl. sp rural', '', 'ASP_RURAL'],
+      ['addl. sp security', '', 'ASP_SECURITY'],
+      ['addl. sp protocol', '', 'ASP_PROTOCOL_TRAFFIC'],
+    ];
+    for (const [needle, l2Code, l3Code] of mapPairs) {
+      if (nameLower.includes(needle)) {
+        if (l2Code) level2Id = findCode([l2Code]);
+        if (l3Code) level3Id = findCode([l3Code]);
+        break;
+      }
+    }
+  }
+
+  return {
+    level2Id,
+    level3Id,
+    level4Id: defaultSsp?.id ?? '',
+  };
+}
+
+function getReadableError(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    return String((err as { message: unknown }).message) || fallback;
+  }
+  return fallback;
+}
+
+async function fetchUnitsAuthorityData(): Promise<{
+  units: Unit[];
+  seats: Seat[];
+  routingRows: RoutingMatrix[];
+  officersById: Record<string, OfficerOption>;
+}> {
+  const supabase = createClient();
+  const [unitsRes, seatsRes, routingRes] = await Promise.all([
+    supabase
+      .from('units')
+      .select('*')
+      .order('unit_type', { ascending: true })
+      .order('name_en', { ascending: true })
+      .range(0, 999),
+    supabase
+      .from('seats')
+      .select('*')
+      .order('authority_level', { ascending: true })
+      .order('seat_code', { ascending: true })
+      .range(0, 999),
+    supabase.from('routing_matrix').select('*').range(0, 999),
+  ]);
+
+  if (unitsRes.error) throw unitsRes.error;
+  if (seatsRes.error) throw seatsRes.error;
+  if (routingRes.error) throw routingRes.error;
+
+  const seats = (seatsRes.data ?? []) as Seat[];
+  const linkedUserIds = Array.from(
+    new Set(
+      seats
+        .flatMap((s) => [s.user_id, s.acting_user_id ?? null])
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+
+  const officersById: Record<string, OfficerOption> = {};
+  if (linkedUserIds.length > 0) {
+    const chunks: string[][] = [];
+    for (let i = 0; i < linkedUserIds.length; i += 250) {
+      chunks.push(linkedUserIds.slice(i, i + 250));
+    }
+    const profileResults = await Promise.all(
+      chunks.map((chunk) =>
+        supabase
+          .from('profiles')
+          .select(
+            `
+            id, pno_number, full_name, mobile, cug_number, role, seat_id, is_active,
+            rank:ranks (id, name_en, name_hi, code),
+            unit:units (id, name_en, name_hi)
+          `
+          )
+          .in('id', chunk)
+      )
+    );
+    for (const res of profileResults) {
+      if (res.error) throw res.error;
+      for (const row of res.data ?? []) {
+        const normalized = normalizeOfficerRow(
+          row as unknown as Record<string, unknown>
+        );
+        officersById[normalized.id] = normalized;
+      }
+    }
+  }
+
+  return {
+    units: (unitsRes.data ?? []) as Unit[],
+    seats,
+    routingRows: (routingRes.data ?? []) as RoutingMatrix[],
+    officersById,
+  };
 }
 
 export function UnitsManager() {
   const { language } = useLanguage();
   const toast = useToast();
   const [units, setUnits] = useState<Unit[]>([]);
+  const [seats, setSeats] = useState<Seat[]>([]);
+  const [routingRows, setRoutingRows] = useState<RoutingMatrix[]>([]);
+  const [officersById, setOfficersById] = useState<Record<string, OfficerOption>>({});
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState<FilterType>('ALL');
+  const [categoryFilter, setCategoryFilter] = useState<FilterCategory>('ALL');
 
+  // Add / Edit Unit Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUnit, setEditingUnit] = useState<Unit | null>(null);
   const [nameEn, setNameEn] = useState('');
@@ -59,14 +232,46 @@ export function UnitsManager() {
   const [isSaving, setIsSaving] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
+  // Set Unit Authority / Incharge Modal
+  const [authorityUnit, setAuthorityUnit] = useState<Unit | null>(null);
+  const [level1Mode, setLevel1Mode] = useState<'DEDICATED' | 'DIRECT_SENIOR'>(
+    'DEDICATED'
+  );
+  const [inchargeUserId, setInchargeUserId] = useState('');
+  const [inchargeOfficer, setInchargeOfficer] = useState<OfficerOption | null>(null);
+  const [inchargeOfficerName, setInchargeOfficerName] = useState('');
+  const [inchargeCugMobile, setInchargeCugMobile] = useState('');
+  const [directSeniorSeatId, setDirectSeniorSeatId] = useState('');
+  const [chainLevel2Id, setChainLevel2Id] = useState('');
+  const [chainLevel3Id, setChainLevel3Id] = useState('');
+  const [chainLevel4Id, setChainLevel4Id] = useState('');
+  const [isSavingAuthority, setIsSavingAuthority] = useState(false);
+
+  // Bulk Configure SSP Office Branches Modal
+  const [isBulkSspModalOpen, setIsBulkSspModalOpen] = useState(false);
+  const [bulkLevel2Id, setBulkLevel2Id] = useState('');
+  const [bulkLevel3Id, setBulkLevel3Id] = useState('');
+  const [bulkLevel4Id, setBulkLevel4Id] = useState('');
+  const [isRunningBulkSsp, setIsRunningBulkSsp] = useState(false);
+
+  const handlePersonnelSearchError = useCallback(
+    (message: string) => {
+      toast.error('Personnel search failed', message);
+    },
+    [toast]
+  );
+
   const loadUnits = useCallback(async () => {
     try {
-      const data = await fetchUnitsData();
-      setUnits(data);
+      const next = await fetchUnitsAuthorityData();
+      setUnits(next.units);
+      setSeats(next.seats);
+      setRoutingRows(next.routingRows);
+      setOfficersById(next.officersById);
     } catch (err) {
       toast.error(
-        'Failed to load units',
-        err instanceof Error ? err.message : 'Please try again.'
+        'Failed to load units & authorities',
+        getReadableError(err, 'Please try again.')
       );
     } finally {
       setIsLoading(false);
@@ -75,15 +280,20 @@ export function UnitsManager() {
 
   useEffect(() => {
     let cancelled = false;
-    fetchUnitsData()
-      .then((data) => {
-        if (!cancelled) setUnits(data);
+    fetchUnitsAuthorityData()
+      .then((next) => {
+        if (!cancelled) {
+          setUnits(next.units);
+          setSeats(next.seats);
+          setRoutingRows(next.routingRows);
+          setOfficersById(next.officersById);
+        }
       })
       .catch((err) => {
         if (!cancelled) {
           toast.error(
-            'Failed to load units',
-            err instanceof Error ? err.message : 'Please try again.'
+            'Failed to load units & authorities',
+            getReadableError(err, 'Please try again.')
           );
         }
       })
@@ -95,30 +305,98 @@ export function UnitsManager() {
     };
   }, [toast]);
 
-  const unitCounts = useMemo(() => {
-    const counts: Record<FilterType, number> = {
+  const seatsById = useMemo(() => {
+    const map = new Map<string, Seat>();
+    seats.forEach((s) => map.set(s.id, s));
+    return map;
+  }, [seats]);
+
+  const seatsByCode = useMemo(() => {
+    const map = new Map<string, Seat>();
+    seats.forEach((s) => map.set(s.seat_code.toUpperCase(), s));
+    return map;
+  }, [seats]);
+
+  const routingByUnitId = useMemo(() => {
+    const map = new Map<string, RoutingMatrix>();
+    routingRows.forEach((r) => map.set(r.unit_id, r));
+    return map;
+  }, [routingRows]);
+
+  const level2Seats = useMemo(
+    () => seats.filter((s) => s.authority_level === 2),
+    [seats]
+  );
+  const level3Seats = useMemo(
+    () => seats.filter((s) => s.authority_level === 3),
+    [seats]
+  );
+  const level4Seats = useMemo(
+    () => seats.filter((s) => s.authority_level === 4),
+    [seats]
+  );
+
+  const directSeniorSeatOptions = useMemo(() => {
+    return [...seats].sort((a, b) => {
+      const priority = (s: Seat) =>
+        s.seat_code === 'CO_OFFICE'
+          ? 0
+          : s.seat_code === 'ASP_CITY'
+            ? 1
+            : s.authority_level === 2 || s.authority_level === 3
+              ? 2
+              : 3;
+      const diff = priority(a) - priority(b);
+      if (diff !== 0) return diff;
+      return a.title_en.localeCompare(b.title_en);
+    });
+  }, [seats]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<FilterCategory, number> = {
       ALL: units.length,
       THANA: 0,
-      OFFICE: 0,
       SSP_OFFICE: 0,
+      MAJOR_WING: 0,
+      SENIOR_CO_OFFICE: 0,
     };
     for (const u of units) {
-      counts[u.unit_type] += 1;
+      counts[getUnitCategory(u)] += 1;
     }
     return counts;
   }, [units]);
 
+  const unconfiguredSspBranches = useMemo(
+    () =>
+      units.filter(
+        (u) => u.unit_type === 'SSP_OFFICE' && !routingByUnitId.has(u.id)
+      ),
+    [units, routingByUnitId]
+  );
+
   const filteredUnits = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return units.filter((unit) => {
-      if (typeFilter !== 'ALL' && unit.unit_type !== typeFilter) return false;
+      if (categoryFilter !== 'ALL' && getUnitCategory(unit) !== categoryFilter) {
+        return false;
+      }
       if (!q) return true;
+      const route = routingByUnitId.get(unit.id);
+      const l1Seat = route?.level_1_seat_id
+        ? seatsById.get(route.level_1_seat_id)
+        : undefined;
+      const officerName = l1Seat?.user_id
+        ? officersById[l1Seat.user_id]?.full_name ?? l1Seat.current_officer_name ?? ''
+        : l1Seat?.current_officer_name ?? '';
       return (
         unit.name_en.toLowerCase().includes(q) ||
-        unit.name_hi.toLowerCase().includes(q)
+        unit.name_hi.toLowerCase().includes(q) ||
+        (l1Seat?.title_en ?? '').toLowerCase().includes(q) ||
+        (l1Seat?.seat_code ?? '').toLowerCase().includes(q) ||
+        officerName.toLowerCase().includes(q)
       );
     });
-  }, [units, searchQuery, typeFilter]);
+  }, [units, searchQuery, categoryFilter, routingByUnitId, seatsById, officersById]);
 
   function openAddModal() {
     setEditingUnit(null);
@@ -138,13 +416,274 @@ export function UnitsManager() {
     setIsModalOpen(true);
   }
 
+  function findDedicatedSeatForUnit(unit: Unit, route?: RoutingMatrix): Seat | null {
+    const autoFill = buildSeatAutoFill(unit, 1);
+    const byAutoCode = seatsByCode.get(autoFill.seatCode.toUpperCase());
+    if (byAutoCode) return byAutoCode;
+
+    if (route?.level_1_seat_id) {
+      const currentL1 = seatsById.get(route.level_1_seat_id);
+      if (
+        currentL1 &&
+        currentL1.authority_level === 1 &&
+        (currentL1.seat_code.startsWith('SHO_') ||
+          currentL1.seat_code.startsWith('INCHARGE_'))
+      ) {
+        return currentL1;
+      }
+    }
+    return null;
+  }
+
+  function openSetAuthorityModal(unit: Unit) {
+    const route = routingByUnitId.get(unit.id);
+    const dedicatedSeat = findDedicatedSeatForUnit(unit, route);
+    const currentL1Seat = route?.level_1_seat_id
+      ? seatsById.get(route.level_1_seat_id) ?? null
+      : null;
+
+    const isDirectSenior = Boolean(
+      currentL1Seat && (!dedicatedSeat || currentL1Seat.id !== dedicatedSeat.id)
+    );
+
+    const suggestions = getSeatSuggestionIds(unit, seats);
+
+    setAuthorityUnit(unit);
+    setLevel1Mode(isDirectSenior ? 'DIRECT_SENIOR' : 'DEDICATED');
+
+    const seatForDedicated = dedicatedSeat;
+    const uid = seatForDedicated?.user_id ?? '';
+    setInchargeUserId(uid);
+    setInchargeOfficer(uid ? officersById[uid] ?? null : null);
+    setInchargeOfficerName(
+      seatForDedicated?.current_officer_name ??
+        (uid ? officersById[uid]?.full_name ?? '' : '')
+    );
+    setInchargeCugMobile(
+      seatForDedicated?.current_officer_mobile ??
+        seatForDedicated?.cug_number ??
+        ''
+    );
+
+    setDirectSeniorSeatId(
+      isDirectSenior && currentL1Seat
+        ? currentL1Seat.id
+        : suggestions.level2Id || directSeniorSeatOptions[0]?.id || ''
+    );
+
+    setChainLevel2Id(route ? route.level_2_seat_id ?? '' : suggestions.level2Id);
+    setChainLevel3Id(route ? route.level_3_seat_id ?? '' : suggestions.level3Id);
+    setChainLevel4Id(route?.level_4_seat_id || suggestions.level4Id);
+  }
+
+  function openBulkSspModal() {
+    const coOffice =
+      seatsByCode.get('CO_OFFICE') ?? level2Seats[0] ?? null;
+    const aspCity =
+      seatsByCode.get('ASP_CITY') ?? level3Seats[0] ?? null;
+    const ssp =
+      seatsByCode.get('SSP') ??
+      seatsByCode.get('SSP_AYODHYA') ??
+      level4Seats[0] ??
+      null;
+
+    setBulkLevel2Id(coOffice?.id ?? '');
+    setBulkLevel3Id(aspCity?.id ?? '');
+    setBulkLevel4Id(ssp?.id ?? '');
+    setIsBulkSspModalOpen(true);
+  }
+
+  async function handleSaveUnitAuthority(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!authorityUnit) return;
+
+    if (!chainLevel4Id) {
+      toast.error(
+        'Level 4 (SSP) Seat Required',
+        'Every unit approval chain must end at a Level 4 SSP seat.'
+      );
+      return;
+    }
+
+    setIsSavingAuthority(true);
+    try {
+      const supabase = createClient();
+      const existingRoute = routingByUnitId.get(authorityUnit.id);
+      let resolvedLevel1SeatId: string | null = null;
+
+      if (level1Mode === 'DEDICATED') {
+        const autoFill = buildSeatAutoFill(authorityUnit, 1);
+        const existingSeat = findDedicatedSeatForUnit(authorityUnit, existingRoute);
+        const nextUserId = inchargeUserId || null;
+        const nextName =
+          inchargeOfficerName.trim() || inchargeOfficer?.full_name || null;
+        const nextMobile = inchargeCugMobile.trim() || null;
+
+        if (existingSeat) {
+          const { error: seatUpdateError } = await supabase
+            .from('seats')
+            .update({
+              current_officer_name: nextName,
+              current_officer_mobile: nextMobile,
+              user_id: nextUserId,
+            })
+            .eq('id', existingSeat.id);
+          if (seatUpdateError) throw seatUpdateError;
+
+          await syncProfileSeatLink(
+            existingSeat.id,
+            existingSeat.user_id,
+            nextUserId
+          );
+          resolvedLevel1SeatId = existingSeat.id;
+        } else {
+          const { data: insertedSeat, error: seatInsertError } = await supabase
+            .from('seats')
+            .insert({
+              seat_code: autoFill.seatCode,
+              title_en: autoFill.titleEn,
+              title_hi: autoFill.titleHi,
+              authority_level: 1,
+              current_officer_name: nextName,
+              current_officer_mobile: nextMobile,
+              user_id: nextUserId,
+            })
+            .select('id')
+            .single();
+          if (seatInsertError) throw seatInsertError;
+
+          const newSeatId = insertedSeat.id as string;
+          resolvedLevel1SeatId = newSeatId;
+          if (nextUserId) {
+            await syncProfileSeatLink(newSeatId, null, nextUserId);
+          }
+        }
+      } else {
+        resolvedLevel1SeatId = directSeniorSeatId || null;
+      }
+
+      const { error: routingError } = await supabase
+        .from('routing_matrix')
+        .upsert(
+          {
+            unit_id: authorityUnit.id,
+            level_1_seat_id: resolvedLevel1SeatId,
+            level_2_seat_id: chainLevel2Id || null,
+            level_3_seat_id: chainLevel3Id || null,
+            level_4_seat_id: chainLevel4Id,
+          },
+          { onConflict: 'unit_id' }
+        );
+
+      if (routingError) throw routingError;
+
+      toast.success(
+        language === 'hi' ? 'इकाई अधिकार सहेजा गया' : 'Unit authority saved',
+        `${authorityUnit.name_en} Incharge & approval chain updated.`
+      );
+      setAuthorityUnit(null);
+      await loadUnits();
+    } catch (err) {
+      toast.error(
+        'Failed to save unit authority',
+        getReadableError(err, 'Please verify permissions and try again.')
+      );
+    } finally {
+      setIsSavingAuthority(false);
+    }
+  }
+
+  async function handleBulkConfigureSsp(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!bulkLevel4Id) {
+      toast.error('SSP Seat Required', 'Select a default Level 4 SSP seat.');
+      return;
+    }
+
+    if (unconfiguredSspBranches.length === 0) {
+      setIsBulkSspModalOpen(false);
+      return;
+    }
+
+    setIsRunningBulkSsp(true);
+    try {
+      const supabase = createClient();
+      let configuredCount = 0;
+
+      for (const unit of unconfiguredSspBranches) {
+        const autoFill = buildSeatAutoFill(unit, 1);
+        let level1SeatId: string | null =
+          seatsByCode.get(autoFill.seatCode.toUpperCase())?.id ?? null;
+
+        if (!level1SeatId) {
+          const { data: existingCheck } = await supabase
+            .from('seats')
+            .select('id')
+            .eq('seat_code', autoFill.seatCode)
+            .maybeSingle();
+
+          if (existingCheck?.id) {
+            level1SeatId = existingCheck.id;
+          } else {
+            const { data: createdSeat, error: seatErr } = await supabase
+              .from('seats')
+              .insert({
+                seat_code: autoFill.seatCode,
+                title_en: autoFill.titleEn,
+                title_hi: autoFill.titleHi,
+                authority_level: 1,
+              })
+              .select('id')
+              .single();
+            if (seatErr) throw seatErr;
+            level1SeatId = createdSeat.id;
+          }
+        }
+
+        const { error: routeErr } = await supabase
+          .from('routing_matrix')
+          .upsert(
+            {
+              unit_id: unit.id,
+              level_1_seat_id: level1SeatId,
+              level_2_seat_id: bulkLevel2Id || null,
+              level_3_seat_id: bulkLevel3Id || null,
+              level_4_seat_id: bulkLevel4Id,
+            },
+            { onConflict: 'unit_id' }
+          );
+        if (routeErr) throw routeErr;
+        configuredCount += 1;
+      }
+
+      toast.success(
+        language === 'hi'
+          ? 'SSP कार्यालय शाखाएँ कॉन्फ़िगर हुईं'
+          : 'SSP Office Branches Configured',
+        `${configuredCount} SSP Office branch(es) linked with Level 1 seats & routing matrix.`
+      );
+      setIsBulkSspModalOpen(false);
+      await loadUnits();
+    } catch (err) {
+      toast.error(
+        'Bulk configuration failed',
+        getReadableError(err, 'Please verify permissions and try again.')
+      );
+    } finally {
+      setIsRunningBulkSsp(false);
+    }
+  }
+
   async function handleSave(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const trimmedEn = nameEn.trim();
     const trimmedHi = nameHi.trim();
 
     if (!trimmedEn || !trimmedHi) {
-      toast.error('Validation error', 'Both English and Hindi unit names are required.');
+      toast.error(
+        'Validation error',
+        'Both English and Hindi unit names are required.'
+      );
       return;
     }
 
@@ -179,7 +718,7 @@ export function UnitsManager() {
     } catch (err) {
       toast.error(
         'Unable to save unit',
-        err instanceof Error ? err.message : 'Check permissions and try again.'
+        getReadableError(err, 'Check permissions and try again.')
       );
     } finally {
       setIsSaving(false);
@@ -207,61 +746,91 @@ export function UnitsManager() {
     } catch (err) {
       toast.error(
         'Status update failed',
-        err instanceof Error ? err.message : 'Please try again.'
+        getReadableError(err, 'Please try again.')
       );
     } finally {
       setTogglingId(null);
     }
   }
 
+  const authorityAutoSeat = authorityUnit
+    ? buildSeatAutoFill(authorityUnit, 1)
+    : null;
+  const existingDedicatedPreviewSeat = authorityUnit
+    ? findDedicatedSeatForUnit(authorityUnit, routingByUnitId.get(authorityUnit.id))
+    : null;
+
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto max-w-7xl space-y-6">
       {/* Page Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
             <Building2 className="h-5 w-5" />
           </div>
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
-              {language === 'hi' ? 'इकाइयाँ एवं थाने' : 'Units & Thanas'}
+              {language === 'hi'
+                ? 'इकाइयाँ, थाने एवं शाखा अधिकार'
+                : 'Units, Offices & Branch Authorities'}
             </h1>
             <p className="text-xs text-slate-500">
               {language === 'hi'
-                ? 'पुलिस थाने, कार्यालय एवं एसएसपी कार्यालय शाखाएं प्रबंधित करें'
-                : 'Manage police stations, offices, and SSP office branches'}
+                ? 'थाने, प्रमुख विंग, सीओ कार्यालय व एसएसपी कार्यालय शाखाओं के प्रभारी और स्वीकृति श्रृंखला सेट करें'
+                : 'Assign Level 1 Incharges and approval chains for Thanas, Wings, CO Offices, and SSP Office Branches'}
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={openAddModal}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
-        >
-          <Plus className="h-4 w-4" />
-          <span>{language === 'hi' ? 'नई इकाई जोड़ें' : 'Add Unit'}</span>
-        </button>
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <button
+            type="button"
+            onClick={openBulkSspModal}
+            className="inline-flex min-h-[42px] items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 shadow-2xs transition-colors hover:bg-amber-100 sm:text-sm"
+          >
+            <Layers className="h-4 w-4 text-amber-700" />
+            <span>
+              {language === 'hi'
+                ? 'SSP शाखाएं एक साथ सेट करें'
+                : 'Bulk Configure SSP Office Branches'}
+            </span>
+            {unconfiguredSspBranches.length > 0 && (
+              <span className="rounded-full bg-amber-200 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-950">
+                {unconfiguredSspBranches.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="inline-flex min-h-[42px] items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{language === 'hi' ? 'नई इकाई जोड़ें' : 'Add Unit'}</span>
+          </button>
+        </div>
       </div>
 
-      {/* Filters Bar */}
+      {/* Category Filter Tabs & Search */}
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap gap-1.5">
           {(
             [
-              { key: 'ALL', en: 'All', hi: 'सभी' },
-              { key: 'THANA', en: 'THANA', hi: 'थाना' },
-              { key: 'OFFICE', en: 'OFFICE', hi: 'कार्यालय' },
-              { key: 'SSP_OFFICE', en: 'SSP_OFFICE', hi: 'एसएसपी कार्यालय' },
+              { key: 'ALL', en: 'All Units', hi: 'सभी इकाइयाँ' },
+              { key: 'THANA', en: 'Thanas', hi: 'थाने' },
+              { key: 'SSP_OFFICE', en: 'SSP Office & Cells', hi: 'एसएसपी कार्यालय व सेल' },
+              { key: 'MAJOR_WING', en: 'Major Wings', hi: 'प्रमुख विंग' },
+              { key: 'SENIOR_CO_OFFICE', en: 'CO / Senior Offices', hi: 'सीओ / वरिष्ठ कार्यालय' },
             ] as const
           ).map((tab) => {
-            const active = typeFilter === tab.key;
+            const active = categoryFilter === tab.key;
             return (
               <button
                 key={tab.key}
                 type="button"
-                onClick={() => setTypeFilter(tab.key)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                onClick={() => setCategoryFilter(tab.key)}
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                   active
                     ? 'bg-[#0F2744] text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
@@ -269,13 +838,11 @@ export function UnitsManager() {
               >
                 <span>{language === 'hi' ? tab.hi : tab.en}</span>
                 <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono ${
-                    active
-                      ? 'bg-white/20 text-white'
-                      : 'bg-white text-slate-700'
+                  className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
+                    active ? 'bg-white/20 text-white' : 'bg-white text-slate-700'
                   }`}
                 >
-                  {unitCounts[tab.key]}
+                  {categoryCounts[tab.key]}
                 </span>
               </button>
             );
@@ -288,110 +855,693 @@ export function UnitsManager() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search English or Hindi name..."
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            placeholder={
+              language === 'hi'
+                ? 'इकाई, सीट या प्रभारी खोजें...'
+                : 'Search unit, seat, or officer...'
+            }
+            className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
           />
         </div>
       </div>
 
-      {/* Units Table */}
+      {/* Units Table & Mobile Cards */}
       {isLoading ? (
         <TableSkeleton rows={6} columns={5} />
       ) : filteredUnits.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <Building2 className="mx-auto h-8 w-8 text-slate-400" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
-            {units.length === 0 ? 'No units configured yet' : 'No matching units found'}
+            {units.length === 0
+              ? 'No units configured yet'
+              : 'No matching units found'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             {units.length === 0
               ? 'Click "Add Unit" to register your first Thana, Office, or SSP Office branch.'
-              : 'Try adjusting your unit type filter or search query.'}
+              : 'Try adjusting your category filter or search query.'}
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-              <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-5 py-3.5">
-                    {language === 'hi' ? 'इकाई नाम (EN)' : 'Unit Name (EN)'}
-                  </th>
-                  <th className="px-5 py-3.5">
-                    {language === 'hi' ? 'इकाई नाम (HI)' : 'Unit Name (HI)'}
-                  </th>
-                  <th className="px-5 py-3.5">
-                    {language === 'hi' ? 'प्रकार' : 'Type'}
-                  </th>
-                  <th className="px-5 py-3.5">
-                    {language === 'hi' ? 'स्थिति' : 'Status'}
-                  </th>
-                  <th className="px-5 py-3.5 text-right">
-                    {language === 'hi' ? 'कार्रवाई' : 'Actions'}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredUnits.map((unit) => (
-                  <tr key={unit.id} className="transition-colors hover:bg-slate-50/70">
-                    <td className="px-5 py-3.5 font-medium text-slate-900">
-                      {unit.name_en}
-                    </td>
-                    <td className="px-5 py-3.5 text-slate-700">{unit.name_hi}</td>
-                    <td className="px-5 py-3.5">
-                      <span
-                        className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-semibold ${
-                          UNIT_TYPE_BADGE_STYLES[unit.unit_type]
-                        }`}
-                      >
-                        {UNIT_TYPE_LABELS[unit.unit_type]}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <button
-                        type="button"
-                        disabled={togglingId === unit.id}
-                        onClick={() => handleToggleActive(unit)}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors ${
-                          unit.is_active
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                            : 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200'
-                        }`}
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            unit.is_active ? 'bg-emerald-500' : 'bg-slate-400'
-                          }`}
-                        />
-                        <span>
-                          {unit.is_active
-                            ? language === 'hi'
-                              ? 'सक्रिय'
-                              : 'Active'
-                            : language === 'hi'
-                              ? 'निष्क्रिय'
-                              : 'Inactive'}
+        <>
+          {/* Mobile Card View (< 768px) */}
+          <div className="space-y-3 md:hidden">
+            {filteredUnits.map((unit) => {
+              const route = routingByUnitId.get(unit.id);
+              const l1Seat = route?.level_1_seat_id
+                ? seatsById.get(route.level_1_seat_id) ?? null
+                : null;
+              const l1Officer = l1Seat?.user_id
+                ? officersById[l1Seat.user_id] ?? null
+                : null;
+              const l1OfficerDisplay =
+                l1Seat?.current_officer_name || l1Officer?.full_name || null;
+              const chainSeats = [
+                route?.level_2_seat_id ? { lvl: 'L2', seat: seatsById.get(route.level_2_seat_id) } : null,
+                route?.level_3_seat_id ? { lvl: 'L3', seat: seatsById.get(route.level_3_seat_id) } : null,
+                route?.level_4_seat_id ? { lvl: 'L4', seat: seatsById.get(route.level_4_seat_id) } : null,
+              ].filter((x): x is { lvl: string; seat: Seat } => Boolean(x?.seat));
+
+              return (
+                <div
+                  key={unit.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900">
+                        {unit.name_en}
+                      </p>
+                      <p className="text-xs text-slate-500">{unit.name_hi}</p>
+                    </div>
+                    <span
+                      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                        UNIT_TYPE_BADGE_STYLES[unit.unit_type]
+                      }`}
+                    >
+                      {UNIT_TYPE_LABELS[unit.unit_type]}
+                    </span>
+                  </div>
+
+                  <div className="mt-2.5 space-y-2 rounded-xl bg-slate-50 p-3 text-xs">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        {language === 'hi' ? 'लेवल 1 प्रभारी' : 'Level 1 Incharge'}
+                      </p>
+                      {l1Seat ? (
+                        <div className="mt-0.5">
+                          <p className="font-semibold text-slate-900">
+                            {language === 'hi' ? l1Seat.title_hi : l1Seat.title_en}
+                          </p>
+                          {l1OfficerDisplay ? (
+                            <p className="text-[11px] font-medium text-emerald-700">
+                              {l1OfficerDisplay}
+                            </p>
+                          ) : (
+                            <span className="mt-1 inline-flex items-center rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                              {language === 'hi' ? 'अधिकारी अनियुक्त' : 'Officer Not Assigned'}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="mt-1 inline-flex items-center rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                          {language === 'hi' ? 'सेट नहीं है' : 'Not Assigned'}
                         </span>
-                      </button>
-                    </td>
-                    <td className="px-5 py-3.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(unit)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
-                      >
-                        <Edit2 className="h-3.5 w-3.5" />
-                        <span>{language === 'hi' ? 'संपादित करें' : 'Edit'}</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      )}
+                    </div>
+
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        {language === 'hi' ? 'स्वीकृति श्रृंखला' : 'Approval Chain'}
+                      </p>
+                      {route && chainSeats.length > 0 ? (
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          {chainSeats.map((item, idx) => (
+                            <React.Fragment key={`${item.lvl}-${item.seat.id}`}>
+                              {idx > 0 && (
+                                <ArrowRight className="h-3 w-3 text-slate-400" />
+                              )}
+                              <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                                {item.lvl}: {item.seat.seat_code}
+                              </span>
+                            </React.Fragment>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="mt-1 inline-flex items-center rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                          {language === 'hi' ? 'रूटिंग लंबित' : 'Routing Pending'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                    <button
+                      type="button"
+                      onClick={() => openSetAuthorityModal(unit)}
+                      className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#0F2744] px-3 py-2 text-xs font-semibold text-white hover:bg-[#16365C]"
+                    >
+                      <ShieldCheck className="h-4 w-4" />
+                      <span>
+                        {language === 'hi' ? 'अधिकार तय करें' : 'Set Authority'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(unit)}
+                      className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Edit2 className="h-4 w-4" />
+                      <span>{language === 'hi' ? 'संपादित करें' : 'Edit'}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-        </div>
+
+          {/* Desktop Table View */}
+          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs md:block">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+                <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-5 py-3.5">
+                      {language === 'hi' ? 'इकाई नाम (EN / HI)' : 'Unit Name (EN / HI)'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi'
+                        ? 'लेवल 1 प्रभारी / अधिकारी'
+                        : 'Level 1 Authority / Incharge'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'स्वीकृति श्रृंखला' : 'Approval Chain'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'स्थिति' : 'Status'}
+                    </th>
+                    <th className="px-5 py-3.5 text-right">
+                      {language === 'hi' ? 'कार्रवाई' : 'Actions'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredUnits.map((unit) => {
+                    const route = routingByUnitId.get(unit.id);
+                    const l1Seat = route?.level_1_seat_id
+                      ? seatsById.get(route.level_1_seat_id) ?? null
+                      : null;
+                    const l1Officer = l1Seat?.user_id
+                      ? officersById[l1Seat.user_id] ?? null
+                      : null;
+                    const l1OfficerDisplay =
+                      l1Seat?.current_officer_name || l1Officer?.full_name || null;
+                    const chainSeats = [
+                      route?.level_2_seat_id
+                        ? { lvl: 'L2', seat: seatsById.get(route.level_2_seat_id) }
+                        : null,
+                      route?.level_3_seat_id
+                        ? { lvl: 'L3', seat: seatsById.get(route.level_3_seat_id) }
+                        : null,
+                      route?.level_4_seat_id
+                        ? { lvl: 'L4', seat: seatsById.get(route.level_4_seat_id) }
+                        : null,
+                    ].filter((x): x is { lvl: string; seat: Seat } => Boolean(x?.seat));
+
+                    return (
+                      <tr key={unit.id} className="transition-colors hover:bg-slate-50/70">
+                        <td className="px-5 py-3.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-medium text-slate-900">{unit.name_en}</p>
+                            <span
+                              className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                                UNIT_TYPE_BADGE_STYLES[unit.unit_type]
+                              }`}
+                            >
+                              {UNIT_TYPE_LABELS[unit.unit_type]}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-slate-500">{unit.name_hi}</p>
+                        </td>
+
+                        <td className="px-4 py-3.5 text-xs">
+                          {l1Seat ? (
+                            <div>
+                              <p className="font-semibold text-slate-800">
+                                {language === 'hi' ? l1Seat.title_hi : l1Seat.title_en}
+                              </p>
+                              {l1OfficerDisplay ? (
+                                <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                                  <UserCheck className="h-3 w-3" />
+                                  <span>{l1OfficerDisplay}</span>
+                                </p>
+                              ) : (
+                                <span className="mt-1 inline-flex items-center rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                                  {language === 'hi' ? 'अधिकारी अनियुक्त' : 'Not Assigned'}
+                                </span>
+                              )}
+                            </div>
+                          ) : route ? (
+                            <span className="inline-flex items-center rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                              {language === 'hi' ? 'L1 छोड़ा गया (Direct L2)' : 'Direct L2 Reporting'}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                              <ShieldAlert className="h-3 w-3" />
+                              <span>
+                                {language === 'hi' ? 'नियुक्त नहीं' : 'Not Assigned'}
+                              </span>
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-xs">
+                          {route && chainSeats.length > 0 ? (
+                            <div className="flex flex-wrap items-center gap-1">
+                              {chainSeats.map((item, idx) => (
+                                <React.Fragment key={`${item.lvl}-${item.seat.id}`}>
+                                  {idx > 0 && (
+                                    <ArrowRight className="h-3 w-3 text-slate-400" />
+                                  )}
+                                  <span
+                                    title={item.seat.title_en}
+                                    className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700"
+                                  >
+                                    {item.lvl}: {item.seat.title_en}
+                                  </span>
+                                </React.Fragment>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                              {language === 'hi' ? 'रूटिंग लंबित' : 'Routing Pending'}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          <button
+                            type="button"
+                            disabled={togglingId === unit.id}
+                            onClick={() => handleToggleActive(unit)}
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors ${
+                              unit.is_active
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                : 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                unit.is_active ? 'bg-emerald-500' : 'bg-slate-400'
+                              }`}
+                            />
+                            <span>
+                              {unit.is_active
+                                ? language === 'hi'
+                                  ? 'सक्रिय'
+                                  : 'Active'
+                                : language === 'hi'
+                                  ? 'निष्क्रिय'
+                                  : 'Inactive'}
+                            </span>
+                          </button>
+                        </td>
+
+                        <td className="px-5 py-3.5 text-right">
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openSetAuthorityModal(unit)}
+                              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F2744] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#16365C]"
+                            >
+                              <ShieldCheck className="h-3.5 w-3.5" />
+                              <span>
+                                {language === 'hi' ? 'अधिकार तय करें' : 'Set Authority'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(unit)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                              <span>{language === 'hi' ? 'संपादित' : 'Edit'}</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
       )}
+
+      {/* Unified Set Unit Authority / Incharge Modal */}
+      <Modal
+        open={Boolean(authorityUnit)}
+        onClose={() => !isSavingAuthority && setAuthorityUnit(null)}
+        title={
+          language === 'hi'
+            ? 'इकाई अधिकारी एवं स्वीकृति श्रृंखला सेट करें'
+            : 'Set Unit Authority / Incharge'
+        }
+        subtitle={
+          authorityUnit
+            ? `${authorityUnit.name_en} (${authorityUnit.name_hi})`
+            : undefined
+        }
+        maxWidthClass="max-w-2xl"
+      >
+        {authorityUnit && (
+          <form onSubmit={handleSaveUnitAuthority} className="space-y-5">
+            {/* Section A: Level 1 Authority */}
+            <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F2744]">
+                  {language === 'hi'
+                    ? 'भाग A — इकाई प्रभारी (लेवल 1 अधिकार)'
+                    : 'Section A — Unit Incharge (Level 1 Authority)'}
+                </h3>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {language === 'hi'
+                    ? 'प्रत्येक आवेदन की प्रथम जांच एवं संस्तुति हेतु प्रभारी सीट चुनें।'
+                    : 'Choose whether this unit has its own dedicated Level 1 Incharge or reports directly to a senior seat.'}
+                </p>
+              </div>
+
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setLevel1Mode('DEDICATED')}
+                  className={`rounded-xl border p-3 text-left transition-all ${
+                    level1Mode === 'DEDICATED'
+                      ? 'border-[#0F2744] bg-white ring-2 ring-[#0F2744]/15'
+                      : 'border-slate-200 bg-white/70 hover:bg-white'
+                  }`}
+                >
+                  <p className="text-xs font-semibold text-slate-900">
+                    Dedicated Unit / Branch Incharge
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Auto-creates/uses{' '}
+                    <code className="font-mono text-[#0F2744]">
+                      {existingDedicatedPreviewSeat?.seat_code ||
+                        authorityAutoSeat?.seatCode}
+                    </code>
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setLevel1Mode('DIRECT_SENIOR')}
+                  className={`rounded-xl border p-3 text-left transition-all ${
+                    level1Mode === 'DIRECT_SENIOR'
+                      ? 'border-[#0F2744] bg-white ring-2 ring-[#0F2744]/15'
+                      : 'border-slate-200 bg-white/70 hover:bg-white'
+                  }`}
+                >
+                  <p className="text-xs font-semibold text-slate-900">
+                    Direct Reporting to Senior Seat
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Skip separate Level 1 (e.g. CO Office / Addl. SP City / RI)
+                  </p>
+                </button>
+              </div>
+
+              {level1Mode === 'DEDICATED' ? (
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2 text-xs">
+                    <div>
+                      <span className="font-semibold text-slate-900">
+                        {existingDedicatedPreviewSeat?.title_en ||
+                          authorityAutoSeat?.titleEn}
+                      </span>
+                      <span className="ml-2 text-slate-500">
+                        (
+                        {existingDedicatedPreviewSeat?.title_hi ||
+                          authorityAutoSeat?.titleHi}
+                        )
+                      </span>
+                    </div>
+                    <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                      {existingDedicatedPreviewSeat?.seat_code ||
+                        authorityAutoSeat?.seatCode}
+                    </span>
+                  </div>
+
+                  <OfficerSearchCombobox
+                    key={`unit-incharge-${authorityUnit.id}`}
+                    active={Boolean(authorityUnit)}
+                    authorityLevel={1}
+                    label="Select Incharge Officer (Optional / Vacant Allowed)"
+                    selectedUserId={inchargeUserId}
+                    selectedOfficer={inchargeOfficer}
+                    fallbackName={inchargeOfficerName || undefined}
+                    unlinkLabel="Mark Vacant"
+                    defaultDropdownOpen={false}
+                    helperText="Supports all ranks (Inspector, SI, Constable Clerk, Gazetted). Search by Name, PNO, CUG/Mobile, or Email."
+                    onSelect={(off) => {
+                      setInchargeUserId(off.id);
+                      setInchargeOfficer(off);
+                      setInchargeOfficerName(off.full_name);
+                    }}
+                    onClear={() => {
+                      setInchargeUserId('');
+                      setInchargeOfficer(null);
+                      setInchargeOfficerName('');
+                    }}
+                    onSearchError={handlePersonnelSearchError}
+                  />
+
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                      Official CUG Number (Optional, 10-Digit)
+                    </label>
+                    <input
+                      type="tel"
+                      value={inchargeCugMobile}
+                      onChange={(e) => setInchargeCugMobile(e.target.value)}
+                      placeholder="10-digit Official Seat CUG (if applicable)"
+                      className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    Direct Reporting Seat (Level 1 Slot in Routing)
+                  </label>
+                  <select
+                    value={directSeniorSeatId}
+                    onChange={(e) => setDirectSeniorSeatId(e.target.value)}
+                    className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                  >
+                    <option value="">
+                      — Skip Level 1 (Route directly to Level 2 / CO) —
+                    </option>
+                    {directSeniorSeatOptions.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        L{s.authority_level}: {s.title_en} ({s.seat_code})
+                        {s.current_officer_name ? ` — ${s.current_officer_name}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {/* Section B: Higher Approval Chain */}
+            <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F2744]">
+                  {language === 'hi'
+                    ? 'भाग B — उच्च स्वीकृति श्रृंखला (Routing Matrix)'
+                    : 'Section B — Higher Approval Chain (Routing Matrix)'}
+                </h3>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Applications exceeding the Level 1 limit forward sequentially through non-empty levels below.
+                </p>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                    Level 2 (CO)
+                  </label>
+                  <select
+                    value={chainLevel2Id}
+                    onChange={(e) => setChainLevel2Id(e.target.value)}
+                    className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                  >
+                    <option value="">— Skip Level 2 —</option>
+                    {level2Seats.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title_en} ({s.seat_code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                    Level 3 (Addl. SP)
+                  </label>
+                  <select
+                    value={chainLevel3Id}
+                    onChange={(e) => setChainLevel3Id(e.target.value)}
+                    className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                  >
+                    <option value="">— Skip Level 3 —</option>
+                    {level3Seats.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title_en} ({s.seat_code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                    Level 4 (SSP) <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    required
+                    value={chainLevel4Id}
+                    onChange={(e) => setChainLevel4Id(e.target.value)}
+                    className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                  >
+                    <option value="">Select SSP Seat...</option>
+                    {level4Seats.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title_en} ({s.seat_code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                disabled={isSavingAuthority}
+                onClick={() => setAuthorityUnit(null)}
+                className="min-h-[42px] rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingAuthority}
+                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-5 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-70"
+              >
+                {isSavingAuthority && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>
+                  {language === 'hi' ? 'अधिकार सहेजें' : 'Save Unit Authority'}
+                </span>
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Bulk Configure SSP Office Branches Modal */}
+      <Modal
+        open={isBulkSspModalOpen}
+        onClose={() => !isRunningBulkSsp && setIsBulkSspModalOpen(false)}
+        title="Bulk Configure SSP Office Branches"
+        subtitle="Create Level 1 Incharge seats & routing chains for unconfigured SSP Office cells"
+        maxWidthClass="max-w-lg"
+      >
+        <form onSubmit={handleBulkConfigureSsp} className="space-y-4">
+          {unconfiguredSspBranches.length === 0 ? (
+            <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+              <div>
+                <p className="font-semibold">All SSP Office Branches Configured</p>
+                <p className="mt-0.5 text-emerald-800">
+                  Every SSP Office branch/cell already has a routing matrix entry configured.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-950">
+                <p className="font-semibold">
+                  {unconfiguredSspBranches.length} SSP Office branch(es) currently have no routing matrix:
+                </p>
+                <p className="mt-1 max-h-24 overflow-y-auto text-[11px] leading-relaxed text-amber-800">
+                  {unconfiguredSspBranches.map((u) => u.name_en).join(' · ')}
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    Default Level 2 (CO)
+                  </label>
+                  <select
+                    value={bulkLevel2Id}
+                    onChange={(e) => setBulkLevel2Id(e.target.value)}
+                    className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                  >
+                    <option value="">— Skip Level 2 —</option>
+                    {level2Seats.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title_en} ({s.seat_code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    Default Level 3 (Addl. SP)
+                  </label>
+                  <select
+                    value={bulkLevel3Id}
+                    onChange={(e) => setBulkLevel3Id(e.target.value)}
+                    className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                  >
+                    <option value="">— Skip Level 3 —</option>
+                    {level3Seats.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title_en} ({s.seat_code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    Default Level 4 (SSP) <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    required
+                    value={bulkLevel4Id}
+                    onChange={(e) => setBulkLevel4Id(e.target.value)}
+                    className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                  >
+                    <option value="">Select SSP Seat...</option>
+                    {level4Seats.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title_en} ({s.seat_code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </>
+          )}
+
+          <div className="flex flex-col gap-2 pt-2 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              disabled={isRunningBulkSsp}
+              onClick={() => setIsBulkSspModalOpen(false)}
+              className="min-h-[42px] rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Close
+            </button>
+            {unconfiguredSspBranches.length > 0 && (
+              <button
+                type="submit"
+                disabled={isRunningBulkSsp}
+                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-70"
+              >
+                {isRunningBulkSsp && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>
+                  Configure {unconfiguredSspBranches.length} Branches
+                </span>
+              </button>
+            )}
+          </div>
+        </form>
+      </Modal>
 
       {/* Add / Edit Unit Modal */}
       <Modal
@@ -411,7 +1561,7 @@ export function UnitsManager() {
               value={nameEn}
               onChange={(e) => setNameEn(e.target.value)}
               placeholder="e.g. Kotwali Nagar"
-              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
             />
           </div>
 
@@ -425,7 +1575,7 @@ export function UnitsManager() {
               value={nameHi}
               onChange={(e) => setNameHi(e.target.value)}
               placeholder="उदा. कोतवाली नगर"
-              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
             />
           </div>
 
@@ -436,11 +1586,11 @@ export function UnitsManager() {
             <select
               value={unitType}
               onChange={(e) => setUnitType(e.target.value as UnitType)}
-              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
             >
               <option value="THANA">THANA (Police Station)</option>
-              <option value="OFFICE">OFFICE (Branch / Cell)</option>
-              <option value="SSP_OFFICE">SSP_OFFICE (SSP Office Unit)</option>
+              <option value="OFFICE">OFFICE (Major Wing / Senior &amp; CO Office)</option>
+              <option value="SSP_OFFICE">SSP_OFFICE (SSP Office Branch / Cell)</option>
             </select>
           </div>
 
@@ -468,19 +1618,19 @@ export function UnitsManager() {
             </button>
           </div>
 
-          <div className="flex justify-end gap-2.5 pt-2">
+          <div className="flex flex-col gap-2 pt-2 sm:flex-row sm:justify-end">
             <button
               type="button"
               disabled={isSaving}
               onClick={() => setIsModalOpen(false)}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="min-h-[42px] rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSaving}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-70"
+              className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-70"
             >
               {isSaving && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>{editingUnit ? 'Save Changes' : 'Create Unit'}</span>

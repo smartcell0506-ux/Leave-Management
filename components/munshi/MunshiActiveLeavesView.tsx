@@ -5,6 +5,8 @@ import Link from 'next/link';
 import {
   AlertTriangle,
   CalendarCheck,
+  CalendarDays,
+  List,
   Loader2,
   Printer,
   RotateCcw,
@@ -16,6 +18,7 @@ import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import { UnitLeaveCalendar } from '@/components/ui/UnitLeaveCalendar';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
 import type { LeaveApplication, Profile, Rank } from '@/types/database';
@@ -81,6 +84,7 @@ export function MunshiActiveLeavesView() {
   >({});
   const [ranksById, setRanksById] = useState<Record<string, RankSnippet>>({});
   const [isLoading, setIsLoading] = useState(true);
+  const [viewMode, setViewMode] = useState<'LIST' | 'CALENDAR'>('LIST');
   const [passAppId, setPassAppId] = useState<string | null>(null);
   const [recallTarget, setRecallTarget] = useState<LeaveApplication | null>(null);
   const [recallGdNo, setRecallGdNo] = useState('');
@@ -178,12 +182,41 @@ export function MunshiActiveLeavesView() {
           </div>
         </div>
 
-        <Link
-          href="/munshi/gd-desk"
-          className="inline-flex items-center justify-center rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C]"
-        >
-          Open GD Desk
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode('LIST')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold transition-colors ${
+                viewMode === 'LIST'
+                  ? 'bg-white text-[#0F2744] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+              <span>{language === 'hi' ? 'सूची' : 'List'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('CALENDAR')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold transition-colors ${
+                viewMode === 'CALENDAR'
+                  ? 'bg-white text-[#0F2744] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <CalendarDays className="h-3.5 w-3.5" />
+              <span>{language === 'hi' ? 'कैलेंडर' : 'Calendar'}</span>
+            </button>
+          </div>
+
+          <Link
+            href="/munshi/gd-desk"
+            className="inline-flex items-center justify-center rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C]"
+          >
+            Open GD Desk
+          </Link>
+        </div>
       </div>
 
       {overstayCount > 0 && (
@@ -212,6 +245,16 @@ export function MunshiActiveLeavesView() {
             No personnel currently out on leave
           </p>
         </div>
+      ) : viewMode === 'CALENDAR' ? (
+        <UnitLeaveCalendar
+          entries={applications.map((app) => {
+            const applicant = applicantsById[app.applicant_id] ?? null;
+            const rank = applicant?.rank_id
+              ? ranksById[applicant.rank_id] ?? null
+              : null;
+            return { application: app, applicant, rank };
+          })}
+        />
       ) : (
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
           <div className="overflow-x-auto">

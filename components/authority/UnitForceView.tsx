@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Download,
   Loader2,
   Phone,
   Plus,
@@ -22,7 +23,12 @@ import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
-import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
+import {
+  downloadCsv,
+  formatDisplayDate,
+  formatTimestampIst,
+  getTodayIstYmd,
+} from '@/lib/leave-schedule';
 import type {
   DiscrepancyIssueType,
   ForceDiscrepancyReport,
@@ -480,6 +486,42 @@ export function UnitForceView() {
               ))}
             </select>
           )}
+
+          <button
+            type="button"
+            disabled={!selectedUnitId || filteredStaff.length === 0}
+            onClick={() => {
+              const headers = [
+                'PNO',
+                'Full Name',
+                'Role',
+                'Rank',
+                'Mobile / CUG',
+                'Current Status',
+                'Leave Period',
+              ];
+              const rows = filteredStaff.map(({ member, rank, activeLeave, dutyStatus }) => [
+                member.pno_number,
+                member.full_name,
+                member.role,
+                rank ? `${rank.name_en} (${rank.code})` : '',
+                member.mobile || member.cug_number || '',
+                dutyStatus,
+                activeLeave
+                  ? `${activeLeave.leave_type}: ${activeLeave.start_date} to ${activeLeave.end_date}`
+                  : '',
+              ]);
+              downloadCsv(
+                `unit-force-${selectedUnit?.name_en ?? 'unit'}-${getTodayIstYmd()}.csv`,
+                headers,
+                rows
+              );
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>{language === 'hi' ? 'CSV निर्यात' : 'Export CSV'}</span>
+          </button>
 
           <button
             type="button"

@@ -12,9 +12,12 @@ import {
   FilePlus2,
   Loader2,
   MapPin,
+  Paperclip,
   Phone,
   Send,
   Shield,
+  Users,
+  X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers/AuthProvider';
@@ -32,6 +35,7 @@ import {
   LEAVE_TYPE_NAMES,
 } from '@/lib/leave-schedule';
 import type {
+  BlackoutPeriod,
   LeaveApplication,
   LeaveRule,
   LeaveType,
@@ -65,6 +69,7 @@ async function fetchApplicantFormContext(
   firstSeat: SeatTitle | null;
   existingApps: ExistingAppSummary[];
   ytdSummary: YearlyTakenSummary;
+  blackoutPeriods: BlackoutPeriod[];
 }> {
   const supabase = createClient();
 
@@ -102,17 +107,30 @@ async function fetchApplicantFormContext(
     .in('status', ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'])
     .gte('start_date', `${currentYear}-01-01`);
 
-  const [rulesRes, routingRes, appsRes, ytdRes] = await Promise.all([
+  const blackoutPromise = supabase
+    .from('blackout_periods')
+    .select('*')
+    .eq('is_active', true)
+    .gte('end_date', getTodayIstYmd())
+    .order('start_date', { ascending: true });
+
+  const [rulesRes, routingRes, appsRes, ytdRes, blackoutRes] = await Promise.all([
     rulesPromise,
     routingPromise,
     appsPromise,
     ytdAppsPromise,
+    blackoutPromise,
   ]);
 
   if (rulesRes.error) throw rulesRes.error;
   if (routingRes.error) throw routingRes.error;
   if (appsRes.error) throw appsRes.error;
   if (ytdRes.error) throw ytdRes.error;
+  if (blackoutRes.error) throw blackoutRes.error;
+
+  const blackoutPeriods = ((blackoutRes.data ?? []) as BlackoutPeriod[]).filter(
+    (bp) => bp.unit_id === null || (unitId ? bp.unit_id === unitId : false)
+  );
 
   const ytdSummary: YearlyTakenSummary = {
     year: currentYear,
@@ -152,6 +170,7 @@ async function fetchApplicantFormContext(
     firstSeat,
     existingApps: (appsRes.data ?? []) as ExistingAppSummary[],
     ytdSummary,
+    blackoutPeriods,
   };
 }
 
@@ -166,6 +185,12 @@ export function ApplyLeaveForm() {
   const [firstSeat, setFirstSeat] = useState<SeatTitle | null>(null);
   const [existingApps, setExistingApps] = useState<ExistingAppSummary[]>([]);
   const [ytdSummary, setYtdSummary] = useState<YearlyTakenSummary | null>(null);
+  const [blackoutPeriods, setBlackoutPeriods] = useState<BlackoutPeriod[]>([]);
+  const [unitOverlap, setUnitOverlap] = useState<{
+    total_unit_staff: number;
+    overlapping_on_leave: number;
+  } | null>(null);
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const [selectedLeaveType, setSelectedLeaveType] = useState<LeaveType | ''>('');
@@ -193,6 +218,7 @@ export function ApplyLeaveForm() {
         setFirstSeat(res.firstSeat);
         setExistingApps(res.existingApps);
         setYtdSummary(res.ytdSummary);
+        setBlackoutPeriods(res.blackoutPeriods);
         if (res.rules.length > 0) {
           setSelectedLeaveType((prev) =>
             prev && res.rules.some((r) => r.leave_type === prev)
@@ -233,6 +259,48 @@ export function ApplyLeaveForm() {
     if (!startDate || appliedDays < 1) return '';
     return calculateEndDate(startDate, appliedDays);
   }, [startDate, appliedDays]);
+
+  useEffect(() => {
+    if (!profile?.unit_id || !startDate || !endDate) return;
+    let cancelled = false;
+    const supabase = createClient();
+
+    supabase
+      .rpc('get_unit_leave_overlap_summary', {
+        p_unit_id: profile.unit_id,
+        p_start_date: startDate,
+        p_end_date: endDate,
+      })
+      .then(({ data, error }) => {
+        if (cancelled || error || !data) return;
+        const row = Array.isArray(data) ? data[0] : data;
+        if (row) {
+          setUnitOverlap({
+            total_unit_staff: Number(row.total_unit_staff ?? 0),
+            overlapping_on_leave: Number(row.overlapping_on_leave ?? 0),
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [profile?.unit_id, startDate, endDate]);
+
+  const matchingBlackouts = useMemo(() => {
+    if (!startDate || !endDate) return [];
+    return blackoutPeriods.filter(
+      (bp) => bp.start_date <= endDate && bp.end_date >= startDate
+    );
+  }, [blackoutPeriods, startDate, endDate]);
+
+  const blockingBlackout = useMemo(() => {
+    if (selectedLeaveType === 'MEDICAL') return null;
+    return (
+      matchingBlackouts.find((bp) => bp.enforcement_mode === 'BLOCK_NON_MEDICAL') ??
+      null
+    );
+  }, [matchingBlackouts, selectedLeaveType]);
 
   const activeBlockingLeave = useMemo(
     () =>
@@ -334,6 +402,7 @@ export function ApplyLeaveForm() {
       appliedDays >= 1 &&
       !startDateError &&
       !daysValidationError &&
+      !blockingBlackout &&
       !activeBlockingLeave &&
       !overlappingLeave &&
       reason.trim().length > 0 &&
@@ -345,7 +414,13 @@ export function ApplyLeaveForm() {
     if (!profile || !profile.unit_id || !firstRoutingTarget || !activeRule || !selectedLeaveType) {
       return;
     }
-    if (startDateError || daysValidationError || activeBlockingLeave || overlappingLeave) {
+    if (
+      startDateError ||
+      daysValidationError ||
+      blockingBlackout ||
+      activeBlockingLeave ||
+      overlappingLeave
+    ) {
       return;
     }
     const trimmedReason = reason.trim();
@@ -360,8 +435,25 @@ export function ApplyLeaveForm() {
     }
 
     setIsSubmitting(true);
+    let uploadedPath: string | null = null;
+    let uploadedName: string | null = null;
     try {
       const supabase = createClient();
+
+      if (attachmentFile) {
+        const cleanName = attachmentFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const storagePath = `${profile.id}/${Date.now()}-${cleanName}`;
+        const { error: uploadError } = await supabase.storage
+          .from('leave-attachments')
+          .upload(storagePath, attachmentFile, {
+            cacheControl: '3600',
+            upsert: false,
+          });
+        if (uploadError) throw uploadError;
+        uploadedPath = storagePath;
+        uploadedName = attachmentFile.name;
+      }
+
       const departureEligibleAt = calculateDepartureEligibleIso(startDate);
       const returnDeadlineAt = calculateReturnDeadlineIso(endDate);
 
@@ -378,13 +470,20 @@ export function ApplyLeaveForm() {
         reason: trimmedReason,
         leave_address: leaveAddress.trim() || null,
         contact_mobile: contactMobile.trim() || null,
+        attachment_path: uploadedPath,
+        attachment_name: uploadedName,
         current_stage: firstRoutingTarget.stage,
         current_seat_id: firstRoutingTarget.seatId,
         stage_received_at: new Date().toISOString(),
         status: 'PENDING',
       });
 
-      if (error) throw error;
+      if (error) {
+        if (uploadedPath) {
+          await supabase.storage.from('leave-attachments').remove([uploadedPath]);
+        }
+        throw error;
+      }
 
       const seatLabel = firstSeat
         ? language === 'hi'
@@ -773,6 +872,52 @@ export function ApplyLeaveForm() {
               </div>
             )}
 
+            {/* Festival / VVIP Blackout Alert */}
+            {matchingBlackouts.length > 0 && (
+              <div
+                role="alert"
+                className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs ${
+                  blockingBlackout
+                    ? 'border-red-300 bg-red-50 text-red-800'
+                    : 'border-amber-200 bg-amber-50 text-amber-900'
+                }`}
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="space-y-0.5">
+                  <p className="font-semibold">
+                    {blockingBlackout
+                      ? language === 'hi'
+                        ? `अवकाश प्रतिबंध अवधि सक्रिय: ${blockingBlackout.title_hi} (${formatDisplayDate(blockingBlackout.start_date, language)} – ${formatDisplayDate(blockingBlackout.end_date, language)})`
+                        : `Non-Medical Leave Restricted: ${blockingBlackout.title_en} (${formatDisplayDate(blockingBlackout.start_date, language)} – ${formatDisplayDate(blockingBlackout.end_date, language)})`
+                      : language === 'hi'
+                        ? `उच्च सतर्कता / त्योहार ड्यूटी सूचना: ${matchingBlackouts.map((b) => b.title_hi).join(', ')}`
+                        : `Festival / High-Alert Duty Notice: ${matchingBlackouts.map((b) => b.title_en).join(', ')}`}
+                  </p>
+                  <p className="text-[11px]">
+                    {blockingBlackout
+                      ? language === 'hi'
+                        ? 'इस अवधि में केवल आपातकालीन चिकित्सा (MEDICAL) अवकाश आवेदन ही अनुमन्य हैं।'
+                        : 'Only emergency MEDICAL leave applications are permitted during this restricted period.'
+                      : language === 'hi'
+                        ? 'इस अवधि में विशेष परिस्थितियों में ही स्वीकृति संभव होगी।'
+                        : 'Approvals may be strictly scrutinized due to festival/VVIP duty deployment.'}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Non-PII Unit Leave Overlap Advisory */}
+            {unitOverlap && unitOverlap.overlapping_on_leave > 0 && (
+              <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 text-xs text-sky-900">
+                <Users className="h-4 w-4 shrink-0 text-sky-700" />
+                <span>
+                  {language === 'hi'
+                    ? `इकाई उपस्थिति सूचना: इन तिथियों में आपकी इकाई के ${unitOverlap.total_unit_staff} में से ${unitOverlap.overlapping_on_leave} कार्मिक पहले से अवकाश/स्वीकृत पर हैं।`
+                    : `Unit Duty Advisory: ${unitOverlap.overlapping_on_leave} out of ${unitOverlap.total_unit_staff} personnel in your unit are already on/approved for leave during these dates.`}
+                </span>
+              </div>
+            )}
+
             {/* Live Departure & Return Schedule Preview Card */}
             {startDate && endDate && appliedDays >= 1 && (
               <div className="rounded-2xl border border-[#0F2744]/15 bg-[#0F2744]/[0.03] p-4 sm:p-5">
@@ -903,6 +1048,59 @@ export function ApplyLeaveForm() {
                   placeholder="10-digit mobile number"
                   className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:outline-none focus:ring-2 focus:ring-[#0F2744]/15"
                 />
+              </div>
+            </div>
+
+            {/* Supporting Document Attachment */}
+            <div>
+              <label
+                htmlFor="leave_attachment"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Paperclip className="h-3.5 w-3.5 text-slate-400" />
+                  {selectedLeaveType === 'MEDICAL'
+                    ? language === 'hi'
+                      ? 'मेडिकल पर्चा / प्रमाण-पत्र संलग्न करें (PDF/फोटो, अधिकतम 3MB)'
+                      : 'Medical Prescription / Certificate (Recommended · PDF/Image, max 3MB)'
+                    : language === 'hi'
+                      ? 'सहायक दस्तावेज़ संलग्न करें — शादी कार्ड / परीक्षा प्रवेश पत्र (वैकल्पिक)'
+                      : 'Supporting Document — Card / Admit Card / Certificate (Optional · max 3MB)'}
+                </span>
+              </label>
+              <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                <input
+                  id="leave_attachment"
+                  type="file"
+                  accept="application/pdf,image/jpeg,image/png,image/webp"
+                  disabled={isSubmitting}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] ?? null;
+                    if (file && file.size > 3 * 1024 * 1024) {
+                      toast.error(
+                        language === 'hi' ? 'फ़ाइल बहुत बड़ी है' : 'File too large',
+                        language === 'hi'
+                          ? 'अधिकतम 3 MB की PDF या फोटो अपलोड करें।'
+                          : 'Please select a PDF or image smaller than 3 MB.'
+                      );
+                      e.target.value = '';
+                      setAttachmentFile(null);
+                      return;
+                    }
+                    setAttachmentFile(file);
+                  }}
+                  className="block w-full max-w-md cursor-pointer rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-[#0F2744] file:px-3 file:py-1 file:text-xs file:font-semibold file:text-white hover:file:bg-[#16365C]"
+                />
+                {attachmentFile && (
+                  <button
+                    type="button"
+                    onClick={() => setAttachmentFile(null)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>{attachmentFile.name}</span>
+                  </button>
+                )}
               </div>
             </div>
 

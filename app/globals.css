@@ -34,7 +34,11 @@
   .print-hob-register-root,
   .print-hob-register-root *,
   .print-dashboard-report-root,
-  .print-dashboard-report-root * {
+  .print-dashboard-report-root *,
+  .print-gd-register-root,
+  .print-gd-register-root *,
+  .print-personnel-summary-root,
+  .print-personnel-summary-root * {
     visibility: visible !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
@@ -42,7 +46,9 @@
 
   .print-leave-pass-root,
   .print-hob-register-root,
-  .print-dashboard-report-root {
+  .print-dashboard-report-root,
+  .print-gd-register-root,
+  .print-personnel-summary-root {
     position: absolute !important;
     top: 0 !important;
     left: 0 !important;

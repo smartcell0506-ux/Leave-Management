@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   BellRing,
   Clock,
+  Download,
   Eye,
   ListChecks,
   Loader2,
@@ -22,9 +23,15 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { LeaveMotionCard } from '@/components/LeaveMotionCard';
+import { AttachmentViewButton } from '@/components/ui/AttachmentViewButton';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
-import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
+import {
+  downloadCsv,
+  formatDisplayDate,
+  formatTimestampIst,
+  getTodayIstYmd,
+} from '@/lib/leave-schedule';
 import type {
   ApplicationStatus,
   ApprovalAction,
@@ -576,18 +583,80 @@ export function MasterLeaveTrackerView() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setIsRefreshing(true);
-            void loadData();
-          }}
-          disabled={isLoading || isRefreshing}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-          <span>{language === 'hi' ? 'ताज़ा करें' : 'Refresh Live Status'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isLoading || filteredApplications.length === 0}
+            onClick={() => {
+              const headers = [
+                'PNO',
+                'Applicant Name',
+                'Rank',
+                'Unit',
+                'Leave Type',
+                'Start Date',
+                'End Date',
+                'Applied Days',
+                'Recommended/Approved Days',
+                'Status',
+                'Current Stage',
+                'Current Holding Seat',
+                'Officer Name',
+                'Pending Since (IST)',
+                'Reason',
+              ];
+              const rows = filteredApplications.map((app) => {
+                const applicant = data?.applicantsById[app.applicant_id];
+                const rank = applicant?.rank_id
+                  ? data?.ranksById[applicant.rank_id]
+                  : undefined;
+                const unit = data?.unitsById[app.unit_id];
+                const seat = app.current_seat_id
+                  ? data?.seatsById[app.current_seat_id]
+                  : undefined;
+                return [
+                  applicant?.pno_number ?? '',
+                  applicant?.full_name ?? '',
+                  rank?.code ?? '',
+                  unit?.name_en ?? '',
+                  app.leave_type,
+                  app.start_date,
+                  app.end_date,
+                  app.applied_days,
+                  app.current_recommended_days,
+                  app.status,
+                  `L${app.current_stage}`,
+                  seat?.title_en ?? '',
+                  seat?.current_officer_name ?? '',
+                  formatTimestampIst(app.stage_received_at, 'en'),
+                  app.reason,
+                ];
+              });
+              downloadCsv(
+                `master-leave-tracker-${getTodayIstYmd()}.csv`,
+                headers,
+                rows
+              );
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>{language === 'hi' ? 'CSV निर्यात' : 'Export Filtered CSV'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsRefreshing(true);
+              void loadData();
+            }}
+            disabled={isLoading || isRefreshing}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{language === 'hi' ? 'ताज़ा करें' : 'Refresh Live Status'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Top Summary Strip */}
@@ -1120,6 +1189,19 @@ export function MasterLeaveTrackerView() {
                     nowMs={nowMs}
                     language={language}
                   />
+
+                  {journeyApp.attachment_path && (
+                    <div className="flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50/50 px-3.5 py-2.5 text-xs">
+                      <span className="truncate font-medium text-indigo-900">
+                        {journeyApp.attachment_name || 'Supporting Document'}
+                      </span>
+                      <AttachmentViewButton
+                        attachmentPath={journeyApp.attachment_path}
+                        attachmentName={journeyApp.attachment_name}
+                        compact
+                      />
+                    </div>
+                  )}
 
                   <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
                     <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600">

@@ -131,6 +131,8 @@ export interface LeaveApplication {
   departed_at: string | null;
   returned_at: string | null;
   gd_remarks: string | null;
+  attachment_path?: string | null;
+  attachment_name?: string | null;
   approved_by_seat_title?: string | null;
   approved_by_officer_name?: string | null;
   approved_at?: string | null;
@@ -217,4 +219,21 @@ export interface ForceDiscrepancyReport {
   resolved_by: string | null;
   resolved_at: string | null;
   created_at: string;
+}
+
+export type BlackoutEnforcementMode = 'BLOCK_NON_MEDICAL' | 'WARN';
+
+export interface BlackoutPeriod {
+  id: string;
+  title_en: string;
+  title_hi: string;
+  unit_id: string | null;
+  start_date: string;
+  end_date: string;
+  enforcement_mode: BlackoutEnforcementMode;
+  reason: string | null;
+  is_active: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
 }

@@ -18,7 +18,8 @@ export type NavIconKey =
   | 'file-spreadsheet'
   | 'clock'
   | 'arrow-left-right'
-  | 'users-round';
+  | 'users-round'
+  | 'user-check';
 
 export type NavSection = 'admin' | 'authority' | 'personal' | 'munshi';
 
@@ -171,6 +172,14 @@ export const NAV_ITEMS: NavItem[] = [
     href: '/applicant/history',
     labelKey: 'myLeaveHistory',
     icon: 'clock',
+    roles: ['APPLICANT', 'AUTHORITY'],
+    section: 'personal',
+  },
+  {
+    id: 'applicant-profile',
+    href: '/applicant/profile',
+    labelKey: 'myProfile',
+    icon: 'user-check',
     roles: ['APPLICANT', 'AUTHORITY'],
     section: 'personal',
   },

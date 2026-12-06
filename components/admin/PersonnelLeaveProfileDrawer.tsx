@@ -4,16 +4,18 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
+  Download,
   FileText,
   Loader2,
   Phone,
+  Printer,
   Shield,
   User,
   X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
-import { formatDisplayDate } from '@/lib/leave-schedule';
+import { downloadCsv, formatDisplayDate, getTodayIstYmd } from '@/lib/leave-schedule';
 import type {
   ApplicationStatus,
   ApprovalLog,
@@ -221,18 +223,70 @@ export function PersonnelLeaveProfileDrawer({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close leave profile drawer"
-            className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {applications.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const headers = [
+                      'PNO',
+                      'Name',
+                      'Leave Type',
+                      'Start Date',
+                      'End Date',
+                      'Applied Days',
+                      'Approved / Rec Days',
+                      'Status',
+                      'Reason',
+                    ];
+                    const rows = applications.map((a) => [
+                      profile.pno_number,
+                      profile.full_name,
+                      a.leave_type,
+                      a.start_date,
+                      a.end_date,
+                      a.applied_days,
+                      a.current_recommended_days,
+                      a.status,
+                      a.reason,
+                    ]);
+                    downloadCsv(
+                      `leave-record-${profile.pno_number}-${getTodayIstYmd()}.csv`,
+                      headers,
+                      rows
+                    );
+                  }}
+                  title="Export Leave History CSV"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  title="Print Service Leave Summary"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Print</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close leave profile drawer"
+              className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* Drawer Body */}
-        <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
+        <div className="print-personnel-summary-root flex-1 space-y-6 overflow-y-auto px-6 py-5">
           {/* Current Year Summary Cards */}
           <div>
             <div className="mb-2.5 flex items-center justify-between">

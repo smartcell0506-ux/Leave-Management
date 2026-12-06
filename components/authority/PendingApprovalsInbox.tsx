@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  CheckSquare,
   ClipboardCheck,
   History,
   Loader2,
@@ -13,13 +14,16 @@ import {
   Phone,
   Search,
   ShieldAlert,
+  Square,
   ThumbsDown,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import { AttachmentViewButton } from '@/components/ui/AttachmentViewButton';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { LeaveMotionCard } from '@/components/LeaveMotionCard';
@@ -70,6 +74,18 @@ interface PendingInboxData {
   routingByUnit: Record<string, RoutingMatrix>;
   rules: LeaveRule[];
   logsByApp: Record<string, ApprovalLog[]>;
+  unitStaffTotalByUnit: Record<string, number>;
+  activeLeavesByUnit: Record<
+    string,
+    Array<{
+      id: string;
+      applicant_id: string;
+      start_date: string;
+      end_date: string;
+      status: string;
+      rank_id: string | null;
+    }>
+  >;
 }
 
 interface ApplicantPastLeaveRow {
@@ -245,6 +261,8 @@ async function fetchPendingInboxData(
       routingByUnit: {},
       rules: [],
       logsByApp: {},
+      unitStaffTotalByUnit: {},
+      activeLeavesByUnit: {},
     };
   }
 
@@ -299,12 +317,15 @@ async function fetchPendingInboxData(
 
   const applicantsById: Record<string, ApplicantSnippet> = {};
   const logsByApp: Record<string, ApprovalLog[]> = {};
+  const unitStaffTotalByUnit: Record<string, number> = {};
+  const activeLeavesByUnit: PendingInboxData['activeLeavesByUnit'] = {};
 
   if (applications.length > 0) {
     const applicantIds = Array.from(new Set(applications.map((a) => a.applicant_id)));
+    const unitIds = Array.from(new Set(applications.map((a) => a.unit_id)));
     const appIds = applications.map((a) => a.id);
 
-    const [applicantsRes, logsRes] = await Promise.all([
+    const [applicantsRes, logsRes, unitProfilesRes, unitLeavesRes] = await Promise.all([
       supabase
         .from('profiles')
         .select('id, pno_number, full_name, rank_id, unit_id, mobile')
@@ -314,6 +335,17 @@ async function fetchPendingInboxData(
         .select('*')
         .in('application_id', appIds)
         .order('created_at', { ascending: true }),
+      supabase
+        .from('profiles')
+        .select('id, unit_id, rank_id')
+        .in('unit_id', unitIds)
+        .eq('is_active', true)
+        .range(0, 4999),
+      supabase
+        .from('leave_applications')
+        .select('id, applicant_id, unit_id, start_date, end_date, status')
+        .in('unit_id', unitIds)
+        .in('status', ['APPROVED', 'DEPARTED', 'OVERSTAY']),
     ]);
 
     if (applicantsRes.error) throw applicantsRes.error;
@@ -329,6 +361,39 @@ async function fetchPendingInboxData(
       }
       logsByApp[log.application_id].push(log);
     });
+
+    const rankByProfileId: Record<string, string | null> = {};
+    for (const up of (unitProfilesRes.data ?? []) as Array<{
+      id: string;
+      unit_id: string | null;
+      rank_id: string | null;
+    }>) {
+      rankByProfileId[up.id] = up.rank_id;
+      if (up.unit_id) {
+        unitStaffTotalByUnit[up.unit_id] = (unitStaffTotalByUnit[up.unit_id] ?? 0) + 1;
+      }
+    }
+
+    for (const ul of (unitLeavesRes.data ?? []) as Array<{
+      id: string;
+      applicant_id: string;
+      unit_id: string;
+      start_date: string;
+      end_date: string;
+      status: string;
+    }>) {
+      if (!activeLeavesByUnit[ul.unit_id]) {
+        activeLeavesByUnit[ul.unit_id] = [];
+      }
+      activeLeavesByUnit[ul.unit_id].push({
+        id: ul.id,
+        applicant_id: ul.applicant_id,
+        start_date: ul.start_date,
+        end_date: ul.end_date,
+        status: ul.status,
+        rank_id: rankByProfileId[ul.applicant_id] ?? null,
+      });
+    }
   }
 
   return {
@@ -351,6 +416,8 @@ async function fetchPendingInboxData(
     routingByUnit,
     rules: (rulesRes.data ?? []) as LeaveRule[],
     logsByApp,
+    unitStaffTotalByUnit,
+    activeLeavesByUnit,
   };
 }
 
@@ -365,6 +432,9 @@ export function PendingApprovalsInbox() {
   const [searchQuery, setSearchQuery] = useState('');
   const [unitFilter, setUnitFilter] = useState('ALL');
   const [slaFilter, setSlaFilter] = useState<'ALL' | 'OVER_12H' | 'OVER_24H'>('ALL');
+  const [selectedAppIds, setSelectedAppIds] = useState<string[]>([]);
+  const [bulkRemark, setBulkRemark] = useState('');
+  const [isBulkProcessing, setIsBulkProcessing] = useState(false);
 
   // Review modal state
   const [reviewApp, setReviewApp] = useState<LeaveApplication | null>(null);
@@ -690,6 +760,112 @@ export function PendingApprovalsInbox() {
     }
   }
 
+  const getOverlapInfo = useCallback(
+    (app: LeaveApplication) => {
+      if (!data) return null;
+      const totalStaff = data.unitStaffTotalByUnit[app.unit_id] ?? 0;
+      const applicant = data.applicantsById[app.applicant_id];
+      const unitLeaves = data.activeLeavesByUnit[app.unit_id] ?? [];
+      const overlapping = unitLeaves.filter(
+        (ul) =>
+          ul.applicant_id !== app.applicant_id &&
+          ul.start_date <= app.end_date &&
+          ul.end_date >= app.start_date
+      );
+      const sameRankCount = applicant?.rank_id
+        ? overlapping.filter((ul) => ul.rank_id === applicant.rank_id).length
+        : 0;
+      const pct = totalStaff > 0 ? Math.round((overlapping.length / totalStaff) * 100) : 0;
+      return {
+        totalStaff,
+        overlapCount: overlapping.length,
+        sameRankCount,
+        pct,
+      };
+    },
+    [data]
+  );
+
+  function toggleAppSelection(appId: string) {
+    setSelectedAppIds((prev) =>
+      prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId]
+    );
+  }
+
+  async function handleBulkProcess(filteredApps: LeaveApplication[]) {
+    if (!data || selectedAppIds.length === 0) return;
+    const selectedSet = new Set(selectedAppIds);
+    const targets = filteredApps.filter((a) => selectedSet.has(a.id));
+    if (targets.length === 0) return;
+
+    setIsBulkProcessing(true);
+    let approvedCount = 0;
+    let forwardedCount = 0;
+    let failedCount = 0;
+    const supabase = createClient();
+
+    try {
+      for (const app of targets) {
+        const seatForApp =
+          data.mySeats.find((s) => s.id === app.current_seat_id) ?? data.seat;
+        if (!seatForApp) {
+          failedCount += 1;
+          continue;
+        }
+        const applicant = data.applicantsById[app.applicant_id];
+        const rule = applicant?.rank_id
+          ? data.rules.find(
+              (r) => r.rank_id === applicant.rank_id && r.leave_type === app.leave_type
+            )
+          : undefined;
+        const maxDays =
+          seatForApp.authority_level === 4
+            ? app.applied_days
+            : seatForApp.authority_level === 1
+              ? rule?.level_1_max_days ?? 0
+              : seatForApp.authority_level === 2
+                ? rule?.level_2_max_days ?? 0
+                : seatForApp.authority_level === 3
+                  ? rule?.level_3_max_days ?? 0
+                  : 0;
+
+        const canApproveDirectly =
+          seatForApp.authority_level === 4 ||
+          (Boolean(rule) && app.current_recommended_days <= maxDays);
+        const actionToRun: 'APPROVE' | 'RECOMMEND' = canApproveDirectly
+          ? 'APPROVE'
+          : 'RECOMMEND';
+
+        const { error } = await supabase.rpc('process_leave_action', {
+          p_application_id: app.id,
+          p_action: actionToRun,
+          p_days: app.current_recommended_days,
+          p_remarks: bulkRemark.trim() || null,
+        });
+
+        if (error) {
+          failedCount += 1;
+        } else if (actionToRun === 'APPROVE') {
+          approvedCount += 1;
+        } else {
+          forwardedCount += 1;
+        }
+      }
+
+      toast.success(
+        language === 'hi' ? 'बल्क कार्यवाही पूर्ण' : 'Bulk Processing Complete',
+        language === 'hi'
+          ? `स्वीकृत: ${approvedCount}, अग्रेषित: ${forwardedCount}${failedCount > 0 ? `, त्रुटि: ${failedCount}` : ''}`
+          : `Approved: ${approvedCount}, Forwarded: ${forwardedCount}${failedCount > 0 ? `, Skipped/Failed: ${failedCount}` : ''}`
+      );
+      setSelectedAppIds([]);
+      setBulkRemark('');
+      await reloadInbox();
+    } finally {
+      setIsBulkProcessing(false);
+    }
+  }
+
   if (!profile) return null;
 
   const reviewApplicant = reviewApp
@@ -843,6 +1019,75 @@ export function PendingApprovalsInbox() {
         </div>
       ) : (
         <div className="space-y-3.5">
+          {/* Bulk Action Bar */}
+          <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  const allIds = filteredInboxApps.map((a) => a.id);
+                  const allSelected =
+                    allIds.length > 0 &&
+                    allIds.every((id) => selectedAppIds.includes(id));
+                  setSelectedAppIds(allSelected ? [] : allIds);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                {filteredInboxApps.length > 0 &&
+                filteredInboxApps.every((a) => selectedAppIds.includes(a.id)) ? (
+                  <CheckSquare className="h-3.5 w-3.5 text-[#0F2744]" />
+                ) : (
+                  <Square className="h-3.5 w-3.5 text-slate-400" />
+                )}
+                <span>
+                  {language === 'hi' ? 'सभी चुनें' : 'Select All Filtered'} (
+                  {filteredInboxApps.length})
+                </span>
+              </button>
+
+              {selectedAppIds.length > 0 && (
+                <span className="rounded-full bg-[#0F2744]/10 px-2.5 py-1 font-semibold text-[#0F2744]">
+                  {selectedAppIds.length}{' '}
+                  {language === 'hi' ? 'चयनित' : 'selected'}
+                </span>
+              )}
+            </div>
+
+            {selectedAppIds.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={bulkRemark}
+                  onChange={(e) => setBulkRemark(e.target.value)}
+                  disabled={isBulkProcessing}
+                  placeholder={
+                    language === 'hi'
+                      ? 'साझा टिप्पणी (वैकल्पिक)...'
+                      : 'Shared bulk remark (optional)...'
+                  }
+                  className="w-56 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={isBulkProcessing}
+                  onClick={() => handleBulkProcess(filteredInboxApps)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2744] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+                >
+                  {isBulkProcessing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {language === 'hi'
+                      ? 'चयनित स्वीकृत / संस्तुत करें'
+                      : 'Approve / Recommend Selected'}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+
           {filteredInboxApps.map((app) => {
             const applicant = data.applicantsById[app.applicant_id];
             const rank = applicant?.rank_id ? data.ranksById[applicant.rank_id] : null;
@@ -855,17 +1100,62 @@ export function PendingApprovalsInbox() {
             const actingSeat = app.current_seat_id
               ? data.seatsById[app.current_seat_id]
               : null;
+            const overlap = getOverlapInfo(app);
+            const isChecked = selectedAppIds.includes(app.id);
 
             return (
               <div key={app.id} className="space-y-1">
-                {isActingCard && actingSeat && (
-                  <div className="inline-flex items-center gap-1.5 rounded-t-lg border border-b-0 border-indigo-200 bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-800">
-                    <span>
-                      {language === 'hi' ? 'अतिरिक्त प्रभार:' : 'Additional Charge:'}{' '}
-                      {language === 'hi' ? actingSeat.title_hi : actingSeat.title_en}
-                    </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleAppSelection(app.id)}
+                        className="h-4 w-4 rounded border-slate-300 text-[#0F2744]"
+                      />
+                      <span>{language === 'hi' ? 'चुनें' : 'Select'}</span>
+                    </label>
+
+                    {isActingCard && actingSeat && (
+                      <span className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">
+                        {language === 'hi' ? 'अतिरिक्त प्रभार:' : 'Additional Charge:'}{' '}
+                        {language === 'hi' ? actingSeat.title_hi : actingSeat.title_en}
+                      </span>
+                    )}
+
+                    {overlap && overlap.overlapCount > 0 && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-0.5 text-[11px] font-semibold ${
+                          overlap.pct >= 20
+                            ? 'border-amber-300 bg-amber-50 text-amber-900'
+                            : 'border-sky-200 bg-sky-50 text-sky-800'
+                        }`}
+                      >
+                        <Users className="h-3 w-3" />
+                        <span>
+                          {language === 'hi'
+                            ? `समान तिथि अवकाश: ${overlap.overlapCount}/${overlap.totalStaff} (${overlap.pct}%)`
+                            : `Same-date away: ${overlap.overlapCount}/${overlap.totalStaff} (${overlap.pct}%)`}
+                          {overlap.sameRankCount > 0
+                            ? language === 'hi'
+                              ? ` · समान रैंक: ${overlap.sameRankCount}`
+                              : ` · Same rank: ${overlap.sameRankCount}`
+                            : ''}
+                        </span>
+                      </span>
+                    )}
                   </div>
-                )}
+
+                  {app.attachment_path && (
+                    <AttachmentViewButton
+                      attachmentPath={app.attachment_path}
+                      attachmentName={app.attachment_name}
+                      compact
+                    />
+                  )}
+                </div>
+
                 <LeaveMotionCard
                   application={app}
                   applicantName={applicant?.full_name ?? 'Unknown Applicant'}
@@ -959,9 +1249,18 @@ export function PendingApprovalsInbox() {
 
             {/* Reason & Contact */}
             <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
-              <p className="font-semibold text-slate-500">
-                {language === 'hi' ? 'आवेदन का कारण' : 'Reason for Leave'}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold text-slate-500">
+                  {language === 'hi' ? 'आवेदन का कारण' : 'Reason for Leave'}
+                </p>
+                {reviewApp.attachment_path && (
+                  <AttachmentViewButton
+                    attachmentPath={reviewApp.attachment_path}
+                    attachmentName={reviewApp.attachment_name}
+                    compact
+                  />
+                )}
+              </div>
               <p className="leading-relaxed text-slate-800">{reviewApp.reason}</p>
               {(reviewApp.leave_address || reviewApp.contact_mobile) && (
                 <div className="flex flex-wrap gap-4 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
@@ -980,6 +1279,27 @@ export function PendingApprovalsInbox() {
                 </div>
               )}
             </div>
+
+            {(() => {
+              const overlap = getOverlapInfo(reviewApp);
+              if (!overlap || overlap.totalStaff === 0) return null;
+              return (
+                <div
+                  className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                    overlap.pct >= 20
+                      ? 'border-amber-200 bg-amber-50 text-amber-900'
+                      : 'border-sky-200 bg-sky-50 text-sky-900'
+                  }`}
+                >
+                  <Users className="h-4 w-4 shrink-0" />
+                  <span>
+                    {language === 'hi'
+                      ? `इकाई बल स्थिति (${formatDisplayDate(reviewApp.start_date, language)} – ${formatDisplayDate(reviewApp.end_date, language)}): कुल ${overlap.totalStaff} में से ${overlap.overlapCount} कार्मिक (${overlap.pct}%) पहले से अवकाश/स्वीकृत पर हैं (समान रैंक: ${overlap.sameRankCount})।`
+                      : `Unit Deployment Check (${formatDisplayDate(reviewApp.start_date, language)} – ${formatDisplayDate(reviewApp.end_date, language)}): ${overlap.overlapCount} of ${overlap.totalStaff} staff (${overlap.pct}%) are already approved/on leave (same rank: ${overlap.sameRankCount}).`}
+                  </span>
+                </div>
+              );
+            })()}
 
             {/* Editable Days Input + Live Schedule Preview */}
             <div className="grid gap-4 rounded-xl border border-[#0F2744]/15 bg-[#0F2744]/[0.02] p-4 sm:grid-cols-2">

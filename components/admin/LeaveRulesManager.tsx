@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   Edit2,
@@ -10,13 +11,23 @@ import {
   Save,
   Scale,
   Shield,
+  Trash2,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
-import type { LeaveRule, LeaveType, Rank } from '@/types/database';
+import { formatDisplayDate, getTodayIstYmd } from '@/lib/leave-schedule';
+import type {
+  BlackoutEnforcementMode,
+  BlackoutPeriod,
+  LeaveRule,
+  LeaveType,
+  Rank,
+  Unit,
+} from '@/types/database';
 
 const LEAVE_TYPES: LeaveType[] = ['CL', 'EL', 'CCL', 'MEDICAL'];
 
@@ -45,19 +56,32 @@ async function fetchRulesAndRanks(): Promise<{
   ranks: Rank[];
   rules: LeaveRule[];
   draftMap: Record<string, RuleDraft>;
+  blackouts: BlackoutPeriod[];
+  units: Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'>[];
 }> {
   const supabase = createClient();
-  const [ranksRes, rulesRes] = await Promise.all([
+  const [ranksRes, rulesRes, blackoutRes, unitsRes] = await Promise.all([
     supabase
       .from('ranks')
       .select('*')
       .order('is_gazetted', { ascending: true })
       .order('created_at', { ascending: true }),
     supabase.from('leave_rules').select('*'),
+    supabase
+      .from('blackout_periods')
+      .select('*')
+      .order('start_date', { ascending: false }),
+    supabase
+      .from('units')
+      .select('id, name_en, name_hi, unit_type')
+      .eq('is_active', true)
+      .order('name_en', { ascending: true }),
   ]);
 
   if (ranksRes.error) throw ranksRes.error;
   if (rulesRes.error) throw rulesRes.error;
+  if (blackoutRes.error) throw blackoutRes.error;
+  if (unitsRes.error) throw unitsRes.error;
 
   const loadedRanks = (ranksRes.data ?? []) as Rank[];
   const loadedRules = (rulesRes.data ?? []) as LeaveRule[];
@@ -75,15 +99,39 @@ async function fetchRulesAndRanks(): Promise<{
     };
   });
 
-  return { ranks: loadedRanks, rules: loadedRules, draftMap };
+  return {
+    ranks: loadedRanks,
+    rules: loadedRules,
+    draftMap,
+    blackouts: (blackoutRes.data ?? []) as BlackoutPeriod[],
+    units: (unitsRes.data ?? []) as Pick<
+      Unit,
+      'id' | 'name_en' | 'name_hi' | 'unit_type'
+    >[],
+  };
 }
 
 export function LeaveRulesManager() {
+  const { profile } = useAuth();
   const { language } = useLanguage();
   const toast = useToast();
   const [ranks, setRanks] = useState<Rank[]>([]);
   const [rules, setRules] = useState<LeaveRule[]>([]);
   const [drafts, setDrafts] = useState<Record<string, RuleDraft>>({});
+  const [blackouts, setBlackouts] = useState<BlackoutPeriod[]>([]);
+  const [units, setUnits] = useState<
+    Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'>[]
+  >([]);
+  const [isBlackoutsOpen, setIsBlackoutsOpen] = useState(true);
+  const [isBlackoutModalOpen, setIsBlackoutModalOpen] = useState(false);
+  const [bpTitleEn, setBpTitleEn] = useState('');
+  const [bpTitleHi, setBpTitleHi] = useState('');
+  const [bpUnitId, setBpUnitId] = useState('');
+  const [bpStartDate, setBpStartDate] = useState(() => getTodayIstYmd());
+  const [bpEndDate, setBpEndDate] = useState(() => getTodayIstYmd());
+  const [bpMode, setBpMode] = useState<BlackoutEnforcementMode>('BLOCK_NON_MEDICAL');
+  const [bpReason, setBpReason] = useState('');
+  const [isSavingBlackout, setIsSavingBlackout] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isRanksOpen, setIsRanksOpen] = useState(true);
   const [togglingRankId, setTogglingRankId] = useState<string | null>(null);
@@ -117,6 +165,8 @@ export function LeaveRulesManager() {
       setRanks(data.ranks);
       setRules(data.rules);
       setDrafts(data.draftMap);
+      setBlackouts(data.blackouts);
+      setUnits(data.units);
     } catch (err) {
       toast.error(
         'Failed to load leave rules',
@@ -135,6 +185,8 @@ export function LeaveRulesManager() {
           setRanks(data.ranks);
           setRules(data.rules);
           setDrafts(data.draftMap);
+          setBlackouts(data.blackouts);
+          setUnits(data.units);
         }
       })
       .catch((err) => {
@@ -448,6 +500,89 @@ export function LeaveRulesManager() {
     }
   }
 
+  async function handleSaveBlackout(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!bpTitleEn.trim() || !bpStartDate || !bpEndDate) return;
+    if (bpEndDate < bpStartDate) {
+      toast.error('Invalid date range', 'End date must be on or after start date.');
+      return;
+    }
+
+    setIsSavingBlackout(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.from('blackout_periods').insert({
+        title_en: bpTitleEn.trim(),
+        title_hi: bpTitleHi.trim() || bpTitleEn.trim(),
+        unit_id: bpUnitId || null,
+        start_date: bpStartDate,
+        end_date: bpEndDate,
+        enforcement_mode: bpMode,
+        reason: bpReason.trim() || null,
+        created_by: profile?.id ?? null,
+      });
+      if (error) throw error;
+
+      toast.success(
+        language === 'hi'
+          ? 'अवकाश प्रतिबंध अवधि जोड़ी गई'
+          : 'Blackout / Alert Period Created'
+      );
+      setIsBlackoutModalOpen(false);
+      setBpTitleEn('');
+      setBpTitleHi('');
+      setBpUnitId('');
+      setBpReason('');
+      await loadData();
+    } catch (err) {
+      toast.error(
+        'Failed to create blackout period',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setIsSavingBlackout(false);
+    }
+  }
+
+  async function handleToggleBlackout(bp: BlackoutPeriod) {
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from('blackout_periods')
+        .update({ is_active: !bp.is_active })
+        .eq('id', bp.id);
+      if (error) throw error;
+      setBlackouts((prev) =>
+        prev.map((item) =>
+          item.id === bp.id ? { ...item, is_active: !bp.is_active } : item
+        )
+      );
+    } catch (err) {
+      toast.error(
+        'Update failed',
+        err instanceof Error ? err.message : 'Unable to update blackout period.'
+      );
+    }
+  }
+
+  async function handleDeleteBlackout(bpId: string) {
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from('blackout_periods')
+        .delete()
+        .eq('id', bpId);
+      if (error) throw error;
+      setBlackouts((prev) => prev.filter((item) => item.id !== bpId));
+      toast.success(language === 'hi' ? 'अवधि हटाई गई' : 'Blackout period removed');
+    } catch (err) {
+      toast.error(
+        'Delete failed',
+        err instanceof Error ? err.message : 'Unable to delete blackout period.'
+      );
+    }
+  }
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       {/* Page Header */}
@@ -478,6 +613,128 @@ export function LeaveRulesManager() {
           <span>{language === 'hi' ? 'नियम जोड़ें / बदलें' : 'Add / Edit Rule'}</span>
         </button>
       </div>
+
+      {/* Collapsible Festival / VVIP Blackout Periods Section */}
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+          <button
+            type="button"
+            onClick={() => setIsBlackoutsOpen((prev) => !prev)}
+            className="flex flex-1 items-center gap-3 text-left transition-opacity hover:opacity-80"
+          >
+            <AlertTriangle className="h-4 w-4 text-amber-600" />
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                {language === 'hi'
+                  ? 'त्योहार / VVIP अवकाश प्रतिबंध अवधि (Blackout Periods)'
+                  : 'Festival / VVIP Blackout & High-Alert Periods'}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {language === 'hi'
+                  ? 'मेले, पर्व या विशेष ड्यूटी के दौरान गैर-मेडिकल अवकाश प्रतिबंधित या सचेत करें'
+                  : 'Restrict non-medical leaves or show high-alert duty notices for district/unit dates'}
+              </p>
+            </div>
+            {isBlackoutsOpen ? (
+              <ChevronUp className="ml-1 h-4 w-4 text-slate-500" />
+            ) : (
+              <ChevronDown className="ml-1 h-4 w-4 text-slate-500" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsBlackoutModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 shadow-2xs transition-colors hover:bg-amber-100"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>
+              {language === 'hi' ? 'प्रतिबंध अवधि जोड़ें' : 'Add Blackout Period'}
+            </span>
+          </button>
+        </div>
+
+        {isBlackoutsOpen && (
+          <div className="border-t border-slate-200">
+            {blackouts.length === 0 ? (
+              <p className="px-5 py-6 text-center text-xs text-slate-500">
+                {language === 'hi'
+                  ? 'अभी कोई सक्रिय त्योहार / VVIP अवकाश प्रतिबंध निर्धारित नहीं है।'
+                  : 'No festival or VVIP blackout periods configured.'}
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {blackouts.map((bp) => {
+                  const targetUnit = bp.unit_id
+                    ? units.find((u) => u.id === bp.unit_id)
+                    : null;
+                  return (
+                    <div
+                      key={bp.id}
+                      className="flex flex-col gap-2 px-5 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900">
+                            {language === 'hi' ? bp.title_hi : bp.title_en}
+                          </span>
+                          <span
+                            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                              bp.enforcement_mode === 'BLOCK_NON_MEDICAL'
+                                ? 'border-red-200 bg-red-50 text-red-700'
+                                : 'border-amber-200 bg-amber-50 text-amber-800'
+                            }`}
+                          >
+                            {bp.enforcement_mode === 'BLOCK_NON_MEDICAL'
+                              ? 'BLOCK NON-MEDICAL'
+                              : 'WARNING ONLY'}
+                          </span>
+                          <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+                            {targetUnit
+                              ? language === 'hi'
+                                ? targetUnit.name_hi
+                                : targetUnit.name_en
+                              : language === 'hi'
+                                ? 'संपूर्ण जनपद (All Units)'
+                                : 'District-Wide (All Units)'}
+                          </span>
+                        </div>
+                        <p className="text-slate-600">
+                          {formatDisplayDate(bp.start_date, language)} –{' '}
+                          {formatDisplayDate(bp.end_date, language)}
+                          {bp.reason ? ` · ${bp.reason}` : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleBlackout(bp)}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                            bp.is_active
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border-slate-200 bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {bp.is_active ? 'Active' : 'Paused'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteBlackout(bp.id)}
+                          aria-label="Delete blackout period"
+                          className="rounded-lg border border-red-200 p-1.5 text-red-600 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* Collapsible Ranks Section */}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
@@ -1084,6 +1341,145 @@ export function LeaveRulesManager() {
             >
               {isRankSaving && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>{language === 'hi' ? 'रैंक सहेजें' : 'Save Rank'}</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Add Blackout Period Modal */}
+      <Modal
+        open={isBlackoutModalOpen}
+        onClose={() => !isSavingBlackout && setIsBlackoutModalOpen(false)}
+        title={
+          language === 'hi'
+            ? 'त्योहार / VVIP अवकाश प्रतिबंध जोड़ें'
+            : 'Add Blackout / High-Alert Period'
+        }
+        maxWidthClass="max-w-lg"
+      >
+        <form onSubmit={handleSaveBlackout} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Title (English) <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={bpTitleEn}
+                onChange={(e) => setBpTitleEn(e.target.value)}
+                placeholder="e.g. Deepotsav Mela Duty"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Title (Hindi)
+              </label>
+              <input
+                type="text"
+                value={bpTitleHi}
+                onChange={(e) => setBpTitleHi(e.target.value)}
+                placeholder="उदा. दीपोत्सव मेला ड्यूटी"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Start Date <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="date"
+                required
+                value={bpStartDate}
+                onChange={(e) => setBpStartDate(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                End Date <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="date"
+                required
+                min={bpStartDate}
+                value={bpEndDate}
+                onChange={(e) => setBpEndDate(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Scope (District / Unit)
+              </label>
+              <select
+                value={bpUnitId}
+                onChange={(e) => setBpUnitId(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              >
+                <option value="">District-Wide (All Units)</option>
+                {units.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name_en} ({u.unit_type})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Enforcement Mode
+              </label>
+              <select
+                value={bpMode}
+                onChange={(e) =>
+                  setBpMode(e.target.value as BlackoutEnforcementMode)
+                }
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              >
+                <option value="BLOCK_NON_MEDICAL">
+                  Block Non-Medical Leaves (Medical Only)
+                </option>
+                <option value="WARN">Warning Advisory Only</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              Order Reference / Remarks
+            </label>
+            <input
+              type="text"
+              value={bpReason}
+              onChange={(e) => setBpReason(e.target.value)}
+              placeholder="e.g. SSP Order No. 142/2026"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isSavingBlackout}
+              onClick={() => setIsBlackoutModalOpen(false)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSavingBlackout}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-70"
+            >
+              {isSavingBlackout && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>Save Period</span>
             </button>
           </div>
         </form>

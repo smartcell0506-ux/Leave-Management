@@ -705,6 +705,22 @@ export function MunshiGdDeskView() {
             </p>
           </div>
         </div>
+
+        {profile.unit_id && (
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-50"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            <span>
+              {language === 'hi'
+                ? 'दैनिक जीडी अवकाश रजिस्टर प्रिंट'
+                : 'Print Daily GD Register'}
+            </span>
+          </button>
+        )}
       </div>
 
       {!profile.unit_id ? (
@@ -1454,6 +1470,85 @@ export function MunshiGdDeskView() {
           </div>
         </form>
       </Modal>
+
+      {/* Print-Only Daily GD Leave Movement Register */}
+      {!passAppId && (
+        <div className="print-gd-register-root hidden print:block">
+          <div className="border-b-2 border-[#0F2744] pb-3 text-center">
+            <p className="text-base font-bold uppercase tracking-wide text-[#0F2744]">
+              अयोध्या पुलिस — दैनिक जीडी रवानगी / आमद अवकाश रजिस्टर
+            </p>
+            <p className="text-xs font-semibold text-slate-700">
+              Ayodhya Police · Daily Unit GD Leave Movement Sheet
+            </p>
+            <p className="mt-1 text-xs text-slate-600">
+              इकाई / Unit: <strong>{unitName || 'Assigned Unit'}</strong> · दिनांक / Date:{' '}
+              <strong>{formatDisplayDate(getTodayIstYmd(), language)}</strong>
+            </p>
+          </div>
+
+          <div className="mt-4 grid grid-cols-4 gap-2 text-center text-xs">
+            <div className="rounded border border-slate-300 p-2">
+              <p className="text-[10px] text-slate-500">Ready for Departure</p>
+              <p className="text-lg font-bold">{counts.APPROVED}</p>
+            </div>
+            <div className="rounded border border-slate-300 p-2">
+              <p className="text-[10px] text-slate-500">Currently On Leave</p>
+              <p className="text-lg font-bold">{counts.DEPARTED}</p>
+            </div>
+            <div className="rounded border border-slate-300 p-2">
+              <p className="text-[10px] text-slate-500">Overstay Alert</p>
+              <p className="text-lg font-bold text-red-700">{counts.OVERSTAY}</p>
+            </div>
+            <div className="rounded border border-slate-300 p-2">
+              <p className="text-[10px] text-slate-500">Pending Transfers</p>
+              <p className="text-lg font-bold">{counts.TRANSFER_RAVANAGI}</p>
+            </div>
+          </div>
+
+          <table className="mt-4 w-full border-collapse border border-slate-300 text-left text-[11px]">
+            <thead>
+              <tr className="bg-slate-100">
+                <th className="border border-slate-300 px-2 py-1.5">PNO / Name</th>
+                <th className="border border-slate-300 px-2 py-1.5">Leave &amp; Dates</th>
+                <th className="border border-slate-300 px-2 py-1.5">GD Dep / Ret</th>
+                <th className="border border-slate-300 px-2 py-1.5">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {applications
+                .filter((a) => ['APPROVED', 'DEPARTED', 'OVERSTAY'].includes(a.status))
+                .map((app) => {
+                  const applicant = applicantsById[app.applicant_id];
+                  const rank = applicant?.rank_id ? ranksById[applicant.rank_id] : null;
+                  return (
+                    <tr key={app.id}>
+                      <td className="border border-slate-300 px-2 py-1">
+                        <strong>{applicant?.full_name ?? '—'}</strong> ({applicant?.pno_number ?? '—'}
+                        {rank ? `, ${rank.code}` : ''})
+                      </td>
+                      <td className="border border-slate-300 px-2 py-1">
+                        {app.leave_type} ({app.current_recommended_days}d) · {app.start_date} to {app.end_date}
+                      </td>
+                      <td className="border border-slate-300 px-2 py-1 font-mono">
+                        Dep: {app.gd_departure_no || 'Pending'}
+                        {app.gd_return_no ? ` / Ret: ${app.gd_return_no}` : ''}
+                      </td>
+                      <td className="border border-slate-300 px-2 py-1 font-semibold">
+                        {app.status}
+                      </td>
+                    </tr>
+                  );
+                })}
+            </tbody>
+          </table>
+
+          <div className="mt-10 flex justify-between text-xs text-slate-700">
+            <div className="border-t border-slate-400 px-4 pt-1">मुंशी हस्ताक्षर / GD Munshi</div>
+            <div className="border-t border-slate-400 px-4 pt-1">थानाध्यक्ष / प्रभारी हस्ताक्षर</div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

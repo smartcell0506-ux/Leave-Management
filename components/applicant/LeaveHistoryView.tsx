@@ -18,6 +18,7 @@ import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import { AttachmentViewButton } from '@/components/ui/AttachmentViewButton';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
@@ -650,6 +651,19 @@ export function LeaveHistoryView() {
                 </p>
               </div>
             </div>
+
+            {trackingApp.attachment_path && (
+              <div className="flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50/50 px-3.5 py-2.5 text-xs">
+                <span className="truncate font-medium text-indigo-900">
+                  {trackingApp.attachment_name || 'Supporting Document'}
+                </span>
+                <AttachmentViewButton
+                  attachmentPath={trackingApp.attachment_path}
+                  attachmentName={trackingApp.attachment_name}
+                  compact
+                />
+              </div>
+            )}
 
             {/* Schedule Timestamps */}
             {(trackingApp.departure_eligible_at || trackingApp.return_deadline_at) && (

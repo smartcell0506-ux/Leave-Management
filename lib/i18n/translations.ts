@@ -52,6 +52,7 @@ export interface Translations {
     activeLeaves: string;
     applyLeave: string;
     myLeaveHistory: string;
+    myProfile: string;
     authorityDeskSection: string;
     personalLeaveSection: string;
   };
@@ -121,6 +122,7 @@ export const translations: Record<Language, Translations> = {
       activeLeaves: 'Active Leaves',
       applyLeave: 'Apply for Leave',
       myLeaveHistory: 'My Leave History',
+      myProfile: 'My Profile & Leave Quota',
       authorityDeskSection: 'Authority Desk',
       personalLeaveSection: 'My Personal Leave',
     },
@@ -191,6 +193,7 @@ export const translations: Record<Language, Translations> = {
       activeLeaves: 'सक्रिय अवकाश',
       applyLeave: 'अवकाश हेतु आवेदन',
       myLeaveHistory: 'मेरा अवकाश इतिहास',
+      myProfile: 'मेरी प्रोफ़ाइल व कोटा',
       authorityDeskSection: 'अधिकारी डेस्क',
       personalLeaveSection: 'मेरा व्यक्तिगत अवकाश',
     },

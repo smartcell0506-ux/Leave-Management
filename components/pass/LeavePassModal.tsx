@@ -1,13 +1,14 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Loader2, Printer, X } from 'lucide-react';
+import { Loader2, MessageCircle, Printer, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { createClient } from '@/lib/supabase/client';
 import { useToast } from '@/components/providers/ToastProvider';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 import {
   addDaysToYmd,
+  buildWhatsAppPassShareUrl,
   formatDisplayDate,
   formatShortDate,
   formatTimestampIst,
@@ -126,6 +127,28 @@ function LeavePassModalBody({
           </div>
 
           <div className="flex items-center gap-2">
+            {pass && (
+              <a
+                href={buildWhatsAppPassShareUrl({
+                  mobile: pass.contact_mobile,
+                  applicantName: pass.applicant_name,
+                  pnoNumber: pass.pno_number,
+                  leaveType: pass.leave_type,
+                  startDate: pass.start_date,
+                  endDate: pass.end_date,
+                  approvedDays: pass.approved_days,
+                  approvedByTitle:
+                    pass.approved_by_seat_title || pass.approving_seat_en,
+                  verifyUrl,
+                })}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+              >
+                <MessageCircle className="h-4 w-4" />
+                <span className="hidden sm:inline">Share on WhatsApp</span>
+              </a>
+            )}
             <button
               type="button"
               disabled={!pass || isLoading}

@@ -171,3 +171,68 @@ export function findFirstRoutingSeat(
   }
   return null;
 }
+
+export function escapeCsvCell(value: string | number | null | undefined): string {
+  const raw = value === null || value === undefined ? '' : String(value);
+  const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+export function downloadCsv(
+  filename: string,
+  headers: string[],
+  rows: (string | number | null | undefined)[][]
+): void {
+  const lines = [headers, ...rows].map((row) =>
+    row.map((cell) => escapeCsvCell(cell)).join(',')
+  );
+  const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], {
+    type: 'text/csv;charset=utf-8;',
+  });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+}
+
+export function normalizeIndianPhone10(raw?: string | null): string | null {
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length >= 10) {
+    return digits.slice(-10);
+  }
+  return null;
+}
+
+export function buildWhatsAppPassShareUrl(params: {
+  mobile?: string | null;
+  applicantName: string;
+  pnoNumber: string;
+  leaveType: LeaveType;
+  startDate: string;
+  endDate: string;
+  approvedDays: number;
+  approvedByTitle?: string | null;
+  verifyUrl: string;
+}): string {
+  const phone10 = normalizeIndianPhone10(params.mobile);
+  const lines = [
+    `*अयोध्या पुलिस — आधिकारिक अवकाश पास (Ayodhya Police Leave Pass)*`,
+    `नाम / Name: ${params.applicantName} (PNO: ${params.pnoNumber})`,
+    `अवकाश / Leave: ${params.leaveType} — ${params.approvedDays} दिन (${formatDisplayDate(params.startDate, 'en')} से ${formatDisplayDate(params.endDate, 'en')})`,
+    params.approvedByTitle ? `स्वीकृतकर्ता / Approved By: ${params.approvedByTitle}` : null,
+    `ई-सत्यापन लिंक / Verify QR Pass: ${params.verifyUrl}`,
+  ].filter(Boolean);
+
+  const text = encodeURIComponent(lines.join('\n'));
+  return phone10
+    ? `https://wa.me/91${phone10}?text=${text}`
+    : `https://wa.me/?text=${text}`;
+}

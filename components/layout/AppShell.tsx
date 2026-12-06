@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  Download,
   Eye,
   EyeOff,
   KeyRound,
@@ -30,6 +31,11 @@ import { HeaderNotifications } from '@/components/layout/HeaderNotifications';
 import { NavIcon } from '@/components/layout/NavIcon';
 import { Modal } from '@/components/ui/Modal';
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { profile, email, isSigningOut, signOut } = useAuth();
@@ -38,6 +44,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [pendingTransferForceCount, setPendingTransferForceCount] = useState(0);
+  const [installPromptEvent, setInstallPromptEvent] =
+    useState<BeforeInstallPromptEvent | null>(null);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -136,6 +144,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       window.removeEventListener('ayodhya:refresh-admin-badges', handleRefresh);
     };
   }, [profile?.id, profile?.role, profile?.is_active, pathname]);
+
+  React.useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setInstallPromptEvent(null);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  async function handleInstallPwa() {
+    if (!installPromptEvent) return;
+    await installPromptEvent.prompt();
+    const choice = await installPromptEvent.userChoice;
+    if (choice.outcome === 'accepted') {
+      setInstallPromptEvent(null);
+    }
+  }
 
   const navItems = profile
     ? getNavItemsForProfile(
@@ -377,6 +410,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             {/* In-App Notifications Bell */}
             <HeaderNotifications />
+
+            {installPromptEvent && (
+              <button
+                type="button"
+                onClick={handleInstallPwa}
+                title={
+                  language === 'hi' ? 'मोबाइल ऐप इंस्टॉल करें' : 'Install App'
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">
+                  {language === 'hi' ? 'ऐप इंस्टॉल' : 'Install App'}
+                </span>
+              </button>
+            )}
 
             {/* Language Toggle */}
             <button

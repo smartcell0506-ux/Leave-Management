@@ -15,6 +15,7 @@ import {
   ListChecks,
   Scale,
   ShieldCheck,
+  UserCheck,
   Users,
   UsersRound,
 } from 'lucide-react';
@@ -61,5 +62,7 @@ export function NavIcon({ name, className = 'h-4 w-4' }: NavIconProps) {
       return <ArrowLeftRight className={className} />;
     case 'users-round':
       return <UsersRound className={className} />;
+    case 'user-check':
+      return <UserCheck className={className} />;
   }
 }

@@ -3,8 +3,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  CalendarDays,
   CheckCircle2,
   Eye,
+  List,
   Printer,
   Search,
   ShieldAlert,
@@ -16,6 +18,7 @@ import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import { UnitLeaveCalendar } from '@/components/ui/UnitLeaveCalendar';
 import { LeaveMotionCard, type LeaveMotionSeatSnippet } from '@/components/LeaveMotionCard';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
@@ -266,6 +269,7 @@ export function UnitLeaveStatusView() {
 
   const [unitFilter, setUnitFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [viewMode, setViewMode] = useState<'LIST' | 'CALENDAR'>('LIST');
   const [searchQuery, setSearchQuery] = useState('');
   const [passAppId, setPassAppId] = useState<string | null>(null);
   const [detailApp, setDetailApp] = useState<LeaveApplication | null>(null);
@@ -504,19 +508,48 @@ export function UnitLeaveStatusView() {
           </div>
         </div>
 
-        <div className="relative w-full lg:w-64">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={language === 'hi' ? 'नाम या पीएनओ...' : 'Search Name or PNO...'}
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode('LIST')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold transition-colors ${
+                viewMode === 'LIST'
+                  ? 'bg-white text-[#0F2744] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+              <span>{language === 'hi' ? 'सूची' : 'List'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('CALENDAR')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold transition-colors ${
+                viewMode === 'CALENDAR'
+                  ? 'bg-white text-[#0F2744] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <CalendarDays className="h-3.5 w-3.5" />
+              <span>{language === 'hi' ? 'कैलेंडर' : 'Calendar'}</span>
+            </button>
+          </div>
+
+          <div className="relative w-full lg:w-64">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={language === 'hi' ? 'नाम या पीएनओ...' : 'Search Name or PNO...'}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            />
+          </div>
         </div>
       </div>
 
-      {/* Table */}
+      {/* Table or Calendar */}
       {isLoading ? (
         <TableSkeleton rows={6} columns={7} />
       ) : !seat ? (
@@ -528,6 +561,28 @@ export function UnitLeaveStatusView() {
               : 'No Authority Seat Assigned'}
           </p>
         </div>
+      ) : viewMode === 'CALENDAR' ? (
+        <UnitLeaveCalendar
+          entries={applications
+            .filter(
+              (a) =>
+                (unitFilter === 'ALL' || a.unit_id === unitFilter) &&
+                ['APPROVED', 'DEPARTED', 'OVERSTAY'].includes(a.status)
+            )
+            .map((app) => {
+              const applicant = applicantsById[app.applicant_id] ?? null;
+              const rank = applicant?.rank_id
+                ? ranksById[applicant.rank_id] ?? null
+                : null;
+              const u = unitsById[app.unit_id] ?? null;
+              return {
+                application: app,
+                applicant,
+                rank,
+                unitLabel: u ? (language === 'hi' ? u.name_hi : u.name_en) : null,
+              };
+            })}
+        />
       ) : filteredApps.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <Activity className="mx-auto h-8 w-8 text-slate-400" />

@@ -40,8 +40,9 @@ const LEVEL_BADGE_STYLES: Record<AuthorityLevel, string> = {
 
 type OfficerOption = Pick<
   Profile,
-  'id' | 'pno_number' | 'full_name' | 'mobile' | 'role' | 'seat_id' | 'is_active'
+  'id' | 'pno_number' | 'full_name' | 'mobile' | 'cug_number' | 'role' | 'seat_id' | 'is_active'
 > & {
+  email?: string | null;
   rank?: Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'> | null;
   unit?: Pick<Unit, 'id' | 'name_en' | 'name_hi'> | null;
 };
@@ -54,6 +55,8 @@ function normalizeOfficerRow(row: Record<string, unknown>): OfficerOption {
     pno_number: (row.pno_number as string | null) ?? null,
     full_name: row.full_name as string,
     mobile: (row.mobile as string | null) ?? null,
+    cug_number: (row.cug_number as string | null) ?? null,
+    email: (row.email as string | null) ?? null,
     role: row.role as OfficerOption['role'],
     seat_id: (row.seat_id as string | null) ?? null,
     is_active: Boolean(row.is_active),
@@ -158,7 +161,7 @@ async function fetchSeatsAndOfficers(): Promise<{
       .from('profiles')
       .select(
         `
-        id, pno_number, full_name, mobile, role, seat_id, is_active,
+        id, pno_number, full_name, mobile, cug_number, role, seat_id, is_active,
         rank:ranks (id, name_en, name_hi, code),
         unit:units (id, name_en, name_hi)
       `
@@ -172,7 +175,7 @@ async function fetchSeatsAndOfficers(): Promise<{
           .from('profiles')
           .select(
             `
-            id, pno_number, full_name, mobile, role, seat_id, is_active,
+            id, pno_number, full_name, mobile, cug_number, role, seat_id, is_active,
             rank:ranks (id, name_en, name_hi, code),
             unit:units (id, name_en, name_hi)
           `
@@ -197,39 +200,39 @@ async function fetchSeatsAndOfficers(): Promise<{
   };
 }
 
-async function searchActivePersonnel(query: string): Promise<OfficerOption[]> {
-  const supabase = createClient();
-  let req = supabase
-    .from('profiles')
-    .select(
-      `
-      id, pno_number, full_name, mobile, role, seat_id, is_active,
-      rank:ranks (id, name_en, name_hi, code),
-      unit:units (id, name_en, name_hi)
-    `
-    )
-    .eq('is_active', true)
-    .neq('role', 'SUPER_ADMIN')
-    .order('full_name', { ascending: true })
-    .limit(20);
+async function searchActivePersonnel(
+  query: string,
+  authorityLevel: AuthorityLevel = 1,
+  signal?: AbortSignal
+): Promise<OfficerOption[]> {
+  const params = new URLSearchParams();
+  if (query.trim()) {
+    params.set('q', query.trim());
+  }
+  params.set('level', String(authorityLevel));
 
-  const cleaned = query.trim().replace(/[(),]/g, ' ').trim();
-  if (cleaned) {
-    req = req.or(
-      `pno_number.ilike.%${cleaned}%,full_name.ilike.%${cleaned}%,mobile.ilike.%${cleaned}%`
-    );
+  const res = await fetch(`/api/admin/officers?${params.toString()}`, {
+    method: 'GET',
+    cache: 'no-store',
+    signal,
+  });
+
+  const json = (await res.json()) as {
+    officers?: OfficerOption[];
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(json.error || 'Unable to search personnel.');
   }
 
-  const { data, error } = await req;
-  if (error) throw error;
-
-  return (data ?? []).map((r) =>
+  return (json.officers ?? []).map((r) =>
     normalizeOfficerRow(r as unknown as Record<string, unknown>)
   );
 }
 
 interface OfficerSearchComboboxProps {
   active: boolean;
+  authorityLevel?: AuthorityLevel;
   label: string;
   selectedUserId: string;
   selectedOfficer: OfficerOption | null;
@@ -244,6 +247,7 @@ interface OfficerSearchComboboxProps {
 
 function OfficerSearchCombobox({
   active,
+  authorityLevel = 1,
   label,
   selectedUserId,
   selectedOfficer,
@@ -258,35 +262,36 @@ function OfficerSearchCombobox({
   const [searchQuery, setSearchQuery] = useState('');
   const [results, setResults] = useState<OfficerOption[]>([]);
   const [isSearching, setIsSearching] = useState(false);
-  const [isOpen, setIsOpen] = useState(defaultDropdownOpen);
+  const [isOpen, setIsOpen] = useState(
+    defaultDropdownOpen || authorityLevel >= 2
+  );
 
   useEffect(() => {
     if (!active) return;
-    let cancelled = false;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setIsSearching(true);
-      searchActivePersonnel(searchQuery)
+      searchActivePersonnel(searchQuery, authorityLevel, controller.signal)
         .then((rows) => {
-          if (!cancelled) setResults(rows);
+          if (!controller.signal.aborted) setResults(rows);
         })
         .catch((err) => {
-          if (!cancelled) {
-            setResults([]);
-            onSearchError(
-              err instanceof Error ? err.message : 'Unable to search personnel.'
-            );
-          }
+          if (controller.signal.aborted) return;
+          setResults([]);
+          onSearchError(
+            err instanceof Error ? err.message : 'Unable to search personnel.'
+          );
         })
         .finally(() => {
-          if (!cancelled) setIsSearching(false);
+          if (!controller.signal.aborted) setIsSearching(false);
         });
-    }, 300);
+    }, 220);
 
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
-  }, [active, searchQuery, onSearchError]);
+  }, [active, searchQuery, authorityLevel, onSearchError]);
 
   return (
     <div className="space-y-2">
@@ -317,9 +322,23 @@ function OfficerSearchCombobox({
             </p>
             <p className="truncate text-[11px] text-emerald-800">
               {selectedOfficer
-                ? `${selectedOfficer.pno_number ? `PNO: ${selectedOfficer.pno_number}` : 'Gazetted (No PNO)'}${
-                    selectedOfficer.rank ? ` · ${selectedOfficer.rank.name_en}` : ''
-                  }${selectedOfficer.unit ? ` · ${selectedOfficer.unit.name_en}` : ''}`
+                ? selectedOfficer.pno_number
+                  ? [
+                      `PNO: ${selectedOfficer.pno_number}`,
+                      selectedOfficer.rank?.name_en,
+                      selectedOfficer.unit?.name_en,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : [
+                      selectedOfficer.cug_number || selectedOfficer.mobile
+                        ? `Gazetted (CUG: ${selectedOfficer.cug_number || selectedOfficer.mobile})`
+                        : 'Gazetted Officer',
+                      selectedOfficer.email,
+                      selectedOfficer.rank?.name_en,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
                 : `User ID linked (${selectedUserId.slice(0, 8)}...)`}
             </p>
           </div>
@@ -347,7 +366,7 @@ function OfficerSearchCombobox({
             setSearchQuery(e.target.value);
             setIsOpen(true);
           }}
-          placeholder="Search by PNO Number, Officer Name, or Mobile..."
+          placeholder="Search by Name, PNO, CUG/Mobile, or Seat/Email (e.g. co_city)..."
           className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-9 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:outline-none"
         />
         {isSearching && (
@@ -371,6 +390,25 @@ function OfficerSearchCombobox({
                 const isSelected = selectedUserId === off.id;
                 const rankLabel = off.rank ? off.rank.name_en : null;
                 const unitLabel = off.unit ? off.unit.name_en : null;
+                const phoneOrCug = off.cug_number || off.mobile || null;
+                const primaryMeta = off.pno_number
+                  ? [
+                      `PNO: ${off.pno_number}`,
+                      rankLabel,
+                      unitLabel,
+                      phoneOrCug,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : [
+                      phoneOrCug ? `Gazetted (CUG: ${phoneOrCug})` : 'Gazetted',
+                      off.email,
+                      rankLabel,
+                      unitLabel,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+
                 return (
                   <li key={off.id}>
                     <button
@@ -386,15 +424,14 @@ function OfficerSearchCombobox({
                       <div className="min-w-0">
                         <p className="truncate font-semibold text-slate-900">
                           {off.full_name}
-                          {off.pno_number && (
-                            <span className="ml-1.5 font-mono text-[11px] font-medium text-slate-600">
-                              · PNO: {off.pno_number}
+                          {!off.pno_number && (
+                            <span className="ml-1.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                              Gazetted
                             </span>
                           )}
                         </p>
                         <p className="mt-0.5 truncate text-[11px] text-slate-500">
-                          {[rankLabel, unitLabel, off.mobile].filter(Boolean).join(' · ') ||
-                            off.role}
+                          {primaryMeta || off.role}
                         </p>
                       </div>
                       {isSelected && <Check className="h-4 w-4 shrink-0 text-[#0F2744]" />}
@@ -693,7 +730,7 @@ export function SeatsManager() {
     setLinkedUserId(officer.id);
     setSelectedSeatOfficer(officer);
     setOfficerName(officer.full_name);
-    setOfficerMobile(officer.mobile ?? '');
+    setOfficerMobile(officer.cug_number || officer.mobile || '');
   }
 
   function handleClearSeatOfficer() {
@@ -728,7 +765,7 @@ export function SeatsManager() {
     setTransferUserId(officer.id);
     setSelectedTransferOfficer(officer);
     setTransferName(officer.full_name);
-    setTransferMobile(officer.mobile ?? '');
+    setTransferMobile(officer.cug_number || officer.mobile || '');
   }
 
   function handleUnlinkTransferOfficer() {
@@ -1414,13 +1451,14 @@ export function SeatsManager() {
           <OfficerSearchCombobox
             key={isSeatModalOpen ? editingSeat?.id ?? 'new-seat' : 'closed-seat'}
             active={isSeatModalOpen}
+            authorityLevel={authorityLevel}
             label="Linked Login Account (User)"
             selectedUserId={linkedUserId}
             selectedOfficer={selectedSeatOfficer}
             fallbackName={officerName}
             unlinkLabel="Clear / Unlink"
-            helperText="Search any active personnel by PNO, Name, or Mobile. Linking automatically updates their role to AUTHORITY."
-            defaultDropdownOpen={false}
+            helperText="Search any active personnel by Name, PNO, CUG/Mobile, or Seat Email. Level 2–4 seats pre-load Gazetted Officers."
+            defaultDropdownOpen={authorityLevel >= 2}
             onSelect={handleSelectSeatOfficer}
             onClear={handleClearSeatOfficer}
             onSearchError={handlePersonnelSearchError}
@@ -1429,6 +1467,7 @@ export function SeatsManager() {
           <OfficerSearchCombobox
             key={isSeatModalOpen ? `acting-${editingSeat?.id ?? 'new'}` : 'closed-acting'}
             active={isSeatModalOpen}
+            authorityLevel={authorityLevel}
             label="Additional Charge / Link Officer (Optional)"
             selectedUserId={actingUserId}
             selectedOfficer={selectedActingOfficer}
@@ -1477,6 +1516,7 @@ export function SeatsManager() {
           <OfficerSearchCombobox
             key={transferSeat?.id ?? 'closed-transfer'}
             active={Boolean(transferSeat)}
+            authorityLevel={transferSeat?.authority_level ?? 1}
             label="Assign Officer Account"
             selectedUserId={transferUserId}
             selectedOfficer={selectedTransferOfficer}

@@ -73,8 +73,8 @@ async function fetchApplicantFormContext(
 }> {
   const supabase = createClient();
 
-  // Lightweight midnight expiry sync before checking active leave status
-  await supabase.rpc('expire_unactioned_leaves');
+  // Non-blocking midnight expiry check so application form loads immediately
+  void supabase.rpc('expire_unactioned_leaves');
 
   const rulesPromise = rankId
     ? supabase

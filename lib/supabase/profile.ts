@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { createClient, isServerSupabaseConfigured } from '@/lib/supabase/server';
 import type { ProfileWithDetails } from '@/types/database';
 
@@ -7,7 +8,7 @@ export interface ServerAuthContext {
   profile: ProfileWithDetails | null;
 }
 
-export async function getServerAuthContext(): Promise<ServerAuthContext> {
+export const getServerAuthContext = cache(async (): Promise<ServerAuthContext> => {
   if (!isServerSupabaseConfigured()) {
     return { userId: null, email: null, profile: null };
   }
@@ -65,4 +66,4 @@ export async function getServerAuthContext(): Promise<ServerAuthContext> {
     email: user.email ?? null,
     profile: normalizedProfile,
   };
-}
+});

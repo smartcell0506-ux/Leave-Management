@@ -99,8 +99,8 @@ async function fetchMunshiDeskData(unitId: string): Promise<{
 }> {
   const supabase = createClient();
 
-  // Real-time overstay & midnight expiry sync before loading desk
-  await Promise.all([
+  // Non-blocking background sync so GD desk opens immediately
+  void Promise.all([
     supabase.rpc('flag_overstay_leaves'),
     supabase.rpc('expire_unactioned_leaves'),
   ]);

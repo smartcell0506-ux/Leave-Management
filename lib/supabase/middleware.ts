@@ -42,23 +42,30 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { data: claimsData } = await supabase.auth.getClaims();
+  const hasAuthenticatedUser = Boolean(claimsData?.claims?.sub);
 
   const pathname = request.nextUrl.pathname;
   const isLoginPage = pathname === '/login';
   const isPublicPassRoute =
     pathname === '/verify-pass' || pathname.startsWith('/verify-pass/');
-  const isCronApiRoute = pathname.startsWith('/api/cron/');
+  const isPublicApiRoute =
+    pathname.startsWith('/api/cron/') || pathname.startsWith('/api/auth/');
+  const isManifestRoute = pathname === '/manifest.webmanifest';
 
-  if (!user && !isLoginPage && !isPublicPassRoute && !isCronApiRoute) {
+  if (
+    !hasAuthenticatedUser &&
+    !isLoginPage &&
+    !isPublicPassRoute &&
+    !isPublicApiRoute &&
+    !isManifestRoute
+  ) {
     const url = request.nextUrl.clone();
     url.pathname = '/login';
     return NextResponse.redirect(url);
   }
 
-  if (user && isLoginPage) {
+  if (hasAuthenticatedUser && isLoginPage) {
     const url = request.nextUrl.clone();
     url.pathname = '/';
     return NextResponse.redirect(url);

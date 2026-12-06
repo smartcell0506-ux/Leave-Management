@@ -35,7 +35,7 @@ async function fetchActiveLeavesForUnit(unitId: string): Promise<{
   ranksById: Record<string, RankSnippet>;
 }> {
   const supabase = createClient();
-  await supabase.rpc('flag_overstay_leaves');
+  void supabase.rpc('flag_overstay_leaves');
 
   const [appsRes, ranksRes] = await Promise.all([
     supabase

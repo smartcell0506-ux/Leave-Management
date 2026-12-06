@@ -149,7 +149,8 @@ function normalizeTenDigitIndianMobile(raw: string | null | undefined): string |
 async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
   const supabase = createClient();
 
-  await Promise.all([
+  // Non-blocking background sync so Master Control Room renders immediately
+  void Promise.all([
     supabase.rpc('flag_overstay_leaves'),
     supabase.rpc('expire_unactioned_leaves'),
   ]);
@@ -164,7 +165,7 @@ async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
     ),
     supabase
       .from('units')
-      .select('*')
+      .select('id, name_en, name_hi, unit_type, is_active, created_at, updated_at')
       .eq('is_active', true)
       .order('unit_type', { ascending: true })
       .order('name_en', { ascending: true })
@@ -172,7 +173,7 @@ async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
     supabase.from('ranks').select('id, name_en, name_hi, code'),
     supabase
       .from('seats')
-      .select('*')
+      .select('id, seat_code, title_en, title_hi, authority_level, current_officer_name, current_officer_mobile, cug_number, user_id, acting_user_id, created_at, updated_at')
       .order('authority_level', { ascending: true })
       .order('seat_code', { ascending: true })
       .range(0, 999),
@@ -190,29 +191,48 @@ async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
   const applicantIds = Array.from(new Set(applications.map((a) => a.applicant_id)));
   const appIds = applications.map((a) => a.id);
 
-  const applicantsById: Record<string, ApplicantSnippet> = {};
+  const profileChunks: string[][] = [];
   for (let i = 0; i < applicantIds.length; i += 400) {
-    const chunk = applicantIds.slice(i, i + 400);
-    const { data: profRows, error: profErr } = await supabase
-      .from('profiles')
-      .select('id, pno_number, full_name, rank_id, unit_id, mobile, cug_number')
-      .in('id', chunk);
-    if (profErr) throw profErr;
-    ((profRows ?? []) as ApplicantSnippet[]).forEach((p) => {
+    profileChunks.push(applicantIds.slice(i, i + 400));
+  }
+
+  const logChunks: string[][] = [];
+  for (let i = 0; i < appIds.length; i += 400) {
+    logChunks.push(appIds.slice(i, i + 400));
+  }
+
+  const [profileChunkResults, logChunkResults] = await Promise.all([
+    Promise.all(
+      profileChunks.map((chunk) =>
+        supabase
+          .from('profiles')
+          .select('id, pno_number, full_name, rank_id, unit_id, mobile, cug_number')
+          .in('id', chunk)
+      )
+    ),
+    Promise.all(
+      logChunks.map((chunk) =>
+        supabase
+          .from('approval_logs')
+          .select('*')
+          .in('application_id', chunk)
+          .order('created_at', { ascending: true })
+      )
+    ),
+  ]);
+
+  const applicantsById: Record<string, ApplicantSnippet> = {};
+  for (const res of profileChunkResults) {
+    if (res.error) throw res.error;
+    ((res.data ?? []) as ApplicantSnippet[]).forEach((p) => {
       applicantsById[p.id] = p;
     });
   }
 
   const logsByApp: Record<string, ApprovalLog[]> = {};
-  for (let i = 0; i < appIds.length; i += 400) {
-    const chunk = appIds.slice(i, i + 400);
-    const { data: logRows, error: logErr } = await supabase
-      .from('approval_logs')
-      .select('*')
-      .in('application_id', chunk)
-      .order('created_at', { ascending: true });
-    if (logErr) throw logErr;
-    ((logRows ?? []) as ApprovalLog[]).forEach((log) => {
+  for (const res of logChunkResults) {
+    if (res.error) throw res.error;
+    ((res.data ?? []) as ApprovalLog[]).forEach((log) => {
       if (!logsByApp[log.application_id]) {
         logsByApp[log.application_id] = [];
       }

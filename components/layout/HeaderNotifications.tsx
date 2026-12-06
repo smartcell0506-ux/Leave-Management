@@ -33,36 +33,34 @@ async function loadRoleAlerts(
 
   if (role === 'SUPER_ADMIN') {
     const cutoff24Iso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const [overstayRes, overdueRes, transferRes, discrepancyRes, resetRes] =
-      await Promise.all([
-        supabase
-          .from('leave_applications')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'OVERSTAY'),
-        supabase
-          .from('leave_applications')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'PENDING')
-          .lt('stage_received_at', cutoff24Iso),
-        supabase
-          .from('unit_transfer_requests')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'PENDING'),
-        supabase
-          .from('force_discrepancy_reports')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'OPEN'),
-        supabase
-          .from('password_reset_requests')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'OPEN'),
-      ]);
+    const [overstayRes, overdueRes, badgeRes] = await Promise.all([
+      supabase
+        .from('leave_applications')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'OVERSTAY'),
+      supabase
+        .from('leave_applications')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'PENDING')
+        .lt('stage_received_at', cutoff24Iso),
+      supabase.rpc('get_admin_pending_badge_counts'),
+    ]);
 
     const overstayCount = overstayRes.count ?? 0;
     const overdueCount = overdueRes.count ?? 0;
-    const pendingTransfers = transferRes.count ?? 0;
-    const openReports = discrepancyRes.count ?? 0;
-    const openPwdTickets = resetRes.count ?? 0;
+    const badgeRow = (
+      Array.isArray(badgeRes.data) ? badgeRes.data[0] : badgeRes.data
+    ) as
+      | {
+          pending_transfers?: number;
+          open_discrepancies?: number;
+          open_password_resets?: number;
+        }
+      | undefined;
+
+    const pendingTransfers = Number(badgeRow?.pending_transfers ?? 0);
+    const openReports = Number(badgeRow?.open_discrepancies ?? 0);
+    const openPwdTickets = Number(badgeRow?.open_password_resets ?? 0);
 
     if (overstayCount > 0) {
       alerts.push({

@@ -52,12 +52,32 @@ type SeatSnippet = Pick<
   'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level'
 >;
 
+type DashboardAppSnippet = Pick<
+  LeaveApplication,
+  | 'id'
+  | 'applicant_id'
+  | 'unit_id'
+  | 'leave_type'
+  | 'applied_days'
+  | 'current_recommended_days'
+  | 'start_date'
+  | 'end_date'
+  | 'status'
+  | 'current_stage'
+  | 'current_seat_id'
+  | 'stage_received_at'
+  | 'return_deadline_at'
+  | 'gd_departure_no'
+  | 'gd_return_no'
+  | 'created_at'
+>;
+
 interface ExecutiveDashboardData {
   units: Unit[];
   profiles: ProfileSnippet[];
   ranksById: Record<string, RankSnippet>;
   seatsById: Record<string, SeatSnippet>;
-  applications: LeaveApplication[];
+  applications: DashboardAppSnippet[];
   approvalLogs: Pick<
     ApprovalLog,
     'id' | 'application_id' | 'actor_seat_id' | 'action' | 'created_at'
@@ -76,8 +96,8 @@ function escapeCsvCell(value: string | number | null | undefined): string {
 async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
   const supabase = createClient();
 
-  // Real-time overstay & midnight expiry sync before computing dashboard KPIs
-  await Promise.all([
+  // Non-blocking background sync so Executive Dashboard loads immediately
+  void Promise.all([
     supabase.rpc('flag_overstay_leaves'),
     supabase.rpc('expire_unactioned_leaves'),
   ]);
@@ -86,7 +106,7 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
     await Promise.all([
       supabase
         .from('units')
-        .select('*')
+        .select('id, name_en, name_hi, unit_type, is_active, created_at, updated_at')
         .eq('is_active', true)
         .order('unit_type', { ascending: true })
         .order('name_en', { ascending: true })
@@ -103,10 +123,12 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
         .from('seats')
         .select('id, seat_code, title_en, title_hi, authority_level')
         .range(0, 999),
-      fetchAllRange<LeaveApplication>((from, to) =>
+      fetchAllRange<DashboardAppSnippet>((from, to) =>
         supabase
           .from('leave_applications')
-          .select('*')
+          .select(
+            'id, applicant_id, unit_id, leave_type, applied_days, current_recommended_days, start_date, end_date, status, current_stage, current_seat_id, stage_received_at, return_deadline_at, gd_departure_no, gd_return_no, created_at'
+          )
           .order('created_at', { ascending: false })
           .range(from, to)
       ),
@@ -460,6 +482,28 @@ export function AdminDashboardView() {
     const apps = data?.applications ?? [];
     const q = unitSearch.trim().toLowerCase();
 
+    const personnelCountByUnit: Record<string, number> = {};
+    for (const p of profiles) {
+      if (p.is_active && p.unit_id) {
+        personnelCountByUnit[p.unit_id] = (personnelCountByUnit[p.unit_id] ?? 0) + 1;
+      }
+    }
+
+    const countsByUnit: Record<
+      string,
+      { onLeave: number; pending: number; overstay: number }
+    > = {};
+    for (const a of apps) {
+      let bucket = countsByUnit[a.unit_id];
+      if (!bucket) {
+        bucket = { onLeave: 0, pending: 0, overstay: 0 };
+        countsByUnit[a.unit_id] = bucket;
+      }
+      if (a.status === 'DEPARTED') bucket.onLeave += 1;
+      else if (a.status === 'PENDING') bucket.pending += 1;
+      else if (a.status === 'OVERSTAY') bucket.overstay += 1;
+    }
+
     return units
       .filter((u) => {
         if (unitFilter === 'THANA' && u.unit_type !== 'THANA') return false;
@@ -477,20 +521,13 @@ export function AdminDashboardView() {
         );
       })
       .map((unit) => {
-        const totalPersonnel = profiles.filter(
-          (p) => p.is_active && p.unit_id === unit.id
-        ).length;
-        const unitApps = apps.filter((a) => a.unit_id === unit.id);
-        const onLeave = unitApps.filter((a) => a.status === 'DEPARTED').length;
-        const pending = unitApps.filter((a) => a.status === 'PENDING').length;
-        const overstay = unitApps.filter((a) => a.status === 'OVERSTAY').length;
-
+        const counts = countsByUnit[unit.id];
         return {
           unit,
-          totalPersonnel,
-          onLeave,
-          pending,
-          overstay,
+          totalPersonnel: personnelCountByUnit[unit.id] ?? 0,
+          onLeave: counts?.onLeave ?? 0,
+          pending: counts?.pending ?? 0,
+          overstay: counts?.overstay ?? 0,
         };
       });
   }, [data, unitFilter, unitSearch]);

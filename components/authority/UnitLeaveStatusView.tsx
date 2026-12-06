@@ -145,8 +145,8 @@ async function fetchUnitLeaveStatusData(
     };
   }
 
-  // Real-time overstay & midnight expiry sync before reading unit status
-  await Promise.all([
+  // Non-blocking background sync so unit status renders immediately
+  void Promise.all([
     supabase.rpc('flag_overstay_leaves'),
     supabase.rpc('expire_unactioned_leaves'),
   ]);

@@ -117,26 +117,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
     async function fetchAdminPendingCounts() {
       const supabase = createClient();
-      const [transferRes, reportRes, resetRes] = await Promise.all([
-        supabase
-          .from('unit_transfer_requests')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'PENDING'),
-        supabase
-          .from('force_discrepancy_reports')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'OPEN'),
-        supabase
-          .from('password_reset_requests')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'OPEN'),
-      ]);
+      const { data, error } = await supabase.rpc('get_admin_pending_badge_counts');
+      if (cancelled || error || !data) return;
 
-      if (cancelled) return;
+      const row = (Array.isArray(data) ? data[0] : data) as
+        | {
+            pending_transfers?: number;
+            open_discrepancies?: number;
+            open_password_resets?: number;
+          }
+        | undefined;
+
       const total =
-        (transferRes.count ?? 0) +
-        (reportRes.count ?? 0) +
-        (resetRes.count ?? 0);
+        Number(row?.pending_transfers ?? 0) +
+        Number(row?.open_discrepancies ?? 0) +
+        Number(row?.open_password_resets ?? 0);
       setPendingTransferForceCount(total);
     }
 
@@ -151,9 +146,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       cancelled = true;
       window.removeEventListener('ayodhya:refresh-admin-badges', handleRefresh);
     };
-  }, [profile?.id, profile?.role, profile?.is_active, pathname]);
+  }, [profile?.id, profile?.role, profile?.is_active]);
 
-  React.useEffect(() => {
+  useEffect(() => {
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
       setInstallPromptEvent(e as BeforeInstallPromptEvent);

@@ -209,8 +209,8 @@ async function fetchPendingInboxData(
 ): Promise<PendingInboxData> {
   const supabase = createClient();
 
-  // Lightweight midnight expiry check on inbox load
-  await supabase.rpc('expire_unactioned_leaves');
+  // Non-blocking midnight expiry check so inbox opens immediately
+  void supabase.rpc('expire_unactioned_leaves');
 
   // Resolve officer's active primary seat + any Additional Charge (acting_user_id) seats
   const { data: heldSeatsData } = await supabase

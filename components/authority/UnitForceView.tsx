@@ -163,8 +163,8 @@ async function fetchUnitForceDetails(unitId: string): Promise<{
 }> {
   const supabase = createClient();
 
-  // Keep overstay status fresh before reading duty status
-  await supabase.rpc('flag_overstay_leaves');
+  // Non-blocking background sync so unit roster renders immediately
+  void supabase.rpc('flag_overstay_leaves');
 
   const [staffRows, ranksRes, leavesRes, reportsRes] = await Promise.all([
     fetchAllRange<StaffSnippet>((from, to) =>

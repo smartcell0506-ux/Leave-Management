@@ -36,6 +36,7 @@ export interface Translations {
   };
   nav: {
     dashboard: string;
+    masterLeaves: string;
     hobRegister: string;
     units: string;
     seats: string;
@@ -84,7 +85,7 @@ export const translations: Record<Language, Translations> = {
       invalidCredentials: 'Invalid CUG/PNO/Office Code or password. Please verify your credentials.',
       unexpectedError: 'Unable to complete sign-in. Please try again.',
       emptyFieldsError: 'Please enter both Login ID and password.',
-      emblemAlt: 'Ayodhya Police Official Emblem Placeholder',
+      emblemAlt: 'Uttar Pradesh Police — Ayodhya Police Official Emblem',
     },
     header: {
       languageToggle: 'हिन्दी',
@@ -102,6 +103,7 @@ export const translations: Record<Language, Translations> = {
     },
     nav: {
       dashboard: 'Dashboard',
+      masterLeaves: 'Master Leave Tracker',
       hobRegister: 'HOB / EL Register',
       units: 'Units & Thanas',
       seats: 'Authority Seats',
@@ -169,6 +171,7 @@ export const translations: Record<Language, Translations> = {
     },
     nav: {
       dashboard: 'डैशबोर्ड',
+      masterLeaves: 'मास्टर अवकाश ट्रैकर',
       hobRegister: 'एचओबी / ईएल रजिस्टर',
       units: 'इकाइयाँ एवं थाने',
       seats: 'अधिकारी पद (सीटें)',

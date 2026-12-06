@@ -142,7 +142,7 @@ CREATE TABLE IF NOT EXISTS public.approval_logs (
   actor_seat_id uuid REFERENCES public.seats(id) ON DELETE SET NULL,
   actor_name text NOT NULL,
   action text NOT NULL CHECK (
-    action IN ('RECOMMEND', 'NOT_RECOMMEND', 'APPROVE', 'REJECT', 'AUTO_ESCALATE', 'AUTO_EXPIRE')
+    action IN ('RECOMMEND', 'NOT_RECOMMEND', 'APPROVE', 'REJECT', 'AUTO_ESCALATE', 'AUTO_EXPIRE', 'REMINDER_SENT')
   ),
   days_recommended integer CHECK (days_recommended IS NULL OR days_recommended >= 1),
   remarks text,
@@ -208,6 +208,38 @@ DROP TRIGGER IF EXISTS trg_profiles_updated_at ON public.profiles;
 CREATE TRIGGER trg_profiles_updated_at
   BEFORE UPDATE ON public.profiles
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+-- Protect SUPER_ADMIN accounts from deletion, deactivation, or demotion
+CREATE OR REPLACE FUNCTION public.protect_super_admin_profile()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.role = 'SUPER_ADMIN' THEN
+      RAISE EXCEPTION 'Protected: SUPER_ADMIN account cannot be deleted, deactivated, or demoted.';
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD.role = 'SUPER_ADMIN' AND (
+      NEW.is_active IS DISTINCT FROM true
+      OR NEW.role IS DISTINCT FROM 'SUPER_ADMIN'
+    ) THEN
+      RAISE EXCEPTION 'Protected: SUPER_ADMIN account cannot be deleted, deactivated, or demoted.';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_protect_super_admin ON public.profiles;
+CREATE TRIGGER trg_protect_super_admin
+  BEFORE UPDATE OR DELETE ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION public.protect_super_admin_profile();
 
 DROP TRIGGER IF EXISTS trg_leave_applications_updated_at ON public.leave_applications;
 CREATE TRIGGER trg_leave_applications_updated_at

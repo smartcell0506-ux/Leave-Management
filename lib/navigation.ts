@@ -3,6 +3,7 @@ import type { Translations } from '@/lib/i18n/translations';
 
 export type NavIconKey =
   | 'layout-dashboard'
+  | 'list-checks'
   | 'building-2'
   | 'shield-check'
   | 'git-branch'
@@ -39,6 +40,14 @@ export const NAV_ITEMS: NavItem[] = [
     icon: 'layout-dashboard',
     roles: ['SUPER_ADMIN'],
     authorityLevels: [4],
+    section: 'admin',
+  },
+  {
+    id: 'admin-master-leaves',
+    href: '/admin/master-leaves',
+    labelKey: 'masterLeaves',
+    icon: 'list-checks',
+    roles: ['SUPER_ADMIN'],
     section: 'admin',
   },
   {

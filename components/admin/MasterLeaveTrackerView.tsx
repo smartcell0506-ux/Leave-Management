@@ -1,0 +1,1104 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  BellRing,
+  Clock,
+  Eye,
+  ListChecks,
+  Loader2,
+  MessageCircle,
+  PlaneTakeoff,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  UserCheck,
+} from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { useLanguage } from '@/components/providers/LanguageProvider';
+import { useToast } from '@/components/providers/ToastProvider';
+import { LeaveMotionCard } from '@/components/LeaveMotionCard';
+import { Modal } from '@/components/ui/Modal';
+import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
+import type {
+  ApplicationStatus,
+  ApprovalAction,
+  ApprovalLog,
+  AuthorityLevel,
+  LeaveApplication,
+  Profile,
+  Rank,
+  RoutingMatrix,
+  Seat,
+  Unit,
+} from '@/types/database';
+
+type StatusFilter = 'ALL' | ApplicationStatus;
+type LevelFilter = 'ALL' | AuthorityLevel;
+type KpiSlice =
+  | 'NONE'
+  | 'PENDING'
+  | 'PENDING_12H'
+  | 'PENDING_24H'
+  | 'DEPARTED'
+  | 'OVERSTAY';
+
+type ApplicantSnippet = Pick<
+  Profile,
+  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'unit_id' | 'mobile' | 'cug_number'
+>;
+
+type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
+
+interface MasterLeaveData {
+  applications: LeaveApplication[];
+  applicantsById: Record<string, ApplicantSnippet>;
+  units: Unit[];
+  unitsById: Record<string, Unit>;
+  ranksById: Record<string, RankSnippet>;
+  seats: Seat[];
+  seatsById: Record<string, Seat>;
+  routingByUnitId: Record<string, RoutingMatrix>;
+  logsByApp: Record<string, ApprovalLog[]>;
+}
+
+const STATUS_BADGE_STYLES: Record<ApplicationStatus, string> = {
+  PENDING: 'border-amber-200 bg-amber-50 text-amber-800',
+  APPROVED: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  REJECTED: 'border-red-200 bg-red-50 text-red-700',
+  DEPARTED: 'border-sky-200 bg-sky-50 text-sky-700',
+  RETURNED: 'border-slate-200 bg-slate-100 text-slate-700',
+  OVERSTAY: 'border-rose-300 bg-rose-50 text-rose-800',
+  EXPIRED: 'border-slate-300 bg-slate-100 text-slate-600',
+};
+
+const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
+  RECOMMEND: 'border-sky-200 bg-sky-50 text-sky-700',
+  NOT_RECOMMEND: 'border-amber-200 bg-amber-50 text-amber-800',
+  APPROVE: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  REJECT: 'border-red-200 bg-red-50 text-red-700',
+  AUTO_ESCALATE: 'border-purple-200 bg-purple-50 text-purple-700',
+  AUTO_EXPIRE: 'border-orange-200 bg-orange-50 text-orange-800',
+  REMINDER_SENT: 'border-indigo-200 bg-indigo-50 text-indigo-700',
+};
+
+const LEVEL_SHORT_LABELS: Record<AuthorityLevel, string> = {
+  1: 'Level 1: SHO / Incharge',
+  2: 'Level 2: CO',
+  3: 'Level 3: Addl. SP',
+  4: 'Level 4: SSP',
+};
+
+function getPendingMetrics(receivedIso: string, nowMs: number): {
+  exactHours: number;
+  hours: number;
+  badgeText: string;
+  badgeClass: string;
+} {
+  const receivedMs = new Date(receivedIso).getTime();
+  const diffMs = Number.isNaN(receivedMs) ? 0 : Math.max(0, nowMs - receivedMs);
+  const exactHours = diffMs / (1000 * 60 * 60);
+  const hours = Math.floor(exactHours);
+
+  if (exactHours > 24) {
+    return {
+      exactHours,
+      hours,
+      badgeText: `${hours}h Overdue`,
+      badgeClass: 'border-red-300 bg-red-50 text-red-700',
+    };
+  }
+  if (exactHours > 12) {
+    return {
+      exactHours,
+      hours,
+      badgeText: `${hours}h Warning`,
+      badgeClass: 'border-amber-300 bg-amber-50 text-amber-800',
+    };
+  }
+  return {
+    exactHours,
+    hours,
+    badgeText: `${hours}h`,
+    badgeClass: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  };
+}
+
+function normalizeTenDigitIndianMobile(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length < 10) return null;
+  return digits.slice(-10);
+}
+
+async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
+  const supabase = createClient();
+
+  await Promise.all([
+    supabase.rpc('flag_overstay_leaves'),
+    supabase.rpc('expire_unactioned_leaves'),
+  ]);
+
+  const [appsRes, unitsRes, ranksRes, seatsRes, routingRes] = await Promise.all([
+    supabase
+      .from('leave_applications')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .range(0, 1999),
+    supabase
+      .from('units')
+      .select('*')
+      .eq('is_active', true)
+      .order('unit_type', { ascending: true })
+      .order('name_en', { ascending: true })
+      .range(0, 999),
+    supabase.from('ranks').select('id, name_en, name_hi, code'),
+    supabase
+      .from('seats')
+      .select('*')
+      .order('authority_level', { ascending: true })
+      .order('seat_code', { ascending: true })
+      .range(0, 999),
+    supabase.from('routing_matrix').select('*').range(0, 999),
+  ]);
+
+  if (appsRes.error) throw appsRes.error;
+  if (unitsRes.error) throw unitsRes.error;
+  if (ranksRes.error) throw ranksRes.error;
+  if (seatsRes.error) throw seatsRes.error;
+  if (routingRes.error) throw routingRes.error;
+
+  const applications = (appsRes.data ?? []) as LeaveApplication[];
+  const units = (unitsRes.data ?? []) as Unit[];
+  const seats = (seatsRes.data ?? []) as Seat[];
+
+  const applicantIds = Array.from(new Set(applications.map((a) => a.applicant_id)));
+  const appIds = applications.map((a) => a.id);
+
+  const applicantsById: Record<string, ApplicantSnippet> = {};
+  for (let i = 0; i < applicantIds.length; i += 400) {
+    const chunk = applicantIds.slice(i, i + 400);
+    const { data: profRows, error: profErr } = await supabase
+      .from('profiles')
+      .select('id, pno_number, full_name, rank_id, unit_id, mobile, cug_number')
+      .in('id', chunk);
+    if (profErr) throw profErr;
+    ((profRows ?? []) as ApplicantSnippet[]).forEach((p) => {
+      applicantsById[p.id] = p;
+    });
+  }
+
+  const logsByApp: Record<string, ApprovalLog[]> = {};
+  for (let i = 0; i < appIds.length; i += 400) {
+    const chunk = appIds.slice(i, i + 400);
+    const { data: logRows, error: logErr } = await supabase
+      .from('approval_logs')
+      .select('*')
+      .in('application_id', chunk)
+      .order('created_at', { ascending: true });
+    if (logErr) throw logErr;
+    ((logRows ?? []) as ApprovalLog[]).forEach((log) => {
+      if (!logsByApp[log.application_id]) {
+        logsByApp[log.application_id] = [];
+      }
+      logsByApp[log.application_id].push(log);
+    });
+  }
+
+  const unitsById: Record<string, Unit> = {};
+  units.forEach((u) => {
+    unitsById[u.id] = u;
+  });
+
+  const ranksById: Record<string, RankSnippet> = {};
+  ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
+    ranksById[r.id] = r;
+  });
+
+  const seatsById: Record<string, Seat> = {};
+  seats.forEach((s) => {
+    seatsById[s.id] = s;
+  });
+
+  const routingByUnitId: Record<string, RoutingMatrix> = {};
+  ((routingRes.data ?? []) as RoutingMatrix[]).forEach((rm) => {
+    routingByUnitId[rm.unit_id] = rm;
+  });
+
+  return {
+    applications,
+    applicantsById,
+    units,
+    unitsById,
+    ranksById,
+    seats,
+    seatsById,
+    routingByUnitId,
+    logsByApp,
+  };
+}
+
+export function MasterLeaveTrackerView() {
+  const { profile } = useAuth();
+  const { language } = useLanguage();
+  const toast = useToast();
+
+  const [data, setData] = useState<MasterLeaveData | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Filters
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [levelFilter, setLevelFilter] = useState<LevelFilter>('ALL');
+  const [seatFilter, setSeatFilter] = useState<string>('ALL');
+  const [unitFilter, setUnitFilter] = useState<string>('ALL');
+  const [kpiSlice, setKpiSlice] = useState<KpiSlice>('NONE');
+  const [displayLimit, setDisplayLimit] = useState(100);
+
+  // Journey Modal & Reminder state
+  const [journeyApp, setJourneyApp] = useState<LeaveApplication | null>(null);
+  const [remindingAppId, setRemindingAppId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const loadData = useCallback(async () => {
+    try {
+      const nextData = await fetchMasterLeaveData();
+      setData(nextData);
+      setNowMs(Date.now());
+    } catch (err) {
+      toast.error(
+        'Failed to load Master Leave Tracker',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchMasterLeaveData()
+      .then((nextData) => {
+        if (!cancelled) {
+          setData(nextData);
+          setNowMs(Date.now());
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          toast.error(
+            'Failed to load Master Leave Tracker',
+            err instanceof Error ? err.message : 'Please try again.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [toast]);
+
+  const summary = useMemo(() => {
+    const apps = data?.applications ?? [];
+    let totalPending = 0;
+    let pendingOver12h = 0;
+    let pendingOver24h = 0;
+    let departed = 0;
+    let overstay = 0;
+
+    for (const app of apps) {
+      if (app.status === 'PENDING') {
+        totalPending += 1;
+        const { exactHours } = getPendingMetrics(app.stage_received_at, nowMs);
+        if (exactHours > 24) {
+          pendingOver24h += 1;
+        } else if (exactHours > 12) {
+          pendingOver12h += 1;
+        }
+      } else if (app.status === 'DEPARTED') {
+        departed += 1;
+      } else if (app.status === 'OVERSTAY') {
+        overstay += 1;
+      }
+    }
+
+    return {
+      totalPending,
+      pendingOver12h,
+      pendingOver24h,
+      departed,
+      overstay,
+    };
+  }, [data, nowMs]);
+
+  const filteredApplications = useMemo(() => {
+    if (!data) return [];
+    const q = searchQuery.trim().toLowerCase();
+
+    return data.applications.filter((app) => {
+      if (kpiSlice === 'PENDING' && app.status !== 'PENDING') return false;
+      if (kpiSlice === 'PENDING_12H') {
+        if (app.status !== 'PENDING') return false;
+        const { exactHours } = getPendingMetrics(app.stage_received_at, nowMs);
+        if (exactHours <= 12 || exactHours > 24) return false;
+      }
+      if (kpiSlice === 'PENDING_24H') {
+        if (app.status !== 'PENDING') return false;
+        const { exactHours } = getPendingMetrics(app.stage_received_at, nowMs);
+        if (exactHours <= 24) return false;
+      }
+      if (kpiSlice === 'DEPARTED' && app.status !== 'DEPARTED') return false;
+      if (kpiSlice === 'OVERSTAY' && app.status !== 'OVERSTAY') return false;
+
+      if (statusFilter !== 'ALL' && app.status !== statusFilter) return false;
+      if (levelFilter !== 'ALL' && app.current_stage !== levelFilter) return false;
+      if (seatFilter !== 'ALL' && app.current_seat_id !== seatFilter) return false;
+      if (unitFilter !== 'ALL' && app.unit_id !== unitFilter) return false;
+
+      if (q) {
+        const applicant = data.applicantsById[app.applicant_id];
+        const unit = data.unitsById[app.unit_id];
+        const matchesSearch =
+          (applicant?.full_name ?? '').toLowerCase().includes(q) ||
+          (applicant?.pno_number ?? '').toLowerCase().includes(q) ||
+          (unit?.name_en ?? '').toLowerCase().includes(q) ||
+          app.reason.toLowerCase().includes(q);
+        if (!matchesSearch) return false;
+      }
+
+      return true;
+    });
+  }, [
+    data,
+    kpiSlice,
+    nowMs,
+    statusFilter,
+    levelFilter,
+    seatFilter,
+    unitFilter,
+    searchQuery,
+  ]);
+
+  async function handleRemindOfficer(app: LeaveApplication) {
+    if (!data) return;
+    const seat = app.current_seat_id ? data.seatsById[app.current_seat_id] : undefined;
+    if (!seat) {
+      toast.error(
+        'No seat assigned',
+        'Cannot send reminder because this application has no active seat.'
+      );
+      return;
+    }
+
+    const phone10 =
+      normalizeTenDigitIndianMobile(seat.current_officer_mobile) ||
+      normalizeTenDigitIndianMobile(seat.cug_number);
+
+    if (!phone10) {
+      toast.error(
+        'Officer mobile / CUG missing',
+        `Add a mobile or CUG number for ${seat.title_en} (${seat.seat_code}) in Authority Seats first.`
+      );
+      return;
+    }
+
+    const applicant = data.applicantsById[app.applicant_id];
+    const unit = data.unitsById[app.unit_id];
+    const metrics = getPendingMetrics(app.stage_received_at, nowMs);
+    const addressee = seat.current_officer_name
+      ? `${seat.current_officer_name} (${seat.title_en})`
+      : seat.title_en;
+
+    const message = [
+      `Ayodhya Police Leave Management — Official Reminder`,
+      `To: ${addressee}`,
+      `Applicant: ${applicant?.full_name || 'Personnel'} (PNO: ${applicant?.pno_number || 'N/A'})`,
+      `Unit/Thana: ${unit?.name_en || 'N/A'}`,
+      `Leave: ${app.leave_type} (${formatDisplayDate(app.start_date, 'en')} to ${formatDisplayDate(app.end_date, 'en')}, ${app.applied_days}d)`,
+      `Pending Duration: ${metrics.hours} hours at ${seat.title_en}`,
+      `Kindly review and take action on leave.ayodhyapolice.in.`,
+    ].join('\n');
+
+    const whatsappUrl = `https://wa.me/91${phone10}?text=${encodeURIComponent(message)}`;
+    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+
+    setRemindingAppId(app.id);
+    try {
+      const supabase = createClient();
+      const actorName = profile?.full_name || 'Super Admin';
+      const remarks = `WhatsApp reminder sent to ${addressee} (+91${phone10}) after ${metrics.hours}h pending.`;
+
+      const { data: insertedLog, error: logError } = await supabase
+        .from('approval_logs')
+        .insert({
+          application_id: app.id,
+          actor_seat_id: seat.id,
+          actor_name: actorName,
+          action: 'REMINDER_SENT',
+          days_recommended: null,
+          remarks,
+        })
+        .select('*')
+        .single();
+
+      if (logError) throw logError;
+
+      if (insertedLog) {
+        const savedLog = insertedLog as ApprovalLog;
+        setData((prev) => {
+          if (!prev) return prev;
+          const prevLogs = prev.logsByApp[app.id] ?? [];
+          return {
+            ...prev,
+            logsByApp: {
+              ...prev.logsByApp,
+              [app.id]: [...prevLogs, savedLog],
+            },
+          };
+        });
+      }
+
+      toast.success(
+        'WhatsApp reminder opened & logged',
+        `Recorded REMINDER_SENT follow-up for ${seat.title_en}.`
+      );
+    } catch (err) {
+      toast.error(
+        'WhatsApp opened, but audit log failed',
+        err instanceof Error
+          ? `${err.message} (Run supabase/migration_protect_super_admin.sql in Supabase SQL Editor if REMINDER_SENT constraint is missing.)`
+          : 'Unable to save REMINDER_SENT log.'
+      );
+    } finally {
+      setRemindingAppId(null);
+    }
+  }
+
+  function handleResetFilters() {
+    setSearchQuery('');
+    setStatusFilter('ALL');
+    setLevelFilter('ALL');
+    setSeatFilter('ALL');
+    setUnitFilter('ALL');
+    setKpiSlice('NONE');
+    setDisplayLimit(100);
+  }
+
+  const hasActiveFilters =
+    searchQuery.trim() !== '' ||
+    statusFilter !== 'ALL' ||
+    levelFilter !== 'ALL' ||
+    seatFilter !== 'ALL' ||
+    unitFilter !== 'ALL' ||
+    kpiSlice !== 'NONE';
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6">
+      {/* Header */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
+            <ListChecks className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
+              {language === 'hi'
+                ? 'मास्टर अवकाश ट्रैकर'
+                : 'Master Leave Control Room'}
+            </h1>
+            <p className="text-xs text-slate-500">
+              {language === 'hi'
+                ? 'सभी थानों एवं शाखाओं के प्रत्येक अवकाश आवेदन की लाइव निगरानी एवं अनुवर्ती कार्यवाही'
+                : 'Real-time visibility across every leave application, holding seat, SLA breach, and officer follow-up'}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setIsRefreshing(true);
+            void loadData();
+          }}
+          disabled={isLoading || isRefreshing}
+          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+          <span>{language === 'hi' ? 'ताज़ा करें' : 'Refresh Live Status'}</span>
+        </button>
+      </div>
+
+      {/* Top Summary Strip */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <button
+          type="button"
+          onClick={() =>
+            setKpiSlice((prev) => (prev === 'PENDING' ? 'NONE' : 'PENDING'))
+          }
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            kpiSlice === 'PENDING'
+              ? 'border-[#0F2744] bg-[#0F2744]/5 ring-2 ring-[#0F2744]/15'
+              : 'border-slate-200 bg-white hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Total Pending
+            </span>
+            <Clock className="h-4 w-4 text-amber-600" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-slate-900">
+            {summary.totalPending}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">Awaiting seat action</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            setKpiSlice((prev) => (prev === 'PENDING_12H' ? 'NONE' : 'PENDING_12H'))
+          }
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            kpiSlice === 'PENDING_12H'
+              ? 'border-amber-500 bg-amber-50 ring-2 ring-amber-500/20'
+              : 'border-amber-200 bg-amber-50/40 hover:border-amber-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-800">
+              Pending &gt; 12 Hours
+            </span>
+            <BellRing className="h-4 w-4 text-amber-600" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-amber-900">
+            {summary.pendingOver12h}
+          </p>
+          <p className="mt-0.5 text-[11px] text-amber-700">Warning (12h – 24h)</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            setKpiSlice((prev) => (prev === 'PENDING_24H' ? 'NONE' : 'PENDING_24H'))
+          }
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            kpiSlice === 'PENDING_24H'
+              ? 'border-red-500 bg-red-50 ring-2 ring-red-500/20'
+              : 'border-red-200 bg-red-50/40 hover:border-red-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-red-800">
+              Pending &gt; 24 Hours
+            </span>
+            <AlertTriangle className="h-4 w-4 text-red-600" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-red-700">
+            {summary.pendingOver24h}
+          </p>
+          <p className="mt-0.5 text-[11px] text-red-600">Critical / Overdue</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            setKpiSlice((prev) => (prev === 'DEPARTED' ? 'NONE' : 'DEPARTED'))
+          }
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            kpiSlice === 'DEPARTED'
+              ? 'border-sky-500 bg-sky-50 ring-2 ring-sky-500/20'
+              : 'border-slate-200 bg-white hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Currently On Leave
+            </span>
+            <PlaneTakeoff className="h-4 w-4 text-sky-600" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-sky-700">
+            {summary.departed}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">GD Departed</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            setKpiSlice((prev) => (prev === 'OVERSTAY' ? 'NONE' : 'OVERSTAY'))
+          }
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            kpiSlice === 'OVERSTAY'
+              ? 'border-rose-500 bg-rose-50 ring-2 ring-rose-500/20'
+              : summary.overstay > 0
+                ? 'border-rose-200 bg-rose-50/50 hover:border-rose-300'
+                : 'border-slate-200 bg-white hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-rose-700">
+              Overstay
+            </span>
+            <ShieldAlert className="h-4 w-4 text-rose-600" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-rose-700">
+            {summary.overstay}
+          </p>
+          <p className="mt-0.5 text-[11px] text-rose-600">Past return deadline</p>
+        </button>
+      </div>
+
+      {/* Filters Bar */}
+      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setDisplayLimit(100);
+              }}
+              placeholder="Search PNO, Name, Unit, Reason..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <select
+            aria-label="Filter by Status"
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as StatusFilter);
+              setKpiSlice('NONE');
+              setDisplayLimit(100);
+            }}
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+          >
+            <option value="ALL">All Statuses</option>
+            <option value="PENDING">PENDING</option>
+            <option value="APPROVED">APPROVED</option>
+            <option value="DEPARTED">DEPARTED</option>
+            <option value="OVERSTAY">OVERSTAY</option>
+            <option value="RETURNED">RETURNED</option>
+            <option value="EXPIRED">EXPIRED</option>
+            <option value="REJECTED">REJECTED</option>
+          </select>
+
+          <select
+            aria-label="Filter by Pending At Level"
+            value={levelFilter}
+            onChange={(e) => {
+              const val = e.target.value;
+              setLevelFilter(val === 'ALL' ? 'ALL' : (Number(val) as AuthorityLevel));
+              setDisplayLimit(100);
+            }}
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+          >
+            <option value="ALL">All Authority Levels</option>
+            <option value={1}>Level 1: SHO / Incharge</option>
+            <option value={2}>Level 2: CO</option>
+            <option value={3}>Level 3: Addl. SP</option>
+            <option value={4}>Level 4: SSP</option>
+          </select>
+
+          <select
+            aria-label="Filter by Specific Authority Seat"
+            value={seatFilter}
+            onChange={(e) => {
+              setSeatFilter(e.target.value);
+              setDisplayLimit(100);
+            }}
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+          >
+            <option value="ALL">All Authority Seats</option>
+            {(data?.seats ?? []).map((seat) => (
+              <option key={seat.id} value={seat.id}>
+                L{seat.authority_level} · {seat.title_en} ({seat.seat_code})
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by Unit or Thana"
+            value={unitFilter}
+            onChange={(e) => {
+              setUnitFilter(e.target.value);
+              setDisplayLimit(100);
+            }}
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+          >
+            <option value="ALL">All Units / Thanas</option>
+            {(data?.units ?? []).map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name_en} ({u.unit_type})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+          <span>
+            Showing{' '}
+            <strong className="text-slate-800">
+              {Math.min(displayLimit, filteredApplications.length)}
+            </strong>{' '}
+            of{' '}
+            <strong className="text-slate-800">
+              {filteredApplications.length}
+            </strong>{' '}
+            matching applications (Total: {data?.applications.length ?? 0})
+          </span>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              Reset Filters
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Master Leave Applications Table */}
+      {isLoading ? (
+        <TableSkeleton rows={8} columns={4} />
+      ) : filteredApplications.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
+          <ListChecks className="mx-auto h-8 w-8 text-slate-400" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            No Leave Applications Match Filters
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Try clearing filters or refreshing to view live unit activity.
+          </p>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+              <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-4 py-3.5">Applicant</th>
+                  <th className="px-4 py-3.5">Leave Details</th>
+                  <th className="px-4 py-3.5">Currently Pending At / Status</th>
+                  <th className="px-4 py-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredApplications.slice(0, displayLimit).map((app) => {
+                  const applicant = data?.applicantsById[app.applicant_id];
+                  const rank = applicant?.rank_id
+                    ? data?.ranksById[applicant.rank_id]
+                    : undefined;
+                  const unit = data?.unitsById[app.unit_id];
+                  const seat = app.current_seat_id
+                    ? data?.seatsById[app.current_seat_id]
+                    : undefined;
+                  const logs = data?.logsByApp[app.id] ?? [];
+                  const reminderCount = logs.filter(
+                    (l) => l.action === 'REMINDER_SENT'
+                  ).length;
+
+                  const isPending = app.status === 'PENDING';
+                  const pendingMetrics = isPending
+                    ? getPendingMetrics(app.stage_received_at, nowMs)
+                    : null;
+                  const seatPhone =
+                    seat?.current_officer_mobile || seat?.cug_number || null;
+
+                  return (
+                    <tr
+                      key={app.id}
+                      className={`align-top transition-colors hover:bg-slate-50/70 ${
+                        isPending && pendingMetrics && pendingMetrics.exactHours > 24
+                          ? 'bg-red-50/25'
+                          : app.status === 'OVERSTAY'
+                            ? 'bg-rose-50/25'
+                            : ''
+                      }`}
+                    >
+                      {/* Applicant */}
+                      <td className="px-4 py-3.5">
+                        <p className="text-sm font-semibold text-slate-900">
+                          {applicant?.full_name || 'Unknown Personnel'}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                            PNO: {applicant?.pno_number || '—'}
+                          </span>
+                          {rank && (
+                            <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700">
+                              {rank.code}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-[11px] font-medium text-slate-600">
+                          {unit ? unit.name_en : '—'}
+                        </p>
+                      </td>
+
+                      {/* Leave Details */}
+                      <td className="max-w-xs px-4 py-3.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded border border-[#0F2744]/20 bg-[#0F2744]/5 px-2 py-0.5 font-bold text-[#0F2744]">
+                            {app.leave_type}
+                          </span>
+                          <span className="font-medium text-slate-800">
+                            {formatDisplayDate(app.start_date, language)} –{' '}
+                            {formatDisplayDate(app.end_date, language)}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-600">
+                          Applied: <strong>{app.applied_days}d</strong>
+                          <span className="mx-1.5 text-slate-300">|</span>
+                          Rec / App:{' '}
+                          <strong className="text-slate-900">
+                            {app.current_recommended_days}d
+                          </strong>
+                        </p>
+                        <p
+                          className="mt-1 line-clamp-2 text-[11px] text-slate-600"
+                          title={app.reason}
+                        >
+                          {app.reason}
+                        </p>
+                      </td>
+
+                      {/* Currently Pending At */}
+                      <td className="px-4 py-3.5">
+                        {isPending ? (
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${
+                                  pendingMetrics?.badgeClass ??
+                                  'border-slate-200 bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                <Clock className="h-3 w-3" />
+                                <span>{pendingMetrics?.badgeText}</span>
+                              </span>
+                              <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                {LEVEL_SHORT_LABELS[app.current_stage]}
+                              </span>
+                            </div>
+
+                            {seat ? (
+                              <div>
+                                <p className="font-semibold text-slate-900">
+                                  {seat.title_en}
+                                </p>
+                                <p className="text-[11px] text-slate-600">
+                                  {seat.current_officer_name || 'Officer Vacant / Unassigned'}
+                                  {seatPhone && (
+                                    <span className="ml-1.5 font-mono text-slate-500">
+                                      · {seatPhone}
+                                    </span>
+                                  )}
+                                </p>
+                              </div>
+                            ) : (
+                              <p className="text-[11px] text-slate-500">
+                                Seat unassigned
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="space-y-1">
+                            <span
+                              className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                                STATUS_BADGE_STYLES[app.status]
+                              }`}
+                            >
+                              {app.status}
+                            </span>
+                            {(app.approved_by_seat_title || seat) && (
+                              <p className="text-[11px] text-slate-600">
+                                {app.approved_by_seat_title || seat?.title_en}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Actions */}
+                      <td className="px-4 py-3.5 text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setJourneyApp(app)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                          >
+                            <Eye className="h-3.5 w-3.5 text-[#0F2744]" />
+                            <span>View Journey</span>
+                          </button>
+
+                          {isPending && (
+                            <button
+                              type="button"
+                              disabled={remindingAppId === app.id}
+                              onClick={() => handleRemindOfficer(app)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-60"
+                            >
+                              {remindingAppId === app.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <MessageCircle className="h-3.5 w-3.5" />
+                              )}
+                              <span>
+                                Remind Officer
+                                {reminderCount > 0 ? ` (${reminderCount})` : ''}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {filteredApplications.length > displayLimit && (
+            <div className="flex items-center justify-center border-t border-slate-200 bg-slate-50/70 px-4 py-3">
+              <button
+                type="button"
+                onClick={() => setDisplayLimit((prev) => prev + 100)}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Load More ({filteredApplications.length - displayLimit} remaining)
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Journey & Approval Logs Modal */}
+      <Modal
+        open={Boolean(journeyApp)}
+        onClose={() => setJourneyApp(null)}
+        title="Application Journey & Follow-Up Log"
+        subtitle={
+          journeyApp
+            ? `Ref #${journeyApp.id.slice(0, 8).toUpperCase()} · Submitted ${formatTimestampIst(journeyApp.created_at, language)}`
+            : undefined
+        }
+        maxWidthClass="max-w-3xl"
+      >
+        {journeyApp && data && (
+          <div className="space-y-5">
+            {(() => {
+              const applicant = data.applicantsById[journeyApp.applicant_id];
+              const rank = applicant?.rank_id
+                ? data.ranksById[applicant.rank_id]
+                : null;
+              const unit = data.unitsById[journeyApp.unit_id] ?? null;
+              const routing = data.routingByUnitId[journeyApp.unit_id] ?? null;
+              const logs = data.logsByApp[journeyApp.id] ?? [];
+
+              return (
+                <>
+                  <LeaveMotionCard
+                    application={journeyApp}
+                    applicantName={applicant?.full_name || 'Personnel'}
+                    pnoNumber={applicant?.pno_number}
+                    rank={rank}
+                    unit={unit}
+                    routing={routing}
+                    seatsById={data.seatsById}
+                    logs={logs}
+                    nowMs={nowMs}
+                    language={language}
+                  />
+
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600">
+                      <UserCheck className="h-3.5 w-3.5 text-[#0F2744]" />
+                      <span>Complete Approval & Reminder Audit Trail</span>
+                    </h3>
+
+                    {logs.length === 0 ? (
+                      <p className="mt-3 text-xs text-slate-500">
+                        No seat actions or reminders logged yet. Currently waiting at{' '}
+                        <strong>
+                          {journeyApp.current_seat_id
+                            ? data.seatsById[journeyApp.current_seat_id]?.title_en ||
+                              'Assigned Seat'
+                            : 'Assigned Seat'}
+                        </strong>
+                        .
+                      </p>
+                    ) : (
+                      <ol className="mt-3 space-y-2.5">
+                        {logs.map((log) => {
+                          const actorSeat = log.actor_seat_id
+                            ? data.seatsById[log.actor_seat_id]
+                            : undefined;
+                          return (
+                            <li
+                              key={log.id}
+                              className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span
+                                    className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                      ACTION_BADGE_STYLES[log.action]
+                                    }`}
+                                  >
+                                    {log.action}
+                                  </span>
+                                  <span className="font-semibold text-slate-900">
+                                    {log.actor_name}
+                                  </span>
+                                  {actorSeat && (
+                                    <span className="text-slate-500">
+                                      ({actorSeat.title_en})
+                                    </span>
+                                  )}
+                                  {log.days_recommended !== null && (
+                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
+                                      {log.days_recommended}d
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[11px] text-slate-500">
+                                  {formatTimestampIst(log.created_at, language)}
+                                </span>
+                              </div>
+                              {log.remarks && (
+                                <p className="mt-1.5 text-slate-600">{log.remarks}</p>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

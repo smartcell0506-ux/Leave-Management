@@ -11,6 +11,7 @@ import {
   GitBranch,
   History,
   LayoutDashboard,
+  ListChecks,
   Scale,
   ShieldCheck,
   Users,
@@ -26,6 +27,8 @@ export function NavIcon({ name, className = 'h-4 w-4' }: NavIconProps) {
   switch (name) {
     case 'layout-dashboard':
       return <LayoutDashboard className={className} />;
+    case 'list-checks':
+      return <ListChecks className={className} />;
     case 'building-2':
       return <Building2 className={className} />;
     case 'shield-check':

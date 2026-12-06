@@ -5,6 +5,7 @@ import {
   AlertCircle,
   ArrowRightLeft,
   CheckCircle2,
+  ClipboardList,
   Download,
   Edit2,
   Eye,
@@ -12,6 +13,7 @@ import {
   FileSpreadsheet,
   KeyRound,
   Loader2,
+  Lock,
   Plus,
   Search,
   ShieldCheck,
@@ -25,6 +27,7 @@ import * as XLSX from 'xlsx';
 import { createClient } from '@/lib/supabase/client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import { PersonnelLeaveProfileDrawer } from '@/components/admin/PersonnelLeaveProfileDrawer';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import type {
@@ -233,6 +236,10 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
   const [transferSeatId, setTransferSeatId] = useState('');
   const [isTransferring, setIsTransferring] = useState(false);
 
+  // Personnel Leave Profile Drawer state
+  const [leaveProfileTarget, setLeaveProfileTarget] =
+    useState<ProfileWithDetails | null>(null);
+
   const loadData = useCallback(async () => {
     try {
       const data = await fetchPersonnelDirectory();
@@ -358,6 +365,18 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
     setIsSaving(true);
     try {
       if (editingProfile) {
+        if (
+          editingProfile.role === 'SUPER_ADMIN' &&
+          (role !== 'SUPER_ADMIN' || !isActive)
+        ) {
+          toast.error(
+            'Protected account',
+            'SUPER_ADMIN account cannot be deactivated or demoted.'
+          );
+          setIsSaving(false);
+          return;
+        }
+
         const supabase = createClient();
         const nextSeatId = role === 'AUTHORITY' && seatId ? seatId : null;
 
@@ -501,6 +520,14 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
   }
 
   async function handleToggleActive(profile: ProfileWithDetails) {
+    if (profile.role === 'SUPER_ADMIN') {
+      toast.error(
+        'Protected account',
+        'SUPER_ADMIN account cannot be deactivated.'
+      );
+      return;
+    }
+
     setTogglingId(profile.id);
     try {
       const supabase = createClient();
@@ -1146,140 +1173,192 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredProfiles.slice(0, displayLimit).map((p) => (
-                  <tr key={p.id} className="transition-colors hover:bg-slate-50/70">
-                    <td className="px-4 py-3.5 font-mono text-xs font-semibold text-slate-800">
-                      {p.pno_number}
-                    </td>
-                    <td className="px-4 py-3.5 font-medium text-slate-900">
-                      {p.full_name}
-                    </td>
-                    <td className="px-4 py-3.5 font-mono text-xs text-slate-600">
-                      {p.cug_number ? (
-                        <span className="inline-flex items-center gap-1.5">
-                          <span>{p.cug_number}</span>
-                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                            CUG
-                          </span>
-                        </span>
-                      ) : (
-                        p.mobile || '—'
-                      )}
-                    </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-700">
-                      {p.rank ? `${p.rank.name_en} (${p.rank.code})` : '—'}
-                    </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-700">
-                      {p.unit ? p.unit.name_en : '—'}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="flex flex-col items-start gap-1">
-                        <span
-                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
-                            ROLE_BADGE_STYLES[p.role]
-                          }`}
+                {filteredProfiles.slice(0, displayLimit).map((p) => {
+                  const isSuperAdminAccount = p.role === 'SUPER_ADMIN';
+                  return (
+                    <tr key={p.id} className="transition-colors hover:bg-slate-50/70">
+                      <td className="px-4 py-3.5 font-mono text-xs font-semibold text-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => setLeaveProfileTarget(p)}
+                          title="View Personnel Leave Profile"
+                          className="rounded px-1 py-0.5 text-left text-[#0F2744] underline-offset-2 hover:bg-slate-100 hover:underline"
                         >
-                          {p.role}
-                        </span>
-                        {p.role === 'AUTHORITY' && p.seat && (
-                          <span className="font-mono text-[11px] text-slate-500">
-                            {p.seat.seat_code}
+                          {p.pno_number}
+                        </button>
+                      </td>
+                      <td className="px-4 py-3.5 font-medium text-slate-900">
+                        <button
+                          type="button"
+                          onClick={() => setLeaveProfileTarget(p)}
+                          title="View Personnel Leave Profile"
+                          className="text-left font-medium text-slate-900 underline-offset-2 hover:text-[#0F2744] hover:underline"
+                        >
+                          {p.full_name}
+                        </button>
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-xs text-slate-600">
+                        {p.cug_number ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span>{p.cug_number}</span>
+                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                              CUG
+                            </span>
                           </span>
+                        ) : (
+                          p.mobile || '—'
                         )}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <button
-                        type="button"
-                        disabled={togglingId === p.id}
-                        onClick={() => handleToggleActive(p)}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors ${
-                          p.is_active
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                            : 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200'
-                        }`}
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            p.is_active ? 'bg-emerald-500' : 'bg-slate-400'
-                          }`}
-                        />
-                        <span>
-                          {p.is_active
-                            ? language === 'hi'
-                              ? 'सक्रिय'
-                              : 'Active'
-                            : language === 'hi'
-                              ? 'निष्क्रिय'
-                              : 'Inactive'}
-                        </span>
-                      </button>
-                    </td>
-                    <td className="px-4 py-3.5 text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openTransferModal(p)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-800 transition-colors hover:bg-sky-100"
-                        >
-                          <ArrowRightLeft className="h-3.5 w-3.5" />
-                          <span>
-                            {language === 'hi' ? 'यूनिट बदलें' : 'Transfer Unit'}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-700">
+                        {p.rank ? `${p.rank.name_en} (${p.rank.code})` : '—'}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-700">
+                        {p.unit ? p.unit.name_en : '—'}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex flex-col items-start gap-1">
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                              ROLE_BADGE_STYLES[p.role]
+                            }`}
+                          >
+                            {p.role}
                           </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(p)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
-                        >
-                          <Edit2 className="h-3.5 w-3.5" />
-                          <span>{language === 'hi' ? 'संपादित करें' : 'Edit'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!canCreateAuthUsers}
-                          onClick={() => openResetPasswordModal(p)}
-                          title={
-                            canCreateAuthUsers
-                              ? 'Reset user password'
-                              : 'Requires SUPABASE_SERVICE_ROLE_KEY'
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          <KeyRound className="h-3.5 w-3.5" />
-                          <span>
-                            {language === 'hi' ? 'पासवर्ड रीसेट' : 'Reset Password'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={togglingId === p.id}
-                          onClick={() => handleToggleActive(p)}
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
-                            p.is_active
-                              ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
-                              : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                          }`}
-                        >
-                          {p.is_active ? (
-                            <UserX className="h-3.5 w-3.5" />
-                          ) : (
-                            <UserCheck className="h-3.5 w-3.5" />
+                          {isSuperAdminAccount && (
+                            <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              <Lock className="h-2.5 w-2.5" />
+                              <span>Protected</span>
+                            </span>
                           )}
-                          <span>
-                            {p.is_active
-                              ? language === 'hi'
-                                ? 'निष्क्रिय करें'
-                                : 'Deactivate'
-                              : language === 'hi'
-                                ? 'सक्रिय करें'
-                                : 'Activate'}
+                          {p.role === 'AUTHORITY' && p.seat && (
+                            <span className="font-mono text-[11px] text-slate-500">
+                              {p.seat.seat_code}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        {isSuperAdminAccount ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            <span>
+                              {language === 'hi' ? 'सुरक्षित (सक्रिय)' : 'Protected'}
+                            </span>
                           </span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={togglingId === p.id}
+                            onClick={() => handleToggleActive(p)}
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors ${
+                              p.is_active
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                : 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                p.is_active ? 'bg-emerald-500' : 'bg-slate-400'
+                              }`}
+                            />
+                            <span>
+                              {p.is_active
+                                ? language === 'hi'
+                                  ? 'सक्रिय'
+                                  : 'Active'
+                                : language === 'hi'
+                                  ? 'निष्क्रिय'
+                                  : 'Inactive'}
+                            </span>
+                          </button>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setLeaveProfileTarget(p)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-800 transition-colors hover:bg-indigo-100"
+                          >
+                            <ClipboardList className="h-3.5 w-3.5" />
+                            <span>
+                              {language === 'hi' ? 'अवकाश प्रोफ़ाइल' : 'Leave Profile'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openTransferModal(p)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-800 transition-colors hover:bg-sky-100"
+                          >
+                            <ArrowRightLeft className="h-3.5 w-3.5" />
+                            <span>
+                              {language === 'hi' ? 'यूनिट बदलें' : 'Transfer Unit'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(p)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" />
+                            <span>{language === 'hi' ? 'संपादित करें' : 'Edit'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canCreateAuthUsers}
+                            onClick={() => openResetPasswordModal(p)}
+                            title={
+                              canCreateAuthUsers
+                                ? 'Reset user password'
+                                : 'Requires SUPABASE_SERVICE_ROLE_KEY'
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                            <span>
+                              {language === 'hi' ? 'पासवर्ड रीसेट' : 'Reset Password'}
+                            </span>
+                          </button>
+                          {isSuperAdminAccount ? (
+                            <span
+                              title="Protected: SUPER_ADMIN account cannot be deactivated or deleted."
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800"
+                            >
+                              <Lock className="h-3.5 w-3.5" />
+                              <span>Protected</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={togglingId === p.id}
+                              onClick={() => handleToggleActive(p)}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                                p.is_active
+                                  ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                                  : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                              }`}
+                            >
+                              {p.is_active ? (
+                                <UserX className="h-3.5 w-3.5" />
+                              ) : (
+                                <UserCheck className="h-3.5 w-3.5" />
+                              )}
+                              <span>
+                                {p.is_active
+                                  ? language === 'hi'
+                                    ? 'निष्क्रिय करें'
+                                    : 'Deactivate'
+                                  : language === 'hi'
+                                    ? 'सक्रिय करें'
+                                    : 'Activate'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1542,6 +1621,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
               </label>
               <select
                 value={role}
+                disabled={editingProfile?.role === 'SUPER_ADMIN'}
                 onChange={(e) => {
                   const nextRole = e.target.value as UserRole;
                   setRole(nextRole);
@@ -1549,7 +1629,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                     setSeatId('');
                   }
                 }}
-                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
               >
                 {ROLE_OPTIONS.map((r) => (
                   <option key={r} value={r}>
@@ -1557,6 +1637,12 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                   </option>
                 ))}
               </select>
+              {editingProfile?.role === 'SUPER_ADMIN' && (
+                <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-700">
+                  <Lock className="h-3 w-3" />
+                  <span>Protected: SUPER_ADMIN role cannot be demoted.</span>
+                </p>
+              )}
             </div>
           </div>
 
@@ -1585,14 +1671,17 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
             <div>
               <p className="text-sm font-medium text-slate-900">Account Active</p>
               <p className="text-xs text-slate-500">
-                Inactive accounts cannot sign in to the portal
+                {editingProfile?.role === 'SUPER_ADMIN'
+                  ? 'Protected: SUPER_ADMIN account cannot be deactivated'
+                  : 'Inactive accounts cannot sign in to the portal'}
               </p>
             </div>
             <input
               type="checkbox"
-              checked={isActive}
+              checked={editingProfile?.role === 'SUPER_ADMIN' ? true : isActive}
+              disabled={editingProfile?.role === 'SUPER_ADMIN'}
               onChange={(e) => setIsActive(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-[#0F2744]"
+              className="h-4 w-4 rounded border-slate-300 text-[#0F2744] disabled:cursor-not-allowed disabled:opacity-60"
             />
           </div>
 
@@ -2205,6 +2294,16 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           </div>
         </form>
       </Modal>
+
+      {/* Personnel Leave Profile Slide-Over Drawer */}
+      {leaveProfileTarget && (
+        <PersonnelLeaveProfileDrawer
+          key={leaveProfileTarget.id}
+          profile={leaveProfileTarget}
+          seats={seats}
+          onClose={() => setLeaveProfileTarget(null)}
+        />
+      )}
     </div>
   );
 }

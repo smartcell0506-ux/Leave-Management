@@ -11,6 +11,7 @@ import {
 import { createClient } from '@/lib/supabase/client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { formatDisplayDate, formatTimestampIst, getTodayIstYmd } from '@/lib/leave-schedule';
 import type {
@@ -434,13 +435,19 @@ export function HobRegisterView() {
       ) : (
         <div className="print-hob-register-root overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
           {/* Print-only Header */}
-          <div className="hidden border-b border-slate-300 px-4 py-3 text-center print:block">
-            <p className="text-base font-bold text-[#0F2744]">
-              उत्तर प्रदेश पुलिस — अयोध्या पुलिस (HOB / उपार्जित अवकाश रजिस्टर)
-            </p>
-            <p className="text-xs text-slate-600">
-              Official Earned Leave (EL) Register · Total Records: {filteredRows.length}
-            </p>
+          <div className="hidden items-center justify-center gap-3 border-b border-slate-300 px-4 py-3 text-center print:flex">
+            <EmblemPlaceholder
+              size="md"
+              label="Uttar Pradesh Police — Ayodhya Police Emblem"
+            />
+            <div className="text-left">
+              <p className="text-base font-bold text-[#0F2744]">
+                उत्तर प्रदेश पुलिस — अयोध्या पुलिस (HOB / उपार्जित अवकाश रजिस्टर)
+              </p>
+              <p className="text-xs text-slate-600">
+                Official Earned Leave (EL) Register · Total Records: {filteredRows.length}
+              </p>
+            </div>
           </div>
 
           <div className="overflow-x-auto">

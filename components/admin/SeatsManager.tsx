@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
+  Building2,
   Check,
+  ChevronDown,
   Edit2,
   Loader2,
   Plus,
@@ -60,20 +62,88 @@ function normalizeOfficerRow(row: Record<string, unknown>): OfficerOption {
   };
 }
 
+const UNIT_TYPE_LABELS: Record<Unit['unit_type'], string> = {
+  THANA: 'Thana',
+  OFFICE: 'Office / Branch',
+  SSP_OFFICE: 'SSP Office',
+};
+
+const UNIT_TYPE_ORDER: Unit['unit_type'][] = ['THANA', 'OFFICE', 'SSP_OFFICE'];
+
+function buildSeatAutoFill(
+  unit: Unit,
+  level: AuthorityLevel
+): { seatCode: string; titleEn: string; titleHi: string } {
+  const slug = unit.name_en
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+
+  if (level === 1) {
+    if (unit.unit_type === 'THANA') {
+      return {
+        seatCode: `SHO_${slug}`,
+        titleEn: `SHO ${unit.name_en}`,
+        titleHi: `थानाध्यक्ष ${unit.name_hi}`,
+      };
+    }
+    return {
+      seatCode: `INCHARGE_${slug}`,
+      titleEn: `Incharge ${unit.name_en}`,
+      titleHi: `प्रभारी ${unit.name_hi}`,
+    };
+  }
+
+  if (level === 2) {
+    return {
+      seatCode: `CO_${slug}`,
+      titleEn: `CO ${unit.name_en}`,
+      titleHi: `क्षेत्राधिकारी ${unit.name_hi}`,
+    };
+  }
+
+  if (level === 3) {
+    return {
+      seatCode: `ASP_${slug}`,
+      titleEn: `Addl. SP ${unit.name_en}`,
+      titleHi: `अपर पुलिस अधीक्षक ${unit.name_hi}`,
+    };
+  }
+
+  return {
+    seatCode: `SSP_${slug}`,
+    titleEn: `SSP ${unit.name_en}`,
+    titleHi: `वरिष्ठ पुलिस अधीक्षक ${unit.name_hi}`,
+  };
+}
+
 async function fetchSeatsAndOfficers(): Promise<{
   seats: Seat[];
   officers: OfficerOption[];
+  units: Unit[];
 }> {
   const supabase = createClient();
-  const seatsRes = await supabase
-    .from('seats')
-    .select('*')
-    .order('authority_level', { ascending: true })
-    .order('seat_code', { ascending: true })
-    .range(0, 999);
+  const [seatsRes, unitsRes] = await Promise.all([
+    supabase
+      .from('seats')
+      .select('*')
+      .order('authority_level', { ascending: true })
+      .order('seat_code', { ascending: true })
+      .range(0, 999),
+    supabase
+      .from('units')
+      .select('*')
+      .eq('is_active', true)
+      .order('unit_type', { ascending: true })
+      .order('name_en', { ascending: true })
+      .range(0, 999),
+  ]);
 
   if (seatsRes.error) throw seatsRes.error;
+  if (unitsRes.error) throw unitsRes.error;
   const seats = (seatsRes.data ?? []) as Seat[];
+  const units = (unitsRes.data ?? []) as Unit[];
 
   const linkedIds = Array.from(
     new Set(seats.map((s) => s.user_id).filter((id): id is string => Boolean(id)))
@@ -119,6 +189,7 @@ async function fetchSeatsAndOfficers(): Promise<{
   return {
     seats,
     officers: Array.from(byId.values()),
+    units,
   };
 }
 
@@ -153,11 +224,196 @@ async function searchActivePersonnel(query: string): Promise<OfficerOption[]> {
   );
 }
 
+interface OfficerSearchComboboxProps {
+  active: boolean;
+  label: string;
+  selectedUserId: string;
+  selectedOfficer: OfficerOption | null;
+  fallbackName?: string;
+  unlinkLabel?: string;
+  helperText?: string;
+  defaultDropdownOpen?: boolean;
+  onSelect: (officer: OfficerOption) => void;
+  onClear: () => void;
+  onSearchError: (message: string) => void;
+}
+
+function OfficerSearchCombobox({
+  active,
+  label,
+  selectedUserId,
+  selectedOfficer,
+  fallbackName,
+  unlinkLabel = 'Clear',
+  helperText,
+  defaultDropdownOpen = false,
+  onSelect,
+  onClear,
+  onSearchError,
+}: OfficerSearchComboboxProps) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [results, setResults] = useState<OfficerOption[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [isOpen, setIsOpen] = useState(defaultDropdownOpen);
+
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setIsSearching(true);
+      searchActivePersonnel(searchQuery)
+        .then((rows) => {
+          if (!cancelled) setResults(rows);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setResults([]);
+            onSearchError(
+              err instanceof Error ? err.message : 'Unable to search personnel.'
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setIsSearching(false);
+        });
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [active, searchQuery, onSearchError]);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+          {label}
+        </label>
+        {(selectedUserId || fallbackName) && (
+          <button
+            type="button"
+            onClick={() => {
+              onClear();
+              setIsOpen(false);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+          >
+            <UserMinus className="h-3.5 w-3.5" />
+            <span>{unlinkLabel}</span>
+          </button>
+        )}
+      </div>
+
+      {selectedUserId && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs">
+          <div className="min-w-0">
+            <p className="font-semibold text-emerald-950">
+              {selectedOfficer?.full_name || fallbackName || 'Linked Officer'}
+            </p>
+            <p className="truncate text-[11px] text-emerald-800">
+              {selectedOfficer
+                ? `PNO: ${selectedOfficer.pno_number}${
+                    selectedOfficer.rank ? ` · ${selectedOfficer.rank.name_en}` : ''
+                  }${selectedOfficer.unit ? ` · ${selectedOfficer.unit.name_en}` : ''}`
+                : `User ID linked (${selectedUserId.slice(0, 8)}...)`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onClear();
+              setIsOpen(false);
+            }}
+            aria-label="Clear selected officer"
+            className="rounded-md p-1 text-emerald-700 hover:bg-emerald-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <input
+          type="text"
+          value={searchQuery}
+          onFocus={() => setIsOpen(true)}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            setIsOpen(true);
+          }}
+          placeholder="Search by PNO Number, Officer Name, or Mobile..."
+          className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-9 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:outline-none"
+        />
+        {isSearching && (
+          <Loader2 className="absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 animate-spin text-slate-400" />
+        )}
+      </div>
+
+      {isOpen && (
+        <div className="max-h-52 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+          {isSearching && results.length === 0 ? (
+            <p className="px-3.5 py-3 text-xs text-slate-500">
+              Searching personnel directory...
+            </p>
+          ) : results.length === 0 ? (
+            <p className="px-3.5 py-3 text-xs text-slate-500">
+              No active personnel matched your search.
+            </p>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {results.map((off) => {
+                const isSelected = selectedUserId === off.id;
+                const rankLabel = off.rank ? off.rank.name_en : null;
+                const unitLabel = off.unit ? off.unit.name_en : null;
+                return (
+                  <li key={off.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelect(off);
+                        setIsOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs transition-colors hover:bg-slate-50 ${
+                        isSelected ? 'bg-[#0F2744]/5' : ''
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-slate-900">
+                          {off.full_name}
+                          {off.pno_number && (
+                            <span className="ml-1.5 font-mono text-[11px] font-medium text-slate-600">
+                              · PNO: {off.pno_number}
+                            </span>
+                          )}
+                        </p>
+                        <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                          {[rankLabel, unitLabel, off.mobile].filter(Boolean).join(' · ') ||
+                            off.role}
+                        </p>
+                      </div>
+                      {isSelected && <Check className="h-4 w-4 shrink-0 text-[#0F2744]" />}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {helperText && <p className="text-[11px] text-slate-500">{helperText}</p>}
+    </div>
+  );
+}
+
 export function SeatsManager() {
   const { language } = useLanguage();
   const toast = useToast();
   const [seats, setSeats] = useState<Seat[]>([]);
   const [officers, setOfficers] = useState<OfficerOption[]>([]);
+  const [units, setUnits] = useState<Unit[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('ALL');
@@ -169,31 +425,39 @@ export function SeatsManager() {
   const [titleEn, setTitleEn] = useState('');
   const [titleHi, setTitleHi] = useState('');
   const [authorityLevel, setAuthorityLevel] = useState<AuthorityLevel>(1);
+  const [selectedAutoUnitId, setSelectedAutoUnitId] = useState('');
+  const [unitSearchQuery, setUnitSearchQuery] = useState('');
+  const [isUnitDropdownOpen, setIsUnitDropdownOpen] = useState(false);
+  const [autoAssignLevel1Routing, setAutoAssignLevel1Routing] = useState(true);
   const [officerName, setOfficerName] = useState('');
   const [officerMobile, setOfficerMobile] = useState('');
   const [linkedUserId, setLinkedUserId] = useState('');
+  const [selectedSeatOfficer, setSelectedSeatOfficer] = useState<OfficerOption | null>(null);
   const [isSavingSeat, setIsSavingSeat] = useState(false);
+  const unitPickerRef = useRef<HTMLDivElement | null>(null);
 
   // Quick Transfer / Change Officer Modal
   const [transferSeat, setTransferSeat] = useState<Seat | null>(null);
   const [transferUserId, setTransferUserId] = useState('');
   const [selectedTransferOfficer, setSelectedTransferOfficer] =
     useState<OfficerOption | null>(null);
-  const [transferSearchQuery, setTransferSearchQuery] = useState('');
-  const [transferSearchResults, setTransferSearchResults] = useState<
-    OfficerOption[]
-  >([]);
-  const [isSearchingOfficers, setIsSearchingOfficers] = useState(false);
-  const [isComboboxOpen, setIsComboboxOpen] = useState(false);
   const [transferName, setTransferName] = useState('');
   const [transferMobile, setTransferMobile] = useState('');
   const [isTransferring, setIsTransferring] = useState(false);
+
+  const handlePersonnelSearchError = useCallback(
+    (message: string) => {
+      toast.error('Personnel search failed', message);
+    },
+    [toast]
+  );
 
   const loadData = useCallback(async () => {
     try {
       const data = await fetchSeatsAndOfficers();
       setSeats(data.seats);
       setOfficers(data.officers);
+      setUnits(data.units);
     } catch (err) {
       toast.error(
         'Failed to load authority seats',
@@ -211,6 +475,7 @@ export function SeatsManager() {
         if (!cancelled) {
           setSeats(data.seats);
           setOfficers(data.officers);
+          setUnits(data.units);
         }
       })
       .catch((err) => {
@@ -229,35 +494,44 @@ export function SeatsManager() {
     };
   }, [toast]);
 
-  // Debounced (300ms) live Supabase search across all active personnel (3,559+ scalable)
   useEffect(() => {
-    if (!transferSeat) return;
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      setIsSearchingOfficers(true);
-      searchActivePersonnel(transferSearchQuery)
-        .then((rows) => {
-          if (!cancelled) setTransferSearchResults(rows);
-        })
-        .catch((err) => {
-          if (!cancelled) {
-            setTransferSearchResults([]);
-            toast.error(
-              'Personnel search failed',
-              err instanceof Error ? err.message : 'Unable to search personnel.'
-            );
-          }
-        })
-        .finally(() => {
-          if (!cancelled) setIsSearchingOfficers(false);
-        });
-    }, 300);
+    if (!isUnitDropdownOpen) return;
+    function handleOutsideClick(e: MouseEvent) {
+      if (unitPickerRef.current && !unitPickerRef.current.contains(e.target as Node)) {
+        setIsUnitDropdownOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [isUnitDropdownOpen]);
 
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [transferSeat, transferSearchQuery, toast]);
+  const unitById = useMemo(() => {
+    const map = new Map<string, Unit>();
+    units.forEach((u) => map.set(u.id, u));
+    return map;
+  }, [units]);
+
+  const groupedFilteredUnits = useMemo(() => {
+    const q = unitSearchQuery.trim().toLowerCase();
+    const filtered = q
+      ? units.filter(
+          (u) =>
+            u.name_en.toLowerCase().includes(q) ||
+            u.name_hi.toLowerCase().includes(q) ||
+            UNIT_TYPE_LABELS[u.unit_type].toLowerCase().includes(q)
+        )
+      : units;
+
+    return UNIT_TYPE_ORDER.map((type) => ({
+      type,
+      label: UNIT_TYPE_LABELS[type],
+      items: filtered.filter((u) => u.unit_type === type),
+    })).filter((group) => group.items.length > 0);
+  }, [units, unitSearchQuery]);
+
+  const selectedAutoUnit = selectedAutoUnitId
+    ? unitById.get(selectedAutoUnitId) ?? null
+    : null;
 
   const officerById = useMemo(() => {
     const map = new Map<string, OfficerOption>();
@@ -328,22 +602,82 @@ export function SeatsManager() {
     setTitleEn('');
     setTitleHi('');
     setAuthorityLevel(1);
+    setSelectedAutoUnitId('');
+    setUnitSearchQuery('');
+    setIsUnitDropdownOpen(false);
+    setAutoAssignLevel1Routing(true);
     setOfficerName('');
     setOfficerMobile('');
     setLinkedUserId('');
+    setSelectedSeatOfficer(null);
     setIsSeatModalOpen(true);
   }
 
   function openEditModal(seat: Seat) {
+    const currentOfficer = seat.user_id ? officerById.get(seat.user_id) ?? null : null;
     setEditingSeat(seat);
     setSeatCode(seat.seat_code);
     setTitleEn(seat.title_en);
     setTitleHi(seat.title_hi);
     setAuthorityLevel(seat.authority_level);
+    setSelectedAutoUnitId('');
+    setUnitSearchQuery('');
+    setIsUnitDropdownOpen(false);
+    setAutoAssignLevel1Routing(seat.authority_level === 1);
     setOfficerName(seat.current_officer_name ?? '');
     setOfficerMobile(seat.current_officer_mobile ?? '');
     setLinkedUserId(seat.user_id ?? '');
+    setSelectedSeatOfficer(currentOfficer);
     setIsSeatModalOpen(true);
+  }
+
+  function handleSelectAutoUnit(unit: Unit) {
+    const nextFields = buildSeatAutoFill(unit, authorityLevel);
+    setSelectedAutoUnitId(unit.id);
+    setSeatCode(nextFields.seatCode);
+    setTitleEn(nextFields.titleEn);
+    setTitleHi(nextFields.titleHi);
+    setUnitSearchQuery('');
+    setIsUnitDropdownOpen(false);
+    if (authorityLevel === 1) {
+      setAutoAssignLevel1Routing(true);
+    }
+  }
+
+  function handleClearAutoUnit() {
+    setSelectedAutoUnitId('');
+    setUnitSearchQuery('');
+    setIsUnitDropdownOpen(false);
+  }
+
+  function handleAuthorityLevelChange(nextLevel: AuthorityLevel) {
+    setAuthorityLevel(nextLevel);
+    if (nextLevel === 1) {
+      setAutoAssignLevel1Routing(true);
+    }
+    if (selectedAutoUnitId) {
+      const unit = unitById.get(selectedAutoUnitId);
+      if (unit) {
+        const nextFields = buildSeatAutoFill(unit, nextLevel);
+        setSeatCode(nextFields.seatCode);
+        setTitleEn(nextFields.titleEn);
+        setTitleHi(nextFields.titleHi);
+      }
+    }
+  }
+
+  function handleSelectSeatOfficer(officer: OfficerOption) {
+    setLinkedUserId(officer.id);
+    setSelectedSeatOfficer(officer);
+    setOfficerName(officer.full_name);
+    setOfficerMobile(officer.mobile ?? '');
+  }
+
+  function handleClearSeatOfficer() {
+    setLinkedUserId('');
+    setSelectedSeatOfficer(null);
+    setOfficerName('');
+    setOfficerMobile('');
   }
 
   function openTransferModal(seat: Seat) {
@@ -351,11 +685,10 @@ export function SeatsManager() {
     setTransferSeat(seat);
     setTransferUserId(seat.user_id ?? '');
     setSelectedTransferOfficer(currentOfficer);
-    setTransferSearchQuery('');
-    setTransferSearchResults([]);
-    setIsComboboxOpen(true);
     setTransferName(seat.current_officer_name ?? currentOfficer?.full_name ?? '');
-    setTransferMobile(seat.current_officer_mobile ?? currentOfficer?.mobile ?? seat.cug_number ?? '');
+    setTransferMobile(
+      seat.current_officer_mobile ?? currentOfficer?.mobile ?? seat.cug_number ?? ''
+    );
   }
 
   function handleSelectTransferOfficer(officer: OfficerOption) {
@@ -363,7 +696,6 @@ export function SeatsManager() {
     setSelectedTransferOfficer(officer);
     setTransferName(officer.full_name);
     setTransferMobile(officer.mobile ?? '');
-    setIsComboboxOpen(false);
   }
 
   function handleUnlinkTransferOfficer() {
@@ -371,7 +703,6 @@ export function SeatsManager() {
     setSelectedTransferOfficer(null);
     setTransferName('');
     setTransferMobile('');
-    setIsComboboxOpen(false);
   }
 
   async function handleSaveSeat(e: React.FormEvent<HTMLFormElement>) {
@@ -393,6 +724,8 @@ export function SeatsManager() {
       const supabase = createClient();
       const nextUserId = linkedUserId || null;
 
+      let savedSeatId: string | null = null;
+
       if (editingSeat) {
         const { error } = await supabase
           .from('seats')
@@ -408,8 +741,8 @@ export function SeatsManager() {
           .eq('id', editingSeat.id);
         if (error) throw error;
 
+        savedSeatId = editingSeat.id;
         await syncProfileSeatLink(editingSeat.id, editingSeat.user_id, nextUserId);
-        toast.success('Seat updated', `${normalizedCode} saved successfully.`);
       } else {
         const { data: inserted, error } = await supabase
           .from('seats')
@@ -426,10 +759,74 @@ export function SeatsManager() {
           .single();
         if (error) throw error;
 
-        if (inserted?.id && nextUserId) {
-          await syncProfileSeatLink(inserted.id, null, nextUserId);
+        savedSeatId = inserted?.id ?? null;
+        if (savedSeatId && nextUserId) {
+          await syncProfileSeatLink(savedSeatId, null, nextUserId);
         }
-        toast.success('Seat created', `${normalizedCode} added to authority directory.`);
+      }
+
+      let routingUpdated = false;
+      let routingWarning: string | null = null;
+      if (
+        savedSeatId &&
+        authorityLevel === 1 &&
+        selectedAutoUnitId &&
+        autoAssignLevel1Routing
+      ) {
+        const { data: existingRouting, error: routingLookupErr } = await supabase
+          .from('routing_matrix')
+          .select('id')
+          .eq('unit_id', selectedAutoUnitId)
+          .maybeSingle();
+
+        if (routingLookupErr) {
+          routingWarning = routingLookupErr.message;
+        } else if (existingRouting?.id) {
+          const { error: routingUpdateErr } = await supabase
+            .from('routing_matrix')
+            .update({ level_1_seat_id: savedSeatId })
+            .eq('id', existingRouting.id);
+          if (routingUpdateErr) {
+            routingWarning = routingUpdateErr.message;
+          } else {
+            routingUpdated = true;
+          }
+        } else {
+          const defaultSspSeat =
+            seats.find((s) => s.seat_code === 'SSP_AYODHYA') ??
+            seats.find((s) => s.authority_level === 4);
+          if (defaultSspSeat) {
+            const { error: routingInsertErr } = await supabase
+              .from('routing_matrix')
+              .insert({
+                unit_id: selectedAutoUnitId,
+                level_1_seat_id: savedSeatId,
+                level_4_seat_id: defaultSspSeat.id,
+              });
+            if (routingInsertErr) {
+              routingWarning = routingInsertErr.message;
+            } else {
+              routingUpdated = true;
+            }
+          } else {
+            routingWarning = 'No Level 4 (SSP) seat found to initialize routing matrix row.';
+          }
+        }
+      }
+
+      const unitName = selectedAutoUnit?.name_en;
+      const baseTitle = editingSeat ? 'Seat updated' : 'Seat created';
+      const baseDetail = editingSeat
+        ? `${normalizedCode} saved successfully.`
+        : `${normalizedCode} added to authority directory.`;
+      toast.success(
+        baseTitle,
+        routingUpdated && unitName
+          ? `${baseDetail} Assigned as Level 1 in Routing Matrix for ${unitName}.`
+          : baseDetail
+      );
+      if (routingWarning) {
+        toast.error('Routing Matrix sync skipped', routingWarning);
       }
 
       setIsSeatModalOpen(false);
@@ -676,43 +1073,168 @@ export function SeatsManager() {
         onClose={() => !isSavingSeat && setIsSeatModalOpen(false)}
         title={editingSeat ? 'Edit Authority Seat' : 'Add Authority Seat'}
         subtitle="Seats represent permanent designations (not individual persons)."
+        maxWidthClass="max-w-xl"
       >
-        <form onSubmit={handleSaveSeat} className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Seat Code <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={seatCode}
-                onChange={(e) => setSeatCode(e.target.value.toUpperCase())}
-                placeholder="e.g. SHO_KOTWALI"
-                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Authority Level <span className="text-red-500">*</span>
-              </label>
-              <select
-                value={authorityLevel}
-                onChange={(e) =>
-                  setAuthorityLevel(Number(e.target.value) as AuthorityLevel)
-                }
-                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-              >
-                <option value={1}>1: SHO / Branch Incharge</option>
-                <option value={2}>2: CO (Circle Officer)</option>
-                <option value={3}>3: Addl. SP</option>
-                <option value={4}>4: SSP</option>
-              </select>
-            </div>
+        <form onSubmit={handleSaveSeat} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              Authority Level <span className="text-red-500">*</span>
+            </label>
+            <select
+              value={authorityLevel}
+              onChange={(e) =>
+                handleAuthorityLevelChange(Number(e.target.value) as AuthorityLevel)
+              }
+              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            >
+              <option value={1}>1: SHO / Branch Incharge</option>
+              <option value={2}>2: CO (Circle Officer)</option>
+              <option value={3}>3: Addl. SP</option>
+              <option value={4}>4: SSP</option>
+            </select>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          {/* Searchable Unit / Thana / Office Auto-fill */}
+          <div ref={unitPickerRef} className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-700">
+                <Building2 className="h-3.5 w-3.5 text-[#0F2744]" />
+                <span>Select Unit / Thana / Office (Auto-fill Seat Details)</span>
+              </label>
+              {selectedAutoUnit && (
+                <button
+                  type="button"
+                  onClick={handleClearAutoUnit}
+                  className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
+                >
+                  Clear unit
+                </button>
+              )}
+            </div>
+
+            {selectedAutoUnit && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs">
+                <div className="min-w-0">
+                  <span className="font-semibold text-sky-950">
+                    {selectedAutoUnit.name_en}
+                  </span>
+                  <span className="ml-1.5 text-sky-800">
+                    ({selectedAutoUnit.name_hi})
+                  </span>
+                  <span className="ml-2 rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-700">
+                    {selectedAutoUnit.unit_type}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleClearAutoUnit}
+                  aria-label="Clear selected unit"
+                  className="rounded p-0.5 text-sky-700 hover:bg-sky-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={unitSearchQuery}
+                onFocus={() => setIsUnitDropdownOpen(true)}
+                onChange={(e) => {
+                  setUnitSearchQuery(e.target.value);
+                  setIsUnitDropdownOpen(true);
+                }}
+                placeholder="Search Thana, Office, or SSP Office to auto-fill..."
+                className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-8 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setIsUnitDropdownOpen((prev) => !prev)}
+                aria-label="Toggle unit list"
+                className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700"
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {isUnitDropdownOpen && (
+              <div className="max-h-44 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-sm">
+                {groupedFilteredUnits.length === 0 ? (
+                  <p className="px-3 py-2.5 text-xs text-slate-500">
+                    No active unit or thana matched your search.
+                  </p>
+                ) : (
+                  groupedFilteredUnits.map((group) => (
+                    <div key={group.type}>
+                      <div className="sticky top-0 border-b border-slate-100 bg-slate-100/95 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                        {group.label} ({group.items.length})
+                      </div>
+                      <ul className="divide-y divide-slate-100">
+                        {group.items.map((unit) => {
+                          const isSelected = selectedAutoUnitId === unit.id;
+                          return (
+                            <li key={unit.id}>
+                              <button
+                                type="button"
+                                onClick={() => handleSelectAutoUnit(unit)}
+                                className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-slate-50 ${
+                                  isSelected ? 'bg-[#0F2744]/5 font-semibold' : ''
+                                }`}
+                              >
+                                <div className="min-w-0 truncate">
+                                  <span className="font-medium text-slate-900">
+                                    {unit.name_en}
+                                  </span>
+                                  <span className="ml-1.5 text-[11px] text-slate-500">
+                                    · {unit.name_hi}
+                                  </span>
+                                </div>
+                                <span className="shrink-0 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                  {unit.unit_type}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {authorityLevel === 1 && selectedAutoUnitId && (
+              <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-xs font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={autoAssignLevel1Routing}
+                  onChange={(e) => setAutoAssignLevel1Routing(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-[#0F2744] focus:ring-[#0F2744]"
+                />
+                <span>
+                  Automatically assign this seat as Level 1 in Routing Matrix for this unit
+                </span>
+              </label>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              Seat Code <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={seatCode}
+              onChange={(e) => setSeatCode(e.target.value.toUpperCase())}
+              placeholder="e.g. SHO_KOTWALI"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div className="grid gap-3.5 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
                 Title (English) <span className="text-red-500">*</span>
@@ -742,7 +1264,7 @@ export function SeatsManager() {
             </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-3.5 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
                 Current Officer Name
@@ -770,33 +1292,20 @@ export function SeatsManager() {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              Linked Login Account (User)
-            </label>
-            <select
-              value={linkedUserId}
-              onChange={(e) => {
-                const nextId = e.target.value;
-                setLinkedUserId(nextId);
-                const selected = officerById.get(nextId);
-                if (selected) {
-                  if (!officerName.trim()) setOfficerName(selected.full_name);
-                  if (!officerMobile.trim() && selected.mobile) {
-                    setOfficerMobile(selected.mobile);
-                  }
-                }
-              }}
-              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-            >
-              <option value="">None (Unlinked)</option>
-              {officers.map((off) => (
-                <option key={off.id} value={off.id}>
-                  {off.full_name} ({off.pno_number}) — {off.role}
-                </option>
-              ))}
-            </select>
-          </div>
+          <OfficerSearchCombobox
+            key={isSeatModalOpen ? editingSeat?.id ?? 'new-seat' : 'closed-seat'}
+            active={isSeatModalOpen}
+            label="Linked Login Account (User)"
+            selectedUserId={linkedUserId}
+            selectedOfficer={selectedSeatOfficer}
+            fallbackName={officerName}
+            unlinkLabel="Clear / Unlink"
+            helperText="Search any active personnel by PNO, Name, or Mobile. Linking automatically updates their role to AUTHORITY."
+            defaultDropdownOpen={false}
+            onSelect={handleSelectSeatOfficer}
+            onClear={handleClearSeatOfficer}
+            onSearchError={handlePersonnelSearchError}
+          />
 
           <div className="flex justify-end gap-2.5 pt-2">
             <button
@@ -832,130 +1341,20 @@ export function SeatsManager() {
         maxWidthClass="max-w-xl"
       >
         <form onSubmit={handleTransferSubmit} className="space-y-4">
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Assign Officer Account
-              </label>
-              {(transferUserId || transferName) && (
-                <button
-                  type="button"
-                  onClick={handleUnlinkTransferOfficer}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
-                >
-                  <UserMinus className="h-3.5 w-3.5" />
-                  <span>Unlink / Mark Seat Vacant</span>
-                </button>
-              )}
-            </div>
-
-            {/* Selected Officer Summary Chip */}
-            {transferUserId && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs">
-                <div className="min-w-0">
-                  <p className="font-semibold text-emerald-950">
-                    {selectedTransferOfficer?.full_name || transferName || 'Linked Officer'}
-                  </p>
-                  <p className="truncate text-[11px] text-emerald-800">
-                    {selectedTransferOfficer
-                      ? `PNO: ${selectedTransferOfficer.pno_number}${
-                          selectedTransferOfficer.rank
-                            ? ` · ${selectedTransferOfficer.rank.name_en}`
-                            : ''
-                        }${
-                          selectedTransferOfficer.unit
-                            ? ` · ${selectedTransferOfficer.unit.name_en}`
-                            : ''
-                        }`
-                      : `User ID linked (${transferUserId.slice(0, 8)}...)`}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleUnlinkTransferOfficer}
-                  aria-label="Clear selected officer"
-                  className="rounded-md p-1 text-emerald-700 hover:bg-emerald-100"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
-
-            {/* Live Searchable Combobox */}
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={transferSearchQuery}
-                onFocus={() => setIsComboboxOpen(true)}
-                onChange={(e) => {
-                  setTransferSearchQuery(e.target.value);
-                  setIsComboboxOpen(true);
-                }}
-                placeholder="Search by PNO Number, Officer Name, or Mobile..."
-                className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-9 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:outline-none"
-              />
-              {isSearchingOfficers && (
-                <Loader2 className="absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 animate-spin text-slate-400" />
-              )}
-            </div>
-
-            {isComboboxOpen && (
-              <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-                {isSearchingOfficers && transferSearchResults.length === 0 ? (
-                  <p className="px-3.5 py-3 text-xs text-slate-500">
-                    Searching personnel directory...
-                  </p>
-                ) : transferSearchResults.length === 0 ? (
-                  <p className="px-3.5 py-3 text-xs text-slate-500">
-                    No active personnel matched your search.
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-slate-100">
-                    {transferSearchResults.map((off) => {
-                      const isSelected = transferUserId === off.id;
-                      const rankLabel = off.rank ? off.rank.name_en : null;
-                      const unitLabel = off.unit ? off.unit.name_en : null;
-                      return (
-                        <li key={off.id}>
-                          <button
-                            type="button"
-                            onClick={() => handleSelectTransferOfficer(off)}
-                            className={`flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-slate-50 ${
-                              isSelected ? 'bg-[#0F2744]/5' : ''
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <p className="truncate font-semibold text-slate-900">
-                                {off.full_name}
-                                {off.pno_number && (
-                                  <span className="ml-1.5 font-mono text-[11px] font-medium text-slate-600">
-                                    · PNO: {off.pno_number}
-                                  </span>
-                                )}
-                              </p>
-                              <p className="mt-0.5 truncate text-[11px] text-slate-500">
-                                {[rankLabel, unitLabel, off.mobile]
-                                  .filter(Boolean)
-                                  .join(' · ') || off.role}
-                              </p>
-                            </div>
-                            {isSelected && (
-                              <Check className="h-4 w-4 shrink-0 text-[#0F2744]" />
-                            )}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-            )}
-
-            <p className="text-[11px] text-slate-500">
-              Search any active personnel across all 3,559+ records. Confirming automatically sets their role to AUTHORITY and links this seat.
-            </p>
-          </div>
+          <OfficerSearchCombobox
+            key={transferSeat?.id ?? 'closed-transfer'}
+            active={Boolean(transferSeat)}
+            label="Assign Officer Account"
+            selectedUserId={transferUserId}
+            selectedOfficer={selectedTransferOfficer}
+            fallbackName={transferName}
+            unlinkLabel="Unlink / Mark Seat Vacant"
+            helperText="Search any active personnel across all 3,559+ records. Confirming automatically sets their role to AUTHORITY and links this seat."
+            defaultDropdownOpen
+            onSelect={handleSelectTransferOfficer}
+            onClear={handleUnlinkTransferOfficer}
+            onSearchError={handlePersonnelSearchError}
+          />
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">

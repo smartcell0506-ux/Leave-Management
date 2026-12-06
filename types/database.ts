@@ -21,7 +21,8 @@ export type ApprovalAction =
   | 'APPROVE'
   | 'REJECT'
   | 'AUTO_ESCALATE'
-  | 'AUTO_EXPIRE';
+  | 'AUTO_EXPIRE'
+  | 'REMINDER_SENT';
 
 export interface Rank {
   id: string;

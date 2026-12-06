@@ -59,6 +59,7 @@ const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   REJECT: 'border-red-200 bg-red-50 text-red-700',
   AUTO_ESCALATE: 'border-purple-200 bg-purple-50 text-purple-700',
   AUTO_EXPIRE: 'border-orange-200 bg-orange-50 text-orange-800',
+  REMINDER_SENT: 'border-indigo-200 bg-indigo-50 text-indigo-700',
 };
 
 async function fetchApplicantHistoryData(applicantId: string): Promise<{

@@ -18,7 +18,13 @@ import type {
   Unit,
 } from '@/types/database';
 
-type ActionFilter = 'ALL' | 'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMEND' | 'REJECT';
+type ActionFilter =
+  | 'ALL'
+  | 'APPROVE'
+  | 'RECOMMEND'
+  | 'NOT_RECOMMEND'
+  | 'REJECT'
+  | 'REMINDER_SENT';
 
 interface ActionHistoryRow {
   log: ApprovalLog;
@@ -49,40 +55,42 @@ async function fetchActionHistory(
 }> {
   const supabase = createClient();
 
-  let seatId = profileSeatId;
-  let seatInfo: Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'> | null = null;
+  const seatFilter = profileSeatId
+    ? `id.eq.${profileSeatId},user_id.eq.${userId},acting_user_id.eq.${userId}`
+    : `user_id.eq.${userId},acting_user_id.eq.${userId}`;
 
-  if (seatId) {
-    const { data } = await supabase
-      .from('seats')
-      .select('id, seat_code, title_en, title_hi')
-      .eq('id', seatId)
-      .maybeSingle();
-    seatInfo = (data ?? null) as Pick<
-      Seat,
-      'id' | 'seat_code' | 'title_en' | 'title_hi'
-    > | null;
-  } else {
-    const { data } = await supabase
-      .from('seats')
-      .select('id, seat_code, title_en, title_hi')
-      .eq('user_id', userId)
-      .maybeSingle();
-    seatInfo = (data ?? null) as Pick<
-      Seat,
-      'id' | 'seat_code' | 'title_en' | 'title_hi'
-    > | null;
-    seatId = seatInfo?.id ?? null;
-  }
+  const { data: seatsData } = await supabase
+    .from('seats')
+    .select('id, seat_code, title_en, title_hi')
+    .eq('is_active', true)
+    .or(seatFilter);
 
-  if (!seatId) {
+  const heldSeats = (seatsData ?? []) as Pick<
+    Seat,
+    'id' | 'seat_code' | 'title_en' | 'title_hi'
+  >[];
+
+  if (heldSeats.length === 0) {
     return { seat: null, rows: [] };
   }
+
+  const seatIds = heldSeats.map((s) => s.id);
+  const primarySeat =
+    heldSeats.find((s) => s.id === profileSeatId) ?? heldSeats[0];
+  const seatInfo: Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'> =
+    heldSeats.length === 1
+      ? primarySeat
+      : {
+          id: primarySeat.id,
+          seat_code: heldSeats.map((s) => s.seat_code).join(', '),
+          title_en: heldSeats.map((s) => s.title_en).join(' + '),
+          title_hi: heldSeats.map((s) => s.title_hi).join(' + '),
+        };
 
   const { data: logsData, error: logsError } = await supabase
     .from('approval_logs')
     .select('*')
-    .eq('actor_seat_id', seatId)
+    .in('actor_seat_id', seatIds)
     .order('created_at', { ascending: false });
 
   if (logsError) throw logsError;
@@ -275,25 +283,42 @@ export function ActionHistoryView() {
       {/* Filters */}
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap gap-1.5">
-          {(['ALL', 'APPROVE', 'RECOMMEND', 'NOT_RECOMMEND', 'REJECT'] as const).map(
-            (action) => {
-              const active = actionFilter === action;
-              return (
-                <button
-                  key={action}
-                  type="button"
-                  onClick={() => setActionFilter(action)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                    active
-                      ? 'bg-[#0F2744] text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
-                  }`}
-                >
-                  {action === 'ALL' ? 'All Actions' : action}
-                </button>
-              );
-            }
-          )}
+          {(
+            [
+              'ALL',
+              'APPROVE',
+              'RECOMMEND',
+              'NOT_RECOMMEND',
+              'REJECT',
+              'REMINDER_SENT',
+            ] as const
+          ).map((action) => {
+            const active = actionFilter === action;
+            const label =
+              action === 'ALL'
+                ? language === 'hi'
+                  ? 'सभी कार्यवाहियाँ'
+                  : 'All Actions'
+                : action === 'REMINDER_SENT'
+                  ? language === 'hi'
+                    ? 'रिमाइंडर'
+                    : 'Follow-Up Reminders'
+                  : action;
+            return (
+              <button
+                key={action}
+                type="button"
+                onClick={() => setActionFilter(action)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'bg-[#0F2744] text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
 
         <div className="relative w-full sm:w-72">
@@ -400,7 +425,8 @@ export function ActionHistoryView() {
                     <td className="px-4 py-3.5">
                       <span
                         className={`inline-flex rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
-                          ACTION_BADGE_STYLES[log.action]
+                          ACTION_BADGE_STYLES[log.action] ??
+                          'border-indigo-200 bg-indigo-50 text-indigo-700'
                         }`}
                       >
                         {log.action}

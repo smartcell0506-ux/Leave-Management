@@ -26,6 +26,7 @@ import {
   ROLE_DEFAULT_ROUTES,
 } from '@/lib/navigation';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
+import { HeaderNotifications } from '@/components/layout/HeaderNotifications';
 import { NavIcon } from '@/components/layout/NavIcon';
 import { Modal } from '@/components/ui/Modal';
 
@@ -317,6 +318,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="h-5 w-px bg-slate-200" aria-hidden="true" />
+
+            {/* In-App Notifications Bell */}
+            <HeaderNotifications />
 
             {/* Language Toggle */}
             <button

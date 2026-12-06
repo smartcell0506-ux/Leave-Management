@@ -266,6 +266,17 @@ export function ApplyLeaveForm() {
     [routing, profile]
   );
 
+  const startDateError = useMemo(() => {
+    if (!startDate || !selectedLeaveType) return null;
+    const todayYmd = getTodayIstYmd();
+    if (selectedLeaveType !== 'MEDICAL' && startDate < todayYmd) {
+      return language === 'hi'
+        ? 'पिछली तिथि (Backdated) का आवेदन केवल चिकित्सा अवकाश (MEDICAL) हेतु अनुमन्य है।'
+        : 'Backdated start date is only permitted for MEDICAL leave.';
+    }
+    return null;
+  }, [startDate, selectedLeaveType, language]);
+
   // Strict inline validations
   const daysValidationError = useMemo(() => {
     if (!appliedDaysInput.trim()) {
@@ -286,8 +297,31 @@ export function ApplyLeaveForm() {
         ? `आपकी रैंक के लिए ${selectedLeaveType} हेतु अधिकतम ${activeRule.max_days_per_application} दिन अनुमन्य हैं।`
         : `Maximum ${activeRule.max_days_per_application} days allowed per ${selectedLeaveType} application for your rank.`;
     }
+    if (activeRule?.annual_quota_days && ytdSummary) {
+      const ytdUsed =
+        selectedLeaveType === 'CL'
+          ? ytdSummary.clDays
+          : selectedLeaveType === 'EL'
+            ? ytdSummary.elDays
+            : selectedLeaveType === 'CCL'
+              ? ytdSummary.cclDays
+              : ytdSummary.medicalDays;
+      const remaining = Math.max(0, activeRule.annual_quota_days - ytdUsed);
+      if (ytdUsed + appliedDays > activeRule.annual_quota_days) {
+        return language === 'hi'
+          ? `वार्षिक ${selectedLeaveType} कोटा समाप्त: इस वर्ष ${activeRule.annual_quota_days} में से ${ytdUsed} दिन उपयोग हो चुके हैं (शेष: ${remaining} दिन)।`
+          : `Annual ${selectedLeaveType} quota exceeded: ${ytdUsed}/${activeRule.annual_quota_days} days used this year (Remaining: ${remaining}d).`;
+      }
+    }
     return null;
-  }, [appliedDaysInput, appliedDays, selectedLeaveType, activeRule, language]);
+  }, [
+    appliedDaysInput,
+    appliedDays,
+    selectedLeaveType,
+    activeRule,
+    ytdSummary,
+    language,
+  ]);
 
   const canSubmit = Boolean(
     profile?.rank_id &&
@@ -298,6 +332,7 @@ export function ApplyLeaveForm() {
       startDate &&
       endDate &&
       appliedDays >= 1 &&
+      !startDateError &&
       !daysValidationError &&
       !activeBlockingLeave &&
       !overlappingLeave &&
@@ -310,7 +345,7 @@ export function ApplyLeaveForm() {
     if (!profile || !profile.unit_id || !firstRoutingTarget || !activeRule || !selectedLeaveType) {
       return;
     }
-    if (daysValidationError || activeBlockingLeave || overlappingLeave) {
+    if (startDateError || daysValidationError || activeBlockingLeave || overlappingLeave) {
       return;
     }
     const trimmedReason = reason.trim();
@@ -682,12 +717,18 @@ export function ApplyLeaveForm() {
                 <input
                   id="start_date"
                   type="date"
+                  min={selectedLeaveType !== 'MEDICAL' ? getTodayIstYmd() : undefined}
                   required
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
                   disabled={isSubmitting}
                   className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none focus:ring-2 focus:ring-[#0F2744]/15"
                 />
+                {startDateError && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    {startDateError}
+                  </p>
+                )}
               </div>
 
               {/* Applied Days */}

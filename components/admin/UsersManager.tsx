@@ -30,6 +30,10 @@ import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { PersonnelLeaveProfileDrawer } from '@/components/admin/PersonnelLeaveProfileDrawer';
 import { Modal } from '@/components/ui/Modal';
+import {
+  SearchableSelect,
+  type SearchableOption,
+} from '@/components/ui/SearchableSelect';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import type {
   ProfileWithDetails,
@@ -281,6 +285,26 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
   // Personnel Leave Profile Drawer state
   const [leaveProfileTarget, setLeaveProfileTarget] =
     useState<ProfileWithDetails | null>(null);
+
+  const unitSelectOptions: SearchableOption[] = useMemo(
+    () =>
+      units.map((u) => ({
+        value: u.id,
+        label: u.name_en,
+        sublabel: `${u.name_hi} · ${u.unit_type}`,
+      })),
+    [units]
+  );
+
+  const seatSelectOptions: SearchableOption[] = useMemo(
+    () =>
+      seats.map((s) => ({
+        value: s.id,
+        label: `${s.seat_code} — ${s.title_en} (L${s.authority_level})`,
+        sublabel: s.title_hi,
+      })),
+    [seats]
+  );
 
   const loadData = useCallback(async () => {
     try {
@@ -1624,20 +1648,16 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Unit
+                {language === 'hi' ? 'यूनिट / थाना' : 'Unit'}
               </label>
-              <select
+              <SearchableSelect
                 value={unitId}
-                onChange={(e) => setUnitId(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-              >
-                <option value="">None / Unassigned</option>
-                {units.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name_en} ({u.unit_type})
-                  </option>
-                ))}
-              </select>
+                onChange={setUnitId}
+                options={unitSelectOptions}
+                placeholder={language === 'hi' ? 'यूनिट चुनें...' : 'Select Unit...'}
+                emptyLabel="None / Unassigned"
+                searchPlaceholder="Search unit or thana..."
+              />
             </div>
 
             <div>
@@ -1675,20 +1695,16 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           {role === 'AUTHORITY' && (
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Seat Assignment
+                {language === 'hi' ? 'अधिकारी पद (सीट)' : 'Seat Assignment'}
               </label>
-              <select
+              <SearchableSelect
                 value={seatId}
-                onChange={(e) => setSeatId(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-              >
-                <option value="">Unassigned (Select Authority Seat)</option>
-                {seats.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.seat_code} — {s.title_en} (L{s.authority_level})
-                  </option>
-                ))}
-              </select>
+                onChange={setSeatId}
+                options={seatSelectOptions}
+                placeholder="Select Authority Seat..."
+                emptyLabel="Unassigned"
+                searchPlaceholder="Search seat code or title..."
+              />
             </div>
           )}
 
@@ -2256,40 +2272,32 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              Destination Unit / Thana <span className="text-red-500">*</span>
+              {language === 'hi' ? 'गंतव्य यूनिट / थाना' : 'Destination Unit / Thana'}{' '}
+              <span className="text-red-500">*</span>
             </label>
-            <select
-              required
+            <SearchableSelect
               value={transferUnitId}
-              onChange={(e) => setTransferUnitId(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-            >
-              <option value="">Select Unit...</option>
-              {units.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name_en} ({u.unit_type})
-                </option>
-              ))}
-            </select>
+              onChange={setTransferUnitId}
+              options={unitSelectOptions}
+              placeholder="Select Destination Unit..."
+              emptyLabel="None"
+              searchPlaceholder="Search unit or thana..."
+            />
           </div>
 
           {transferTarget?.role === 'AUTHORITY' && (
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Authority Seat (Optional)
+                {language === 'hi' ? 'अधिकारी सीट (वैकल्पिक)' : 'Authority Seat (Optional)'}
               </label>
-              <select
+              <SearchableSelect
                 value={transferSeatId}
-                onChange={(e) => setTransferSeatId(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-              >
-                <option value="">Keep Unassigned / None</option>
-                {seats.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.seat_code} — {s.title_en} (L{s.authority_level})
-                  </option>
-                ))}
-              </select>
+                onChange={setTransferSeatId}
+                options={seatSelectOptions}
+                placeholder="Keep Unassigned / None"
+                emptyLabel="Unassigned"
+                searchPlaceholder="Search seat code or title..."
+              />
             </div>
           )}
 

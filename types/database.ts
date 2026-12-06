@@ -56,6 +56,7 @@ export interface Seat {
   current_officer_mobile: string | null;
   cug_number?: string | null;
   user_id: string | null;
+  acting_user_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -80,6 +81,7 @@ export interface LeaveRule {
   level_2_max_days: number;
   level_3_max_days: number;
   level_4_max_days: number;
+  annual_quota_days?: number | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -160,6 +162,8 @@ export interface PublicLeavePass {
   gd_return_no: string | null;
   departed_at: string | null;
   returned_at: string | null;
+  leave_address?: string | null;
+  contact_mobile?: string | null;
   applicant_name: string;
   pno_number: string;
   rank_en: string | null;

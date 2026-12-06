@@ -29,6 +29,7 @@ const LEAVE_TYPE_LABELS: Record<LeaveType, string> = {
 
 interface RuleDraft {
   max_days_per_application: number;
+  annual_quota_days: number | null;
   level_1_max_days: number;
   level_2_max_days: number;
   level_3_max_days: number;
@@ -65,6 +66,7 @@ async function fetchRulesAndRanks(): Promise<{
   loadedRules.forEach((rule) => {
     draftMap[ruleKey(rule.rank_id, rule.leave_type)] = {
       max_days_per_application: rule.max_days_per_application,
+      annual_quota_days: rule.annual_quota_days ?? null,
       level_1_max_days: rule.level_1_max_days,
       level_2_max_days: rule.level_2_max_days,
       level_3_max_days: rule.level_3_max_days,
@@ -92,6 +94,7 @@ export function LeaveRulesManager() {
   const [modalRankId, setModalRankId] = useState('');
   const [modalLeaveType, setModalLeaveType] = useState<LeaveType>('CL');
   const [modalMaxDays, setModalMaxDays] = useState(14);
+  const [modalAnnualQuota, setModalAnnualQuota] = useState<string>('');
   const [modalL1, setModalL1] = useState(3);
   const [modalL2, setModalL2] = useState(7);
   const [modalL3, setModalL3] = useState(14);
@@ -168,6 +171,12 @@ export function LeaveRulesManager() {
     if (leaveType === 'CL' && draft.max_days_per_application > 14) {
       return 'Casual Leave (CL) cannot exceed 14 days per application.';
     }
+    if (
+      draft.annual_quota_days !== null &&
+      (!Number.isInteger(draft.annual_quota_days) || draft.annual_quota_days < 1)
+    ) {
+      return 'Annual quota must be empty (unlimited) or a positive whole number.';
+    }
     const levels = [
       draft.level_1_max_days,
       draft.level_2_max_days,
@@ -211,7 +220,7 @@ export function LeaveRulesManager() {
   function updateDraftField(
     key: string,
     field: keyof RuleDraft,
-    value: number | boolean
+    value: number | boolean | null
   ) {
     setDrafts((prev) => ({
       ...prev,
@@ -228,6 +237,7 @@ export function LeaveRulesManager() {
     if (!existing || !draft) return false;
     return (
       existing.max_days_per_application !== draft.max_days_per_application ||
+      (existing.annual_quota_days ?? null) !== draft.annual_quota_days ||
       existing.level_1_max_days !== draft.level_1_max_days ||
       existing.level_2_max_days !== draft.level_2_max_days ||
       existing.level_3_max_days !== draft.level_3_max_days ||
@@ -255,6 +265,7 @@ export function LeaveRulesManager() {
           rank_id: rank.id,
           leave_type: leaveType,
           max_days_per_application: draft.max_days_per_application,
+          annual_quota_days: draft.annual_quota_days,
           level_1_max_days: draft.level_1_max_days,
           level_2_max_days: draft.level_2_max_days,
           level_3_max_days: draft.level_3_max_days,
@@ -288,6 +299,11 @@ export function LeaveRulesManager() {
     setModalLeaveType(targetType);
     if (existing) {
       setModalMaxDays(existing.max_days_per_application);
+      setModalAnnualQuota(
+        existing.annual_quota_days !== null && existing.annual_quota_days !== undefined
+          ? String(existing.annual_quota_days)
+          : ''
+      );
       setModalL1(existing.level_1_max_days);
       setModalL2(existing.level_2_max_days);
       setModalL3(existing.level_3_max_days);
@@ -295,6 +311,7 @@ export function LeaveRulesManager() {
       setModalIsActive(existing.is_active);
     } else {
       setModalMaxDays(targetType === 'CL' ? 14 : 30);
+      setModalAnnualQuota('');
       setModalL1(targetType === 'CL' ? 3 : 0);
       setModalL2(targetType === 'CL' ? 7 : 0);
       setModalL3(targetType === 'CL' ? 14 : 15);
@@ -310,6 +327,11 @@ export function LeaveRulesManager() {
     const existing = ruleByKey.get(ruleKey(nextRankId, nextType));
     if (existing) {
       setModalMaxDays(existing.max_days_per_application);
+      setModalAnnualQuota(
+        existing.annual_quota_days !== null && existing.annual_quota_days !== undefined
+          ? String(existing.annual_quota_days)
+          : ''
+      );
       setModalL1(existing.level_1_max_days);
       setModalL2(existing.level_2_max_days);
       setModalL3(existing.level_3_max_days);
@@ -327,8 +349,10 @@ export function LeaveRulesManager() {
       return;
     }
 
+    const trimmedQuota = modalAnnualQuota.trim();
     const payload: RuleDraft = {
       max_days_per_application: Number(modalMaxDays),
+      annual_quota_days: trimmedQuota ? Number(trimmedQuota) : null,
       level_1_max_days: Number(modalL1),
       level_2_max_days: Number(modalL2),
       level_3_max_days: Number(modalL3),
@@ -589,6 +613,7 @@ export function LeaveRulesManager() {
                     <tr>
                       <th className="px-4 py-3">Leave Type</th>
                       <th className="px-3 py-3">Max Days / App</th>
+                      <th className="px-3 py-3">Annual Quota</th>
                       <th className="px-3 py-3">L1 (SHO)</th>
                       <th className="px-3 py-3">L2 (CO)</th>
                       <th className="px-3 py-3">L3 (Addl. SP)</th>
@@ -610,7 +635,7 @@ export function LeaveRulesManager() {
                               {LEAVE_TYPE_LABELS[leaveType]}
                             </td>
                             <td
-                              colSpan={6}
+                              colSpan={7}
                               className="px-3 py-3 italic text-slate-400"
                             >
                               Not configured for {rank.name_en}
@@ -666,6 +691,25 @@ export function LeaveRulesManager() {
                                 Max 14
                               </p>
                             )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="number"
+                              min={1}
+                              placeholder="∞"
+                              value={draft.annual_quota_days ?? ''}
+                              onChange={(e) =>
+                                updateDraftField(
+                                  key,
+                                  'annual_quota_days',
+                                  e.target.value.trim() === ''
+                                    ? null
+                                    : Number(e.target.value)
+                                )
+                              }
+                              title="Blank = Unlimited annual quota"
+                              className="w-18 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#0F2744] focus:outline-none"
+                            />
                           </td>
                           <td className="px-3 py-2.5">
                             <input
@@ -826,27 +870,43 @@ export function LeaveRulesManager() {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              Max Days Per Application{' '}
-              {modalLeaveType === 'CL' && (
-                <span className="text-amber-700">(Hard Cap: 14)</span>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Max Days Per App{' '}
+                {modalLeaveType === 'CL' && (
+                  <span className="text-amber-700">(Hard Cap: 14)</span>
+                )}
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={modalLeaveType === 'CL' ? 14 : undefined}
+                required
+                value={modalMaxDays}
+                onChange={(e) => setModalMaxDays(Number(e.target.value))}
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+              {modalLeaveType === 'CL' && modalMaxDays > 14 && (
+                <p className="mt-1 text-xs font-medium text-red-600">
+                  Casual Leave (CL) cannot exceed 14 days per application.
+                </p>
               )}
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={modalLeaveType === 'CL' ? 14 : undefined}
-              required
-              value={modalMaxDays}
-              onChange={(e) => setModalMaxDays(Number(e.target.value))}
-              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-            />
-            {modalLeaveType === 'CL' && modalMaxDays > 14 && (
-              <p className="mt-1 text-xs font-medium text-red-600">
-                Casual Leave (CL) cannot exceed 14 days per application.
-              </p>
-            )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Annual Quota (Days / Year)
+              </label>
+              <input
+                type="number"
+                min={1}
+                value={modalAnnualQuota}
+                onChange={(e) => setModalAnnualQuota(e.target.value)}
+                placeholder="Blank = Unlimited"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:outline-none"
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

@@ -11,6 +11,7 @@ import {
   Loader2,
   MapPin,
   Phone,
+  Search,
   ShieldAlert,
   ThumbsDown,
   XCircle,
@@ -59,6 +60,8 @@ type UnitSnippet = Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'>;
 
 interface PendingInboxData {
   seat: SeatSnippet | null;
+  mySeats: SeatSnippet[];
+  actingSeatIds: string[];
   applications: LeaveApplication[];
   applicantsById: Record<string, ApplicantSnippet>;
   ranksById: Record<string, RankSnippet>;
@@ -193,27 +196,47 @@ async function fetchPendingInboxData(
   // Lightweight midnight expiry check on inbox load
   await supabase.rpc('expire_unactioned_leaves');
 
-  // Resolve officer's active seat
-  let resolvedSeat: SeatSnippet | null = null;
-  if (profileSeatId) {
-    const { data } = await supabase
-      .from('seats')
-      .select('id, seat_code, title_en, title_hi, authority_level')
-      .eq('id', profileSeatId)
-      .maybeSingle();
-    resolvedSeat = (data ?? null) as SeatSnippet | null;
-  } else {
-    const { data } = await supabase
-      .from('seats')
-      .select('id, seat_code, title_en, title_hi, authority_level')
-      .eq('user_id', userId)
-      .maybeSingle();
-    resolvedSeat = (data ?? null) as SeatSnippet | null;
-  }
+  // Resolve officer's active primary seat + any Additional Charge (acting_user_id) seats
+  const { data: heldSeatsData } = await supabase
+    .from('seats')
+    .select('id, seat_code, title_en, title_hi, authority_level, user_id, acting_user_id')
+    .or(
+      [
+        profileSeatId ? `id.eq.${profileSeatId}` : null,
+        `user_id.eq.${userId}`,
+        `acting_user_id.eq.${userId}`,
+      ]
+        .filter(Boolean)
+        .join(',')
+    );
 
-  if (!resolvedSeat) {
+  const heldSeatsRaw = (heldSeatsData ?? []) as Array<
+    SeatSnippet & { user_id: string | null; acting_user_id?: string | null }
+  >;
+
+  const primarySeat =
+    heldSeatsRaw.find((s) => s.id === profileSeatId || s.user_id === userId) ??
+    heldSeatsRaw[0] ??
+    null;
+
+  const actingSeatIds = heldSeatsRaw
+    .filter((s) => s.acting_user_id === userId && s.user_id !== userId && s.id !== profileSeatId)
+    .map((s) => s.id);
+
+  const mySeats: SeatSnippet[] = heldSeatsRaw.map((s) => ({
+    id: s.id,
+    seat_code: s.seat_code,
+    title_en: s.title_en,
+    title_hi: s.title_hi,
+    authority_level: s.authority_level,
+  }));
+  const mySeatIds = mySeats.map((s) => s.id);
+
+  if (mySeatIds.length === 0) {
     return {
       seat: null,
+      mySeats: [],
+      actingSeatIds: [],
       applications: [],
       applicantsById: {},
       ranksById: {},
@@ -231,7 +254,7 @@ async function fetchPendingInboxData(
         .from('leave_applications')
         .select('*')
         .eq('status', 'PENDING')
-        .eq('current_seat_id', resolvedSeat.id)
+        .in('current_seat_id', mySeatIds)
         .order('stage_received_at', { ascending: true }),
       supabase.from('ranks').select('id, name_en, name_hi, code'),
       supabase.from('units').select('id, name_en, name_hi, unit_type').range(0, 999),
@@ -309,7 +332,17 @@ async function fetchPendingInboxData(
   }
 
   return {
-    seat: resolvedSeat,
+    seat: primarySeat
+      ? {
+          id: primarySeat.id,
+          seat_code: primarySeat.seat_code,
+          title_en: primarySeat.title_en,
+          title_hi: primarySeat.title_hi,
+          authority_level: primarySeat.authority_level,
+        }
+      : null,
+    mySeats,
+    actingSeatIds,
     applications,
     applicantsById,
     ranksById,
@@ -329,6 +362,9 @@ export function PendingApprovalsInbox() {
   const [data, setData] = useState<PendingInboxData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [searchQuery, setSearchQuery] = useState('');
+  const [unitFilter, setUnitFilter] = useState('ALL');
+  const [slaFilter, setSlaFilter] = useState<'ALL' | 'OVER_12H' | 'OVER_24H'>('ALL');
 
   // Review modal state
   const [reviewApp, setReviewApp] = useState<LeaveApplication | null>(null);
@@ -465,11 +501,20 @@ export function PendingApprovalsInbox() {
     return null;
   }, [reviewApp, daysInput, parsedDays, language]);
 
+  const activeReviewSeat = useMemo(() => {
+    if (!reviewApp || !data) return data?.seat ?? null;
+    return (
+      data.mySeats.find((s) => s.id === reviewApp.current_seat_id) ??
+      data.seat ??
+      null
+    );
+  }, [reviewApp, data]);
+
   const authorityLimitInfo = useMemo(() => {
-    if (!reviewApp || !data?.seat) {
+    if (!reviewApp || !data || !activeReviewSeat) {
       return { maxApprovalDays: 0, isSsp: false, hasRule: false };
     }
-    const level: AuthorityLevel = data.seat.authority_level;
+    const level: AuthorityLevel = activeReviewSeat.authority_level;
     if (level === 4) {
       return {
         maxApprovalDays: reviewApp.applied_days,
@@ -498,7 +543,57 @@ export function PendingApprovalsInbox() {
           : rule.level_3_max_days;
 
     return { maxApprovalDays, isSsp: false, hasRule: true };
+  }, [reviewApp, data, activeReviewSeat]);
+
+  const nextForwardingSeat = useMemo(() => {
+    if (!reviewApp || !data) return null;
+    const routing = data.routingByUnit[reviewApp.unit_id];
+    if (!routing) return null;
+    let nextId: string | null = null;
+    if (reviewApp.current_stage < 2 && routing.level_2_seat_id) {
+      nextId = routing.level_2_seat_id;
+    } else if (reviewApp.current_stage < 3 && routing.level_3_seat_id) {
+      nextId = routing.level_3_seat_id;
+    } else if (reviewApp.current_stage < 4 && routing.level_4_seat_id) {
+      nextId = routing.level_4_seat_id;
+    }
+    return nextId ? data.seatsById[nextId] ?? null : null;
   }, [reviewApp, data]);
+
+  const filteredInboxApps = useMemo(() => {
+    if (!data) return [];
+    const q = searchQuery.trim().toLowerCase();
+    return data.applications.filter((app) => {
+      if (unitFilter !== 'ALL' && app.unit_id !== unitFilter) return false;
+      if (slaFilter !== 'ALL') {
+        const receivedMs = new Date(app.stage_received_at).getTime();
+        const hours = Number.isNaN(receivedMs)
+          ? 0
+          : (nowMs - receivedMs) / (1000 * 60 * 60);
+        if (slaFilter === 'OVER_24H' && hours <= 24) return false;
+        if (slaFilter === 'OVER_12H' && hours <= 12) return false;
+      }
+      if (q) {
+        const applicant = data.applicantsById[app.applicant_id];
+        const unit = data.unitsById[app.unit_id];
+        return (
+          (applicant?.full_name ?? '').toLowerCase().includes(q) ||
+          (applicant?.pno_number ?? '').toLowerCase().includes(q) ||
+          (unit?.name_en ?? '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [data, searchQuery, unitFilter, slaFilter, nowMs]);
+
+  const inboxUnitOptions = useMemo(() => {
+    if (!data) return [];
+    const ids = Array.from(new Set(data.applications.map((a) => a.unit_id)));
+    return ids
+      .map((id) => data.unitsById[id])
+      .filter((u): u is UnitSnippet => Boolean(u))
+      .sort((a, b) => a.name_en.localeCompare(b.name_en));
+  }, [data]);
 
   const exceedsOfficerLimit =
     !authorityLimitInfo.isSsp &&
@@ -514,9 +609,9 @@ export function PendingApprovalsInbox() {
         parsedDays <= authorityLimitInfo.maxApprovalDays));
 
   const canForward =
-    Boolean(reviewApp && data?.seat) &&
+    Boolean(reviewApp && activeReviewSeat) &&
     reviewApp?.applicant_id !== profile?.id &&
-    (data?.seat?.authority_level ?? 4) < 4 &&
+    (activeReviewSeat?.authority_level ?? 4) < 4 &&
     !daysBoundaryError;
 
   async function executeAction(
@@ -636,13 +731,76 @@ export function PendingApprovalsInbox() {
           </div>
         </div>
 
-        {data?.seat && (
-          <span className="inline-flex items-center self-start rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">
-            {data.applications.length}{' '}
-            {language === 'hi' ? 'लंबित फ़ाइलें' : 'Pending in Inbox'}
-          </span>
+        {data?.mySeats && data.mySeats.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {data.actingSeatIds.length > 0 && (
+              <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-800">
+                +{data.actingSeatIds.length}{' '}
+                {language === 'hi' ? 'अतिरिक्त प्रभार' : 'Addl. Charge'}
+              </span>
+            )}
+            <span className="inline-flex items-center self-start rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">
+              {data.applications.length}{' '}
+              {language === 'hi' ? 'लंबित फ़ाइलें' : 'Pending in Inbox'}
+            </span>
+          </div>
         )}
       </div>
+
+      {/* Inbox Search & SLA Filters */}
+      {!isLoading && data && data.applications.length > 0 && (
+        <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs sm:grid-cols-3">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={
+                language === 'hi'
+                  ? 'नाम या पीएनओ खोजें...'
+                  : 'Search applicant name or PNO...'
+              }
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <select
+            aria-label="Filter by Unit"
+            value={unitFilter}
+            onChange={(e) => setUnitFilter(e.target.value)}
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+          >
+            <option value="ALL">
+              {language === 'hi' ? 'सभी इकाइयाँ / थाने' : 'All Units / Thanas'}
+            </option>
+            {inboxUnitOptions.map((u) => (
+              <option key={u.id} value={u.id}>
+                {language === 'hi' ? u.name_hi : u.name_en}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by Pending Duration"
+            value={slaFilter}
+            onChange={(e) =>
+              setSlaFilter(e.target.value as 'ALL' | 'OVER_12H' | 'OVER_24H')
+            }
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+          >
+            <option value="ALL">
+              {language === 'hi' ? 'सभी अवधि (All SLA)' : 'All Pending Durations'}
+            </option>
+            <option value="OVER_12H">
+              {language === 'hi' ? '12 घंटे से अधिक लंबित' : 'Pending > 12 Hours'}
+            </option>
+            <option value="OVER_24H">
+              {language === 'hi' ? '24 घंटे से अधिक (अतिदेय)' : 'Pending > 24 Hours (Overdue)'}
+            </option>
+          </select>
+        </div>
+      )}
 
       {/* Main Inbox */}
       {isLoading ? (
@@ -661,44 +819,67 @@ export function PendingApprovalsInbox() {
               : 'Please ask Super Admin to assign an Authority Seat to your account in Authority Seats / User Management.'}
           </p>
         </div>
-      ) : data.applications.length === 0 ? (
+      ) : filteredInboxApps.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-500" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
-            {language === 'hi'
-              ? 'कोई लंबित आवेदन नहीं है'
-              : 'All caught up — no pending approvals'}
+            {data.applications.length === 0
+              ? language === 'hi'
+                ? 'कोई लंबित आवेदन नहीं है'
+                : 'All caught up — no pending approvals'
+              : language === 'hi'
+                ? 'फ़िल्टर से मेल खाती कोई फ़ाइल नहीं मिली'
+                : 'No pending files match your filters'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            {language === 'hi'
-              ? 'आपके पद पर इस समय कोई अवकाश आवेदन लंबित नहीं है।'
-              : 'There are currently no leave files waiting at your seat.'}
+            {data.applications.length === 0
+              ? language === 'hi'
+                ? 'आपके पद पर इस समय कोई अवकाश आवेदन लंबित नहीं है।'
+                : 'There are currently no leave files waiting at your seat.'
+              : language === 'hi'
+                ? 'कृपया खोज या यूनिट फ़िल्टर बदलकर देखें।'
+                : 'Try adjusting your search or SLA filter.'}
           </p>
         </div>
       ) : (
         <div className="space-y-3.5">
-          {data.applications.map((app) => {
+          {filteredInboxApps.map((app) => {
             const applicant = data.applicantsById[app.applicant_id];
             const rank = applicant?.rank_id ? data.ranksById[applicant.rank_id] : null;
             const unit = data.unitsById[app.unit_id];
             const appLogs = data.logsByApp[app.id] ?? [];
             const routing = data.routingByUnit[app.unit_id] ?? null;
+            const isActingCard =
+              Boolean(app.current_seat_id) &&
+              data.actingSeatIds.includes(app.current_seat_id as string);
+            const actingSeat = app.current_seat_id
+              ? data.seatsById[app.current_seat_id]
+              : null;
 
             return (
-              <LeaveMotionCard
-                key={app.id}
-                application={app}
-                applicantName={applicant?.full_name ?? 'Unknown Applicant'}
-                pnoNumber={applicant?.pno_number}
-                rank={rank}
-                unit={unit}
-                routing={routing}
-                seatsById={data.seatsById}
-                logs={appLogs}
-                nowMs={nowMs}
-                language={language}
-                onSelect={() => openReviewModal(app)}
-              />
+              <div key={app.id} className="space-y-1">
+                {isActingCard && actingSeat && (
+                  <div className="inline-flex items-center gap-1.5 rounded-t-lg border border-b-0 border-indigo-200 bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-800">
+                    <span>
+                      {language === 'hi' ? 'अतिरिक्त प्रभार:' : 'Additional Charge:'}{' '}
+                      {language === 'hi' ? actingSeat.title_hi : actingSeat.title_en}
+                    </span>
+                  </div>
+                )}
+                <LeaveMotionCard
+                  application={app}
+                  applicantName={applicant?.full_name ?? 'Unknown Applicant'}
+                  pnoNumber={applicant?.pno_number}
+                  rank={rank}
+                  unit={unit}
+                  routing={routing}
+                  seatsById={data.seatsById}
+                  logs={appLogs}
+                  nowMs={nowMs}
+                  language={language}
+                  onSelect={() => openReviewModal(app)}
+                />
+              </div>
             );
           })}
         </div>
@@ -1074,6 +1255,21 @@ export function PendingApprovalsInbox() {
               </div>
             )}
 
+            {nextForwardingSeat && (activeReviewSeat?.authority_level ?? 4) < 4 && (
+              <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs text-sky-900">
+                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-sky-700" />
+                <span>
+                  {language === 'hi' ? 'अगला अग्रेषण अधिकारी:' : 'Forwarding Target:'}{' '}
+                  <strong>
+                    {language === 'hi'
+                      ? nextForwardingSeat.title_hi
+                      : nextForwardingSeat.title_en}
+                  </strong>{' '}
+                  ({nextForwardingSeat.seat_code})
+                </span>
+              </div>
+            )}
+
             {/* Action Buttons */}
             <div className="grid gap-2.5 border-t border-slate-100 pt-4 sm:grid-cols-2">
               <button
@@ -1095,7 +1291,7 @@ export function PendingApprovalsInbox() {
                 <span>APPROVE (स्वीकृत करें)</span>
               </button>
 
-              {(data?.seat?.authority_level ?? 4) < 4 && (
+              {(activeReviewSeat?.authority_level ?? 4) < 4 && (
                 <button
                   type="button"
                   disabled={!canForward || Boolean(actingAction)}
@@ -1111,7 +1307,7 @@ export function PendingApprovalsInbox() {
                 </button>
               )}
 
-              {(data?.seat?.authority_level ?? 4) < 4 && (
+              {(activeReviewSeat?.authority_level ?? 4) < 4 && (
                 <button
                   type="button"
                   disabled={!canForward || Boolean(actingAction)}

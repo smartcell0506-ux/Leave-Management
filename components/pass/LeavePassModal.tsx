@@ -286,6 +286,27 @@ function LeavePassModalBody({
                   </p>
                 </div>
 
+                {(pass.leave_address || pass.contact_mobile) && (
+                  <div className="grid gap-3 rounded-lg border border-slate-300 px-3.5 py-2.5 sm:col-span-2 sm:grid-cols-2 print:col-span-2 print:grid-cols-2">
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                        अवकाश पता / Leave Address
+                      </p>
+                      <p className="mt-0.5 text-xs font-medium text-slate-900">
+                        {pass.leave_address || '—'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                        संपर्क मोबाइल / Contact Mobile
+                      </p>
+                      <p className="mt-0.5 font-mono text-xs font-medium text-slate-900">
+                        {pass.contact_mobile || '—'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 <div className="rounded-lg border border-slate-300 px-3.5 py-2.5 sm:col-span-2 print:col-span-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                     स्वीकृतकर्ता अधिकारी / Approved By

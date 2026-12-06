@@ -651,14 +651,16 @@ export function MasterLeaveTrackerView() {
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-red-800">
-              Pending &gt; 24 Hours
+              {language === 'hi' ? '24 घंटे से अधिक लंबित' : 'Pending > 24 Hours'}
             </span>
             <AlertTriangle className="h-4 w-4 text-red-600" />
           </div>
           <p className="mt-2 text-2xl font-bold text-red-700">
             {summary.pendingOver24h}
           </p>
-          <p className="mt-0.5 text-[11px] text-red-600">Critical / Overdue</p>
+          <p className="mt-0.5 text-[11px] text-red-600">
+            {language === 'hi' ? 'अतिगंभीर / विलंबित' : 'Critical / Overdue'}
+          </p>
         </button>
 
         <button
@@ -674,14 +676,16 @@ export function MasterLeaveTrackerView() {
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Currently On Leave
+              {language === 'hi' ? 'वर्तमान में अवकाश पर' : 'Currently On Leave'}
             </span>
             <PlaneTakeoff className="h-4 w-4 text-sky-600" />
           </div>
           <p className="mt-2 text-2xl font-bold text-sky-700">
             {summary.departed}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">GD Departed</p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {language === 'hi' ? 'जीडी रवानगी दर्ज' : 'GD Departed'}
+          </p>
         </button>
 
         <button
@@ -699,14 +703,16 @@ export function MasterLeaveTrackerView() {
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-rose-700">
-              Overstay
+              {language === 'hi' ? 'ओवरस्टे' : 'Overstay'}
             </span>
             <ShieldAlert className="h-4 w-4 text-rose-600" />
           </div>
           <p className="mt-2 text-2xl font-bold text-rose-700">
             {summary.overstay}
           </p>
-          <p className="mt-0.5 text-[11px] text-rose-600">Past return deadline</p>
+          <p className="mt-0.5 text-[11px] text-rose-600">
+            {language === 'hi' ? 'वापसी समय सीमा समाप्त' : 'Past return deadline'}
+          </p>
         </button>
       </div>
 
@@ -722,7 +728,11 @@ export function MasterLeaveTrackerView() {
                 setSearchQuery(e.target.value);
                 setDisplayLimit(100);
               }}
-              placeholder="Search PNO, Name, Unit, Reason..."
+              placeholder={
+                language === 'hi'
+                  ? 'पीएनओ, नाम, इकाई या कारण खोजें...'
+                  : 'Search PNO, Name, Unit, Reason...'
+              }
               className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
             />
           </div>
@@ -819,7 +829,7 @@ export function MasterLeaveTrackerView() {
               onClick={handleResetFilters}
               className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
             >
-              Reset Filters
+              {language === 'hi' ? 'फ़िल्टर रीसेट करें' : 'Reset Filters'}
             </button>
           )}
         </div>
@@ -832,10 +842,14 @@ export function MasterLeaveTrackerView() {
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <ListChecks className="mx-auto h-8 w-8 text-slate-400" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
-            No Leave Applications Match Filters
+            {language === 'hi'
+              ? 'फ़िल्टर से मेल खाने वाला कोई आवेदन नहीं मिला'
+              : 'No Leave Applications Match Filters'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Try clearing filters or refreshing to view live unit activity.
+            {language === 'hi'
+              ? 'लाइव गतिविधि देखने के लिए फ़िल्टर साफ़ करें या रीफ़्रेश करें।'
+              : 'Try clearing filters or refreshing to view live unit activity.'}
           </p>
         </div>
       ) : (
@@ -844,10 +858,20 @@ export function MasterLeaveTrackerView() {
             <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
               <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="px-4 py-3.5">Applicant</th>
-                  <th className="px-4 py-3.5">Leave Details</th>
-                  <th className="px-4 py-3.5">Currently Pending At / Status</th>
-                  <th className="px-4 py-3.5 text-right">Actions</th>
+                  <th className="px-4 py-3.5">
+                    {language === 'hi' ? 'आवेदक' : 'Applicant'}
+                  </th>
+                  <th className="px-4 py-3.5">
+                    {language === 'hi' ? 'अवकाश विवरण' : 'Leave Details'}
+                  </th>
+                  <th className="px-4 py-3.5">
+                    {language === 'hi'
+                      ? 'वर्तमान में किसके पास / स्थिति'
+                      : 'Currently Pending At / Status'}
+                  </th>
+                  <th className="px-4 py-3.5 text-right">
+                    {language === 'hi' ? 'कार्यवाही' : 'Actions'}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -996,7 +1020,9 @@ export function MasterLeaveTrackerView() {
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
                           >
                             <Eye className="h-3.5 w-3.5 text-[#0F2744]" />
-                            <span>View Journey</span>
+                            <span>
+                              {language === 'hi' ? 'प्रगति देखें' : 'View Journey'}
+                            </span>
                           </button>
 
                           {isPending && (
@@ -1012,7 +1038,7 @@ export function MasterLeaveTrackerView() {
                                 <MessageCircle className="h-3.5 w-3.5" />
                               )}
                               <span>
-                                Remind Officer
+                                {language === 'hi' ? 'रिमाइंडर भेजें' : 'Remind Officer'}
                                 {reminderCount > 0 ? ` (${reminderCount})` : ''}
                               </span>
                             </button>
@@ -1029,7 +1055,9 @@ export function MasterLeaveTrackerView() {
                               className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-800 transition-colors hover:bg-rose-100"
                             >
                               <RotateCcw className="h-3.5 w-3.5" />
-                              <span>Duty Recall</span>
+                              <span>
+                                {language === 'hi' ? 'ड्यूटी पर वापसी (Recall)' : 'Duty Recall'}
+                              </span>
                             </button>
                           )}
                         </div>

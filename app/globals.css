@@ -32,14 +32,17 @@
   .print-leave-pass-root,
   .print-leave-pass-root *,
   .print-hob-register-root,
-  .print-hob-register-root * {
+  .print-hob-register-root *,
+  .print-dashboard-report-root,
+  .print-dashboard-report-root * {
     visibility: visible !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
   .print-leave-pass-root,
-  .print-hob-register-root {
+  .print-hob-register-root,
+  .print-dashboard-report-root {
     position: absolute !important;
     top: 0 !important;
     left: 0 !important;

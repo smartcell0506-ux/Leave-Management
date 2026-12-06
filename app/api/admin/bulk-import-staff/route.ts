@@ -249,7 +249,26 @@ export async function POST(request: Request) {
       is_active: boolean;
     }> = [];
 
-    const seenBatchMobiles = new Set<string>();
+    // Pre-fetch existing mobiles across DB so shared/duplicate mobiles never abort a valid PNO account
+    const candidateMobiles = Array.from(
+      new Set(
+        newRows
+          .map((r) => r.normalizedMobile)
+          .filter((m): m is string => Boolean(m))
+      )
+    );
+    const existingMobileSet = new Set<string>();
+    if (candidateMobiles.length > 0) {
+      const { data: mobileRows } = await adminClient
+        .from('profiles')
+        .select('mobile')
+        .in('mobile', candidateMobiles);
+      for (const mr of mobileRows ?? []) {
+        if (mr.mobile) existingMobileSet.add(mr.mobile);
+      }
+    }
+
+    const seenBatchMobiles = new Set<string>(existingMobileSet);
 
     for (let i = 0; i < newRows.length; i += AUTH_CONCURRENCY) {
       const slice = newRows.slice(i, i + AUTH_CONCURRENCY);

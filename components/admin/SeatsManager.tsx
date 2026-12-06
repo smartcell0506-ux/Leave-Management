@@ -146,7 +146,11 @@ async function fetchSeatsAndOfficers(): Promise<{
   const units = (unitsRes.data ?? []) as Unit[];
 
   const linkedIds = Array.from(
-    new Set(seats.map((s) => s.user_id).filter((id): id is string => Boolean(id)))
+    new Set(
+      seats
+        .flatMap((s) => [s.user_id, s.acting_user_id])
+        .filter((id): id is string => Boolean(id))
+    )
   );
 
   const [authorityRes, linkedRes] = await Promise.all([
@@ -433,6 +437,8 @@ export function SeatsManager() {
   const [officerMobile, setOfficerMobile] = useState('');
   const [linkedUserId, setLinkedUserId] = useState('');
   const [selectedSeatOfficer, setSelectedSeatOfficer] = useState<OfficerOption | null>(null);
+  const [actingUserId, setActingUserId] = useState('');
+  const [selectedActingOfficer, setSelectedActingOfficer] = useState<OfficerOption | null>(null);
   const [isSavingSeat, setIsSavingSeat] = useState(false);
   const unitPickerRef = useRef<HTMLDivElement | null>(null);
 
@@ -610,11 +616,16 @@ export function SeatsManager() {
     setOfficerMobile('');
     setLinkedUserId('');
     setSelectedSeatOfficer(null);
+    setActingUserId('');
+    setSelectedActingOfficer(null);
     setIsSeatModalOpen(true);
   }
 
   function openEditModal(seat: Seat) {
     const currentOfficer = seat.user_id ? officerById.get(seat.user_id) ?? null : null;
+    const currentActing = seat.acting_user_id
+      ? officerById.get(seat.acting_user_id) ?? null
+      : null;
     setEditingSeat(seat);
     setSeatCode(seat.seat_code);
     setTitleEn(seat.title_en);
@@ -628,6 +639,8 @@ export function SeatsManager() {
     setOfficerMobile(seat.current_officer_mobile ?? '');
     setLinkedUserId(seat.user_id ?? '');
     setSelectedSeatOfficer(currentOfficer);
+    setActingUserId(seat.acting_user_id ?? '');
+    setSelectedActingOfficer(currentActing);
     setIsSeatModalOpen(true);
   }
 
@@ -680,6 +693,16 @@ export function SeatsManager() {
     setOfficerMobile('');
   }
 
+  function handleSelectActingOfficer(officer: OfficerOption) {
+    setActingUserId(officer.id);
+    setSelectedActingOfficer(officer);
+  }
+
+  function handleClearActingOfficer() {
+    setActingUserId('');
+    setSelectedActingOfficer(null);
+  }
+
   function openTransferModal(seat: Seat) {
     const currentOfficer = seat.user_id ? officerById.get(seat.user_id) ?? null : null;
     setTransferSeat(seat);
@@ -723,6 +746,8 @@ export function SeatsManager() {
     try {
       const supabase = createClient();
       const nextUserId = linkedUserId || null;
+      const nextActingUserId =
+        actingUserId && actingUserId !== nextUserId ? actingUserId : null;
 
       let savedSeatId: string | null = null;
 
@@ -737,6 +762,7 @@ export function SeatsManager() {
             current_officer_name: officerName.trim() || null,
             current_officer_mobile: officerMobile.trim() || null,
             user_id: nextUserId,
+            acting_user_id: nextActingUserId,
           })
           .eq('id', editingSeat.id);
         if (error) throw error;
@@ -754,6 +780,7 @@ export function SeatsManager() {
             current_officer_name: officerName.trim() || null,
             current_officer_mobile: officerMobile.trim() || null,
             user_id: nextUserId,
+            acting_user_id: nextActingUserId,
           })
           .select('id')
           .single();
@@ -992,6 +1019,9 @@ export function SeatsManager() {
                   const linkedOfficer = seat.user_id
                     ? officerById.get(seat.user_id)
                     : undefined;
+                  const actingOfficer = seat.acting_user_id
+                    ? officerById.get(seat.acting_user_id)
+                    : undefined;
 
                   return (
                     <tr key={seat.id} className="transition-colors hover:bg-slate-50/70">
@@ -1028,8 +1058,14 @@ export function SeatsManager() {
                           </div>
                         ) : (
                           <span className="text-xs italic text-slate-400">
-                            Vacant / Unassigned
+                            {language === 'hi' ? 'रिक्त / अनियुक्त' : 'Vacant / Unassigned'}
                           </span>
+                        )}
+                        {actingOfficer && (
+                          <p className="mt-1 inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                            {language === 'hi' ? 'अतिरिक्त प्रभार:' : 'Addl. Charge:'}{' '}
+                            {actingOfficer.full_name}
+                          </p>
                         )}
                       </td>
                       <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
@@ -1304,6 +1340,20 @@ export function SeatsManager() {
             defaultDropdownOpen={false}
             onSelect={handleSelectSeatOfficer}
             onClear={handleClearSeatOfficer}
+            onSearchError={handlePersonnelSearchError}
+          />
+
+          <OfficerSearchCombobox
+            key={isSeatModalOpen ? `acting-${editingSeat?.id ?? 'new'}` : 'closed-acting'}
+            active={isSeatModalOpen}
+            label="Additional Charge / Link Officer (Optional)"
+            selectedUserId={actingUserId}
+            selectedOfficer={selectedActingOfficer}
+            unlinkLabel="Remove Link Officer"
+            helperText="Assign an existing AUTHORITY officer to also view & approve pending files for this seat (without losing their primary seat)."
+            defaultDropdownOpen={false}
+            onSelect={handleSelectActingOfficer}
+            onClear={handleClearActingOfficer}
             onSearchError={handlePersonnelSearchError}
           />
 

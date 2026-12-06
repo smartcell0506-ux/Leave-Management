@@ -71,6 +71,20 @@ export default async function VerifyPassPage({
           subtitle: 'आमद की निर्धारित समय-सीमा समाप्त हो चुकी है।',
           Icon: AlertTriangle,
         }
+      : pass.status === 'CANCELLED'
+        ? {
+            bg: 'border-red-400 bg-red-50 text-red-900',
+            title: 'LEAVE CANCELLED — DO NOT HONOR',
+            subtitle: 'यह अवकाश स्वीकृति के बाद निरस्त कर दिया गया है (CANCELLED)।',
+            Icon: XCircle,
+          }
+      : pass.status === 'EXPIRED'
+        ? {
+            bg: 'border-orange-300 bg-orange-50 text-orange-900',
+            title: 'LEAVE EXPIRED — NOT VALID',
+            subtitle: 'निर्धारित अवधि तक रवानगी न होने के कारण यह अवकाश स्वतः समाप्त हो चुका है।',
+            Icon: AlertTriangle,
+          }
       : pass.status === 'RETURNED'
         ? {
             bg: 'border-slate-300 bg-slate-100 text-slate-900',
@@ -219,6 +233,27 @@ export default async function VerifyPassPage({
                   <p className="mt-0.5 font-mono text-xs font-semibold text-slate-800">
                     {pass.gd_departure_no}
                   </p>
+                </div>
+              )}
+
+              {(pass.leave_address || pass.contact_mobile) && (
+                <div className="sm:col-span-2 grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Leave Address
+                    </p>
+                    <p className="mt-0.5 text-xs font-medium text-slate-800">
+                      {pass.leave_address || '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Contact Mobile
+                    </p>
+                    <p className="mt-0.5 font-mono text-xs font-medium text-slate-800">
+                      {pass.contact_mobile || '—'}
+                    </p>
+                  </div>
                 </div>
               )}
 

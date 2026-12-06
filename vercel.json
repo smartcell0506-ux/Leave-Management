@@ -1,16 +1,16 @@
 {
   "crons": [
     {
+      "path": "/api/cron/expire-leaves",
+      "schedule": "35 18 * * *"
+    },
+    {
       "path": "/api/cron/escalate",
-      "schedule": "0 * * * *"
+      "schedule": "40 18 * * *"
     },
     {
       "path": "/api/cron/overstay",
-      "schedule": "15 * * * *"
-    },
-    {
-      "path": "/api/cron/expire-leaves",
-      "schedule": "35 18 * * *"
+      "schedule": "45 18 * * *"
     }
   ]
 }

@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   LayoutDashboard,
   Loader2,
+  Printer,
   RefreshCw,
   Search,
   Users,
@@ -18,6 +19,7 @@ import { createClient } from '@/lib/supabase/client';
 import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import {
@@ -499,6 +501,18 @@ export function AdminDashboardView() {
 
           <button
             type="button"
+            onClick={() => window.print()}
+            disabled={isLoading}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60"
+          >
+            <Printer className="h-4 w-4 text-[#0F2744]" />
+            <span>
+              {language === 'hi' ? 'दैनिक जनशक्ति रिपोर्ट प्रिंट करें' : 'Print Daily Strength Report'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setIsExportOpen(true)}
             disabled={isLoading}
             className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-60"
@@ -668,7 +682,30 @@ export function AdminDashboardView() {
               : 'No active units found for the selected filter.'}
           </div>
         ) : (
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+          <div className="print-dashboard-report-root overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+            {/* Print-Only Official Daily Parade & Strength Header */}
+            <div className="hidden items-center justify-between border-b border-slate-300 px-5 py-4 print:flex">
+              <div className="flex items-center gap-3">
+                <EmblemPlaceholder
+                  size="md"
+                  label="Uttar Pradesh Police — Ayodhya Police Emblem"
+                />
+                <div>
+                  <p className="text-base font-bold text-[#0F2744]">
+                    उत्तर प्रदेश पुलिस — अयोध्या पुलिस (दैनिक जनशक्ति एवं अवकाश रिपोर्ट)
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    Daily Morning Strength &amp; Leave Status · Active Personnel:{' '}
+                    {(data?.profiles ?? []).filter((p) => p.is_active).length} · On Leave:{' '}
+                    {kpis.onLeave} · Pending: {kpis.pending} · Overstay: {kpis.overstay}
+                  </p>
+                </div>
+              </div>
+              <p className="text-[11px] font-medium text-slate-500">
+                {formatTimestampIst(new Date(nowMs).toISOString(), language)}
+              </p>
+            </div>
+
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
                 <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -686,6 +723,9 @@ export function AdminDashboardView() {
                       {language === 'hi' ? 'अवकाश पर' : 'On Leave'}
                     </th>
                     <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'उपलब्ध बल' : 'Present Strength'}
+                    </th>
+                    <th className="px-4 py-3.5">
                       {language === 'hi' ? 'लंबित' : 'Pending'}
                     </th>
                     <th className="px-4 py-3.5">
@@ -694,36 +734,42 @@ export function AdminDashboardView() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {unitRows.map((row) => (
-                    <tr key={row.unit.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 font-medium text-slate-900">
-                        {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-600">
-                        <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-semibold">
-                          {row.unit.unit_type}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-xs font-semibold text-slate-800">
-                        {row.totalPersonnel}
-                      </td>
-                      <td className="px-4 py-3 text-xs font-semibold text-sky-700">
-                        {row.onLeave}
-                      </td>
-                      <td className="px-4 py-3 text-xs font-semibold text-amber-700">
-                        {row.pending}
-                      </td>
-                      <td className="px-4 py-3 text-xs font-bold">
-                        {row.overstay > 0 ? (
-                          <span className="inline-flex rounded-full bg-red-100 px-2.5 py-0.5 text-red-700">
-                            {row.overstay}
+                  {unitRows.map((row) => {
+                    const availableStrength = Math.max(0, row.totalPersonnel - row.onLeave);
+                    return (
+                      <tr key={row.unit.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3 font-medium text-slate-900">
+                          {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-600">
+                          <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-semibold">
+                            {row.unit.unit_type}
                           </span>
-                        ) : (
-                          <span className="text-slate-400">0</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="px-4 py-3 text-xs font-semibold text-slate-800">
+                          {row.totalPersonnel}
+                        </td>
+                        <td className="px-4 py-3 text-xs font-semibold text-sky-700">
+                          {row.onLeave}
+                        </td>
+                        <td className="px-4 py-3 text-xs font-semibold text-emerald-700">
+                          {availableStrength}
+                        </td>
+                        <td className="px-4 py-3 text-xs font-semibold text-amber-700">
+                          {row.pending}
+                        </td>
+                        <td className="px-4 py-3 text-xs font-bold">
+                          {row.overstay > 0 ? (
+                            <span className="inline-flex rounded-full bg-red-100 px-2.5 py-0.5 text-red-700">
+                              {row.overstay}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">0</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

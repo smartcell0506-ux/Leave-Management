@@ -63,30 +63,32 @@ async function fetchUnitLeaveStatusData(
 }> {
   const supabase = createClient();
 
-  let seatInfo: Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'> | null =
-    null;
+  const seatFilter = profileSeatId
+    ? `id.eq.${profileSeatId},user_id.eq.${userId},acting_user_id.eq.${userId}`
+    : `user_id.eq.${userId},acting_user_id.eq.${userId}`;
 
-  if (profileSeatId) {
-    const { data } = await supabase
-      .from('seats')
-      .select('id, seat_code, title_en, title_hi')
-      .eq('id', profileSeatId)
-      .maybeSingle();
-    seatInfo = (data ?? null) as Pick<
-      Seat,
-      'id' | 'seat_code' | 'title_en' | 'title_hi'
-    > | null;
-  } else {
-    const { data } = await supabase
-      .from('seats')
-      .select('id, seat_code, title_en, title_hi')
-      .eq('user_id', userId)
-      .maybeSingle();
-    seatInfo = (data ?? null) as Pick<
-      Seat,
-      'id' | 'seat_code' | 'title_en' | 'title_hi'
-    > | null;
-  }
+  const { data: seatsData } = await supabase
+    .from('seats')
+    .select('id, seat_code, title_en, title_hi')
+    .eq('is_active', true)
+    .or(seatFilter);
+
+  const heldSeats = (seatsData ?? []) as Pick<
+    Seat,
+    'id' | 'seat_code' | 'title_en' | 'title_hi'
+  >[];
+  const seatIds = heldSeats.map((s) => s.id);
+  const primarySeat =
+    heldSeats.find((s) => s.id === profileSeatId) ?? heldSeats[0] ?? null;
+  const seatInfo: Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'> | null =
+    heldSeats.length <= 1
+      ? primarySeat
+      : {
+          id: primarySeat!.id,
+          seat_code: heldSeats.map((s) => s.seat_code).join(', '),
+          title_en: heldSeats.map((s) => s.title_en).join(' + '),
+          title_hi: heldSeats.map((s) => s.title_hi).join(' + '),
+        };
 
   if (!seatInfo) {
     return {
@@ -102,12 +104,19 @@ async function fetchUnitLeaveStatusData(
     };
   }
 
+  const routingOrFilter = seatIds
+    .flatMap((id) => [
+      `level_1_seat_id.eq.${id}`,
+      `level_2_seat_id.eq.${id}`,
+      `level_3_seat_id.eq.${id}`,
+      `level_4_seat_id.eq.${id}`,
+    ])
+    .join(',');
+
   const { data: routingRows, error: routingError } = await supabase
     .from('routing_matrix')
     .select('*')
-    .or(
-      `level_1_seat_id.eq.${seatInfo.id},level_2_seat_id.eq.${seatInfo.id},level_3_seat_id.eq.${seatInfo.id},level_4_seat_id.eq.${seatInfo.id}`
-    );
+    .or(routingOrFilter);
 
   if (routingError) throw routingError;
 

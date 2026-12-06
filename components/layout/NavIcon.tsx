@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   Clock,
   FilePlus2,
+  FileSpreadsheet,
   GitBranch,
   History,
   LayoutDashboard,
@@ -47,6 +48,8 @@ export function NavIcon({ name, className = 'h-4 w-4' }: NavIconProps) {
       return <CalendarCheck className={className} />;
     case 'file-plus-2':
       return <FilePlus2 className={className} />;
+    case 'file-spreadsheet':
+      return <FileSpreadsheet className={className} />;
     case 'clock':
       return <Clock className={className} />;
   }

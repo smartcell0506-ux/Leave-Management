@@ -1,24 +1,36 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, Printer, Search, ShieldAlert } from 'lucide-react';
+import {
+  Activity,
+  CheckCircle2,
+  Eye,
+  Printer,
+  Search,
+  ShieldAlert,
+  XCircle,
+} from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import { LeaveMotionCard, type LeaveMotionSeatSnippet } from '@/components/LeaveMotionCard';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
 import type {
   ApplicationStatus,
+  ApprovalLog,
   LeaveApplication,
   Profile,
   Rank,
+  RoutingMatrix,
   Seat,
   Unit,
 } from '@/types/database';
 
-type StatusFilter = 'ALL' | 'APPROVED' | 'DEPARTED' | 'OVERSTAY';
+type StatusFilter = 'ALL' | 'APPROVED' | 'REJECTED' | 'DEPARTED' | 'OVERSTAY';
 
 type UnitSnippet = Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'>;
 type ApplicantSnippet = Pick<
@@ -29,7 +41,9 @@ type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
 
 const STATUS_BADGE_STYLES: Record<string, string> = {
   APPROVED: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  REJECTED: 'border-red-200 bg-red-50 text-red-700',
   DEPARTED: 'border-sky-200 bg-sky-50 text-sky-700',
+  RETURNED: 'border-slate-200 bg-slate-100 text-slate-700',
   OVERSTAY: 'border-rose-300 bg-rose-50 text-rose-800',
 };
 
@@ -43,6 +57,9 @@ async function fetchUnitLeaveStatusData(
   applicantsById: Record<string, ApplicantSnippet>;
   ranksById: Record<string, RankSnippet>;
   unitsById: Record<string, UnitSnippet>;
+  seatsById: Record<string, LeaveMotionSeatSnippet>;
+  routingByUnit: Record<string, RoutingMatrix>;
+  logsByApp: Record<string, ApprovalLog[]>;
 }> {
   const supabase = createClient();
 
@@ -79,21 +96,28 @@ async function fetchUnitLeaveStatusData(
       applicantsById: {},
       ranksById: {},
       unitsById: {},
+      seatsById: {},
+      routingByUnit: {},
+      logsByApp: {},
     };
   }
 
   const { data: routingRows, error: routingError } = await supabase
     .from('routing_matrix')
-    .select('unit_id')
+    .select('*')
     .or(
       `level_1_seat_id.eq.${seatInfo.id},level_2_seat_id.eq.${seatInfo.id},level_3_seat_id.eq.${seatInfo.id},level_4_seat_id.eq.${seatInfo.id}`
     );
 
   if (routingError) throw routingError;
 
-  const mappedUnitIds = Array.from(
-    new Set((routingRows ?? []).map((r) => r.unit_id as string))
-  );
+  const typedRouting = (routingRows ?? []) as RoutingMatrix[];
+  const mappedUnitIds = Array.from(new Set(typedRouting.map((r) => r.unit_id)));
+
+  const routingByUnit: Record<string, RoutingMatrix> = {};
+  typedRouting.forEach((r) => {
+    routingByUnit[r.unit_id] = r;
+  });
 
   if (mappedUnitIds.length === 0) {
     return {
@@ -103,13 +127,19 @@ async function fetchUnitLeaveStatusData(
       applicantsById: {},
       ranksById: {},
       unitsById: {},
+      seatsById: {},
+      routingByUnit: {},
+      logsByApp: {},
     };
   }
 
-  // Real-time overstay check before reading unit status
-  await supabase.rpc('flag_overstay_leaves');
+  // Real-time overstay & midnight expiry sync before reading unit status
+  await Promise.all([
+    supabase.rpc('flag_overstay_leaves'),
+    supabase.rpc('expire_unactioned_leaves'),
+  ]);
 
-  const [unitsRes, appsRes, ranksRes] = await Promise.all([
+  const [unitsRes, appsRes, ranksRes, seatsRes] = await Promise.all([
     supabase
       .from('units')
       .select('id, name_en, name_hi, unit_type')
@@ -119,14 +149,20 @@ async function fetchUnitLeaveStatusData(
       .from('leave_applications')
       .select('*')
       .in('unit_id', mappedUnitIds)
-      .in('status', ['APPROVED', 'DEPARTED', 'OVERSTAY'])
-      .order('start_date', { ascending: true }),
+      .in('status', ['APPROVED', 'REJECTED', 'DEPARTED', 'OVERSTAY', 'RETURNED'])
+      .order('updated_at', { ascending: false })
+      .range(0, 999),
     supabase.from('ranks').select('id, name_en, name_hi, code'),
+    supabase
+      .from('seats')
+      .select('id, seat_code, title_en, title_hi, authority_level')
+      .range(0, 999),
   ]);
 
   if (unitsRes.error) throw unitsRes.error;
   if (appsRes.error) throw appsRes.error;
   if (ranksRes.error) throw ranksRes.error;
+  if (seatsRes.error) throw seatsRes.error;
 
   const mappedUnits = (unitsRes.data ?? []) as UnitSnippet[];
   const applications = (appsRes.data ?? []) as LeaveApplication[];
@@ -141,17 +177,42 @@ async function fetchUnitLeaveStatusData(
     ranksById[r.id] = r;
   });
 
+  const seatsById: Record<string, LeaveMotionSeatSnippet> = {};
+  ((seatsRes.data ?? []) as LeaveMotionSeatSnippet[]).forEach((s) => {
+    seatsById[s.id] = s;
+  });
+
   const applicantsById: Record<string, ApplicantSnippet> = {};
+  const logsByApp: Record<string, ApprovalLog[]> = {};
+
   if (applications.length > 0) {
     const applicantIds = Array.from(new Set(applications.map((a) => a.applicant_id)));
-    const { data: applicantsData, error: applicantsError } = await supabase
-      .from('profiles')
-      .select('id, pno_number, full_name, rank_id, mobile')
-      .in('id', applicantIds);
+    const appIds = applications.map((a) => a.id);
 
-    if (applicantsError) throw applicantsError;
-    ((applicantsData ?? []) as ApplicantSnippet[]).forEach((p) => {
+    const [applicantsRes, logsRes] = await Promise.all([
+      supabase
+        .from('profiles')
+        .select('id, pno_number, full_name, rank_id, mobile')
+        .in('id', applicantIds),
+      supabase
+        .from('approval_logs')
+        .select('*')
+        .in('application_id', appIds)
+        .order('created_at', { ascending: true }),
+    ]);
+
+    if (applicantsRes.error) throw applicantsRes.error;
+    if (logsRes.error) throw logsRes.error;
+
+    ((applicantsRes.data ?? []) as ApplicantSnippet[]).forEach((p) => {
       applicantsById[p.id] = p;
+    });
+
+    ((logsRes.data ?? []) as ApprovalLog[]).forEach((log) => {
+      if (!logsByApp[log.application_id]) {
+        logsByApp[log.application_id] = [];
+      }
+      logsByApp[log.application_id].push(log);
     });
   }
 
@@ -162,6 +223,9 @@ async function fetchUnitLeaveStatusData(
     applicantsById,
     ranksById,
     unitsById,
+    seatsById,
+    routingByUnit,
+    logsByApp,
   };
 }
 
@@ -181,12 +245,21 @@ export function UnitLeaveStatusView() {
   >({});
   const [ranksById, setRanksById] = useState<Record<string, RankSnippet>>({});
   const [unitsById, setUnitsById] = useState<Record<string, UnitSnippet>>({});
+  const [seatsById, setSeatsById] = useState<Record<string, LeaveMotionSeatSnippet>>(
+    {}
+  );
+  const [routingByUnit, setRoutingByUnit] = useState<Record<string, RoutingMatrix>>(
+    {}
+  );
+  const [logsByApp, setLogsByApp] = useState<Record<string, ApprovalLog[]>>({});
   const [isLoading, setIsLoading] = useState(true);
+  const [nowMs] = useState(() => Date.now());
 
   const [unitFilter, setUnitFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [passAppId, setPassAppId] = useState<string | null>(null);
+  const [detailApp, setDetailApp] = useState<LeaveApplication | null>(null);
 
   useEffect(() => {
     if (!profile) return;
@@ -201,6 +274,9 @@ export function UnitLeaveStatusView() {
         setApplicantsById(res.applicantsById);
         setRanksById(res.ranksById);
         setUnitsById(res.unitsById);
+        setSeatsById(res.seatsById);
+        setRoutingByUnit(res.routingByUnit);
+        setLogsByApp(res.logsByApp);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -227,7 +303,9 @@ export function UnitLeaveStatusView() {
         ? applications
         : applications.filter((a) => a.unit_id === unitFilter);
     return {
+      all: unitScoped.length,
       approved: unitScoped.filter((a) => a.status === 'APPROVED').length,
+      rejected: unitScoped.filter((a) => a.status === 'REJECTED').length,
       departed: unitScoped.filter((a) => a.status === 'DEPARTED').length,
       overstay: unitScoped.filter((a) => a.status === 'OVERSTAY').length,
     };
@@ -247,10 +325,41 @@ export function UnitLeaveStatusView() {
     });
   }, [applications, applicantsById, unitFilter, statusFilter, searchQuery]);
 
+  function getDecisionMeta(app: LeaveApplication) {
+    const logs = logsByApp[app.id] ?? [];
+    const decisionLog = [...logs]
+      .reverse()
+      .find((l) => l.action === 'APPROVE' || l.action === 'REJECT');
+
+    const seatFromLog = decisionLog?.actor_seat_id
+      ? seatsById[decisionLog.actor_seat_id]
+      : undefined;
+
+    const isRejected = app.status === 'REJECTED';
+    const seatLabel = isRejected
+      ? seatFromLog
+        ? `${seatFromLog.title_en} (${seatFromLog.title_hi})`
+        : decisionLog?.actor_name || 'Senior Authority'
+      : app.approved_by_seat_title ||
+        (seatFromLog
+          ? `${seatFromLog.title_en} (${seatFromLog.title_hi})`
+          : decisionLog?.actor_name || 'Approving Authority');
+
+    const officerName = isRejected
+      ? decisionLog?.actor_name ?? null
+      : app.approved_by_officer_name ?? decisionLog?.actor_name ?? null;
+    const decidedAt = isRejected
+      ? decisionLog?.created_at ?? app.updated_at
+      : app.approved_at ?? decisionLog?.created_at ?? null;
+    const remarks = decisionLog?.remarks ?? null;
+
+    return { isRejected, seatLabel, officerName, decidedAt, remarks };
+  }
+
   if (!profile) return null;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto max-w-7xl space-y-6">
       {/* Header */}
       <div className="flex items-center gap-3">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
@@ -258,45 +367,49 @@ export function UnitLeaveStatusView() {
         </div>
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
-            {language === 'hi' ? 'इकाई अवकाश स्थिति' : 'Unit Leave Status'}
+            {language === 'hi'
+              ? 'थाना/शाखा अवकाश स्थिति व स्वीकृतियां'
+              : 'Unit Leave Status & Decisions'}
           </h1>
           <p className="text-xs text-slate-500">
             {seat
-              ? `${language === 'hi' ? seat.title_hi : seat.title_en} (${mappedUnits.length} ${
-                  language === 'hi' ? 'संबद्ध इकाइयाँ' : 'mapped units'
-                })`
+              ? `${language === 'hi' ? seat.title_hi : seat.title_en} · ${mappedUnits.length} ${
+                  language === 'hi' ? 'संबद्ध इकाइयाँ' : 'mapped unit(s)'
+                }`
               : language === 'hi'
-                ? 'आपके अधीन इकाइयों में स्वीकृत, प्रस्थान एवं ओवरस्टे कार्मिक'
-                : 'Read-only overview of approved, departed, and overstay personnel in your mapped units'}
+                ? 'उच्चाधिकारियों द्वारा स्वीकृत/अस्वीकृत, रवाना एवं ओवरस्टे अवकाश विवरण'
+                : 'Downward visibility of senior authority decisions, departed, and overstay personnel'}
           </p>
         </div>
       </div>
 
       {/* Summary Strip */}
-      <div className="grid grid-cols-3 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
         <div className="rounded-2xl border border-emerald-200/80 bg-white p-4 shadow-2xs">
           <p className="text-xs font-medium text-emerald-700">
-            {language === 'hi' ? 'स्वीकृत (प्रस्थान शेष)' : 'Approved'}
+            {language === 'hi' ? 'ऊपर से स्वीकृत' : 'Approved by Senior Authority'}
           </p>
           <p className="mt-1 text-2xl font-bold text-emerald-700">
             {counts.approved}
           </p>
         </div>
+        <div className="rounded-2xl border border-red-200/80 bg-white p-4 shadow-2xs">
+          <p className="text-xs font-medium text-red-700">
+            {language === 'hi' ? 'अस्वीकृत' : 'Rejected'}
+          </p>
+          <p className="mt-1 text-2xl font-bold text-red-700">{counts.rejected}</p>
+        </div>
         <div className="rounded-2xl border border-sky-200/80 bg-white p-4 shadow-2xs">
           <p className="text-xs font-medium text-sky-700">
-            {language === 'hi' ? 'अवकाश पर (Departed)' : 'Departed'}
+            {language === 'hi' ? 'वर्तमान में अवकाश पर' : 'On Leave / Departed'}
           </p>
-          <p className="mt-1 text-2xl font-bold text-sky-700">
-            {counts.departed}
-          </p>
+          <p className="mt-1 text-2xl font-bold text-sky-700">{counts.departed}</p>
         </div>
         <div className="rounded-2xl border border-rose-200/80 bg-white p-4 shadow-2xs">
           <p className="text-xs font-medium text-rose-700">
-            {language === 'hi' ? 'ओवरस्टे (Overstay)' : 'Overstay'}
+            {language === 'hi' ? 'विलंब / ओवरस्टे' : 'Overstay'}
           </p>
-          <p className="mt-1 text-2xl font-bold text-rose-700">
-            {counts.overstay}
-          </p>
+          <p className="mt-1 text-2xl font-bold text-rose-700">{counts.overstay}</p>
         </div>
       </div>
 
@@ -320,20 +433,65 @@ export function UnitLeaveStatusView() {
           </select>
 
           <div className="flex flex-wrap gap-1.5">
-            {(['ALL', 'APPROVED', 'DEPARTED', 'OVERSTAY'] as const).map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setStatusFilter(st)}
-                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                  statusFilter === st
-                    ? 'bg-[#0F2744] text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {st === 'ALL' ? 'All' : st}
-              </button>
-            ))}
+            {(
+              [
+                {
+                  key: 'ALL',
+                  en: 'All',
+                  hi: 'सभी',
+                  count: counts.all,
+                },
+                {
+                  key: 'APPROVED',
+                  en: 'Approved by Senior Authority',
+                  hi: 'ऊपर से स्वीकृत',
+                  count: counts.approved,
+                },
+                {
+                  key: 'REJECTED',
+                  en: 'Rejected',
+                  hi: 'अस्वीकृत',
+                  count: counts.rejected,
+                },
+                {
+                  key: 'DEPARTED',
+                  en: 'On Leave / Departed',
+                  hi: 'वर्तमान में अवकाश पर',
+                  count: counts.departed,
+                },
+                {
+                  key: 'OVERSTAY',
+                  en: 'Overstay',
+                  hi: 'विलंब / ओवरस्टे',
+                  count: counts.overstay,
+                },
+              ] as const
+            ).map((tab) => {
+              const active = statusFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.key)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'bg-[#0F2744] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  <span>{language === 'hi' ? tab.hi : tab.en}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
+                      active
+                        ? 'bg-white/20 text-white'
+                        : 'bg-white text-slate-700'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -351,7 +509,7 @@ export function UnitLeaveStatusView() {
 
       {/* Table */}
       {isLoading ? (
-        <TableSkeleton rows={6} columns={6} />
+        <TableSkeleton rows={6} columns={7} />
       ) : !seat ? (
         <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
           <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
@@ -366,8 +524,8 @@ export function UnitLeaveStatusView() {
           <Activity className="mx-auto h-8 w-8 text-slate-400" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
             {language === 'hi'
-              ? 'कोई सक्रिय या स्वीकृत अवकाश रिकॉर्ड नहीं मिला'
-              : 'No approved, departed, or overstay personnel found'}
+              ? 'कोई अवकाश निर्णय रिकॉर्ड नहीं मिला'
+              : 'No leave decision records found'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             {mappedUnits.length === 0
@@ -389,22 +547,23 @@ export function UnitLeaveStatusView() {
                     {language === 'hi' ? 'कार्मिक / पीएनओ' : 'Personnel / PNO'}
                   </th>
                   <th className="px-4 py-3.5">
-                    {language === 'hi' ? 'इकाई / थाना' : 'Unit / Thana'}
+                    {language === 'hi' ? 'इकाई / अवधि' : 'Unit & Dates'}
                   </th>
                   <th className="px-4 py-3.5">
-                    {language === 'hi' ? 'प्रकार एवं दिन' : 'Leave & Days'}
+                    {language === 'hi'
+                      ? 'आवेदित बनाम स्वीकृत दिन'
+                      : 'Applied vs Final Days'}
                   </th>
                   <th className="px-4 py-3.5">
-                    {language === 'hi' ? 'अवकाश अवधि' : 'Leave Period'}
-                  </th>
-                  <th className="px-4 py-3.5">
-                    {language === 'hi' ? 'आमद अंतिम समय-सीमा' : 'Return Deadline'}
+                    {language === 'hi'
+                      ? 'कहाँ से स्वीकृत/अस्वीकृत'
+                      : 'Decided By (Decision Source)'}
                   </th>
                   <th className="px-4 py-3.5">
                     {language === 'hi' ? 'स्थिति' : 'Status'}
                   </th>
                   <th className="px-4 py-3.5 text-right">
-                    {language === 'hi' ? 'प्रमाण-पत्र' : 'Pass'}
+                    {language === 'hi' ? 'कार्रवाई' : 'View / Pass'}
                   </th>
                 </tr>
               </thead>
@@ -415,11 +574,12 @@ export function UnitLeaveStatusView() {
                     ? ranksById[applicant.rank_id]
                     : null;
                   const unit = unitsById[app.unit_id];
+                  const decision = getDecisionMeta(app);
 
                   return (
                     <tr key={app.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3.5">
-                        <p className="font-medium text-slate-900">
+                        <p className="font-semibold text-slate-900">
                           {applicant?.full_name ?? '—'}
                         </p>
                         <p className="font-mono text-[11px] text-slate-500">
@@ -427,33 +587,75 @@ export function UnitLeaveStatusView() {
                           {rank
                             ? ` · ${
                                 language === 'hi' ? rank.name_hi : rank.name_en
-                              }`
+                              } (${rank.code})`
                             : ''}
                         </p>
                       </td>
-                      <td className="px-4 py-3.5 text-xs text-slate-700">
-                        {unit
-                          ? language === 'hi'
-                            ? unit.name_hi
-                            : unit.name_en
-                          : '—'}
+                      <td className="px-4 py-3.5 text-xs">
+                        <p className="font-medium text-slate-800">
+                          {unit
+                            ? language === 'hi'
+                              ? unit.name_hi
+                              : unit.name_en
+                            : '—'}
+                        </p>
+                        <p className="mt-0.5 text-slate-600">
+                          {formatDisplayDate(app.start_date, language)} –{' '}
+                          {formatDisplayDate(app.end_date, language)}
+                        </p>
                       </td>
                       <td className="px-4 py-3.5 text-xs">
-                        <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-semibold text-slate-800">
-                          {app.leave_type}
-                        </span>
-                        <span className="ml-2 font-semibold text-slate-900">
-                          {app.current_recommended_days}d
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-semibold text-slate-800">
+                            {app.leave_type}
+                          </span>
+                          <span className="text-slate-600">
+                            Applied: <strong>{app.applied_days}d</strong>
+                          </span>
+                          <span className="text-slate-300">→</span>
+                          <span
+                            className={`font-bold ${
+                              decision.isRejected
+                                ? 'text-red-700'
+                                : 'text-emerald-700'
+                            }`}
+                          >
+                            {decision.isRejected
+                              ? 'Rejected'
+                              : `Final: ${app.current_recommended_days}d`}
+                          </span>
+                        </div>
                       </td>
-                      <td className="px-4 py-3.5 text-xs text-slate-700">
-                        {formatDisplayDate(app.start_date, language)} –{' '}
-                        {formatDisplayDate(app.end_date, language)}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs text-slate-600">
-                        {app.return_deadline_at
-                          ? formatTimestampIst(app.return_deadline_at, language)
-                          : '—'}
+                      <td className="max-w-xs px-4 py-3.5 text-xs">
+                        <div className="inline-flex items-start gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+                          {decision.isRejected ? (
+                            <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
+                          ) : (
+                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          )}
+                          <div>
+                            <p className="font-semibold text-slate-900">
+                              {decision.isRejected ? 'Rejected by ' : 'Approved by '}
+                              {decision.seatLabel}
+                            </p>
+                            {(decision.officerName || decision.decidedAt) && (
+                              <p className="text-[11px] text-slate-500">
+                                {decision.officerName ?? ''}
+                                {decision.officerName && decision.decidedAt
+                                  ? ' · '
+                                  : ''}
+                                {decision.decidedAt
+                                  ? formatTimestampIst(decision.decidedAt, language)
+                                  : ''}
+                              </p>
+                            )}
+                            {decision.remarks && (
+                              <p className="mt-0.5 text-[11px] italic text-slate-600">
+                                “{decision.remarks}”
+                              </p>
+                            )}
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3.5">
                         <span
@@ -466,14 +668,30 @@ export function UnitLeaveStatusView() {
                         </span>
                       </td>
                       <td className="px-4 py-3.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setPassAppId(app.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          <Printer className="h-3.5 w-3.5" />
-                          <span>{language === 'hi' ? 'प्रमाण-पत्र' : 'Leave Pass'}</span>
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setDetailApp(app)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            <span>
+                              {language === 'hi' ? 'कार्ड देखें' : 'View Card'}
+                            </span>
+                          </button>
+                          {app.status !== 'REJECTED' && (
+                            <button
+                              type="button"
+                              onClick={() => setPassAppId(app.id)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#0F2744]/20 bg-[#0F2744]/5 px-2.5 py-1.5 text-xs font-semibold text-[#0F2744] hover:bg-[#0F2744]/10"
+                            >
+                              <Printer className="h-3.5 w-3.5" />
+                              <span>
+                                {language === 'hi' ? 'पास प्रिंट' : 'Print Pass'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -483,6 +701,117 @@ export function UnitLeaveStatusView() {
           </div>
         </div>
       )}
+
+      {/* Card Movement Trail & Decision Details Modal */}
+      <Modal
+        open={Boolean(detailApp)}
+        onClose={() => setDetailApp(null)}
+        title={
+          detailApp
+            ? `${
+                language === 'hi'
+                  ? 'अवकाश कार्ड एवं कार्यवाही विवरण'
+                  : 'Leave Card Movement & Decision'
+              } #${detailApp.id.slice(0, 8).toUpperCase()}`
+            : ''
+        }
+        maxWidthClass="max-w-3xl"
+      >
+        {detailApp && (
+          <div className="space-y-4">
+            <LeaveMotionCard
+              application={detailApp}
+              applicantName={
+                applicantsById[detailApp.applicant_id]?.full_name ?? '—'
+              }
+              pnoNumber={applicantsById[detailApp.applicant_id]?.pno_number}
+              rank={
+                applicantsById[detailApp.applicant_id]?.rank_id
+                  ? ranksById[applicantsById[detailApp.applicant_id].rank_id as string]
+                  : null
+              }
+              unit={unitsById[detailApp.unit_id]}
+              routing={routingByUnit[detailApp.unit_id] ?? null}
+              seatsById={seatsById}
+              logs={logsByApp[detailApp.id] ?? []}
+              nowMs={nowMs}
+              language={language}
+            />
+
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                {language === 'hi'
+                  ? 'पूर्ण अनुमोदन / कार्यवाही लॉग'
+                  : 'Full Approval Audit Trail'}
+              </p>
+              <div className="mt-2 space-y-2">
+                {(logsByApp[detailApp.id] ?? []).map((log) => {
+                  const logSeat = log.actor_seat_id
+                    ? seatsById[log.actor_seat_id]
+                    : null;
+                  return (
+                    <div
+                      key={log.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900">
+                          {log.actor_name}
+                          {logSeat
+                            ? ` (${
+                                language === 'hi'
+                                  ? logSeat.title_hi
+                                  : logSeat.title_en
+                              })`
+                            : ''}
+                        </span>
+                        <span className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                          {log.action}
+                          {log.days_recommended ? ` · ${log.days_recommended}d` : ''}
+                        </span>
+                      </div>
+                      {log.remarks && (
+                        <p className="mt-1 text-slate-600">{log.remarks}</p>
+                      )}
+                      <p className="mt-1 text-[10px] text-slate-400">
+                        {formatTimestampIst(log.created_at, language)}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+              {detailApp.status !== 'REJECTED' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = detailApp.id;
+                    setDetailApp(null);
+                    setPassAppId(id);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C]"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>
+                    {language === 'hi'
+                      ? 'अवकाश पास प्रिंट / डाउनलोड करें'
+                      : 'Print / Download Leave Pass'}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setDetailApp(null)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <LeavePassModal
         applicationId={passAppId}

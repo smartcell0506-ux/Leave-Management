@@ -12,14 +12,16 @@ export type ApplicationStatus =
   | 'REJECTED'
   | 'DEPARTED'
   | 'RETURNED'
-  | 'OVERSTAY';
+  | 'OVERSTAY'
+  | 'EXPIRED';
 
 export type ApprovalAction =
   | 'RECOMMEND'
   | 'NOT_RECOMMEND'
   | 'APPROVE'
   | 'REJECT'
-  | 'AUTO_ESCALATE';
+  | 'AUTO_ESCALATE'
+  | 'AUTO_EXPIRE';
 
 export interface Rank {
   id: string;
@@ -48,6 +50,7 @@ export interface Seat {
   authority_level: AuthorityLevel;
   current_officer_name: string | null;
   current_officer_mobile: string | null;
+  cug_number?: string | null;
   user_id: string | null;
   created_at: string;
   updated_at: string;
@@ -87,6 +90,7 @@ export interface Profile {
   role: UserRole;
   seat_id: string | null;
   mobile: string | null;
+  cug_number?: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -121,6 +125,9 @@ export interface LeaveApplication {
   departed_at: string | null;
   returned_at: string | null;
   gd_remarks: string | null;
+  approved_by_seat_title?: string | null;
+  approved_by_officer_name?: string | null;
+  approved_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -159,6 +166,7 @@ export interface PublicLeavePass {
   approving_seat_en: string | null;
   approving_seat_hi: string | null;
   approving_seat_code: string | null;
+  approved_by_seat_title?: string | null;
   approving_officer_name: string | null;
   approved_at: string | null;
 }

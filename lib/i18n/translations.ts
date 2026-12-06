@@ -36,6 +36,7 @@ export interface Translations {
   };
   nav: {
     dashboard: string;
+    hobRegister: string;
     units: string;
     seats: string;
     routing: string;
@@ -48,6 +49,8 @@ export interface Translations {
     activeLeaves: string;
     applyLeave: string;
     myLeaveHistory: string;
+    authorityDeskSection: string;
+    personalLeaveSection: string;
   };
   placeholders: {
     step1Badge: string;
@@ -68,9 +71,9 @@ export const translations: Record<Language, Translations> = {
     footerText: '© Ayodhya Police | Design & Developed by Smart Cell Ayodhya',
     login: {
       heading: 'Ayodhya Police — Leave Management Portal',
-      subheading: 'Sign in with your registered Mobile Number or PNO',
-      identifierLabel: 'Mobile Number / PNO',
-      identifierPlaceholder: 'e.g. 9876543210 or PNO123456',
+      subheading: 'Sign in with CUG Number, PNO, Office Code, or Email',
+      identifierLabel: 'CUG / PNO / Office Code / Email',
+      identifierPlaceholder: 'e.g. 9454403303, 182045678, smartcell, or email',
       passwordLabel: 'Password',
       passwordPlaceholder: 'Enter your password',
       submitButton: 'Sign In',
@@ -78,9 +81,9 @@ export const translations: Record<Language, Translations> = {
       supabaseMissingTitle: 'Supabase Configuration Required',
       supabaseMissingDesc:
         'Configure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in .env.local to enable authentication.',
-      invalidCredentials: 'Invalid Mobile Number/PNO or password. Please verify your credentials.',
+      invalidCredentials: 'Invalid CUG/PNO/Office Code or password. Please verify your credentials.',
       unexpectedError: 'Unable to complete sign-in. Please try again.',
-      emptyFieldsError: 'Please enter both Mobile Number/PNO and password.',
+      emptyFieldsError: 'Please enter both Login ID and password.',
       emblemAlt: 'Ayodhya Police Official Emblem Placeholder',
     },
     header: {
@@ -99,6 +102,7 @@ export const translations: Record<Language, Translations> = {
     },
     nav: {
       dashboard: 'Dashboard',
+      hobRegister: 'HOB / EL Register',
       units: 'Units & Thanas',
       seats: 'Authority Seats',
       routing: 'Routing Matrix',
@@ -111,6 +115,8 @@ export const translations: Record<Language, Translations> = {
       activeLeaves: 'Active Leaves',
       applyLeave: 'Apply for Leave',
       myLeaveHistory: 'My Leave History',
+      authorityDeskSection: 'Authority Desk',
+      personalLeaveSection: 'My Personal Leave',
     },
     placeholders: {
       step1Badge: 'Module Ready',
@@ -132,9 +138,9 @@ export const translations: Record<Language, Translations> = {
     footerText: '© अयोध्या पुलिस | स्मार्ट सेल अयोध्या द्वारा डिज़ाइन एवं विकसित',
     login: {
       heading: 'अयोध्या पुलिस — अवकाश प्रबंधन पोर्टल',
-      subheading: 'अपने पंजीकृत मोबाइल नंबर या पीएनओ से लॉग इन करें',
-      identifierLabel: 'मोबाइल नंबर / पीएनओ',
-      identifierPlaceholder: 'उदा. 9876543210 या PNO123456',
+      subheading: 'अपने CUG नंबर, पीएनओ, कार्यालय कोड या ईमेल से लॉग इन करें',
+      identifierLabel: 'CUG / पीएनओ / कार्यालय कोड / ईमेल',
+      identifierPlaceholder: 'उदा. 9454403303, 182045678, smartcell या email',
       passwordLabel: 'पासवर्ड',
       passwordPlaceholder: 'अपना पासवर्ड दर्ज करें',
       submitButton: 'लॉग इन करें',
@@ -142,9 +148,9 @@ export const translations: Record<Language, Translations> = {
       supabaseMissingTitle: 'Supabase कॉन्फ़िगरेशन आवश्यक है',
       supabaseMissingDesc:
         'प्रमाणीकरण सक्षम करने के लिए .env.local में NEXT_PUBLIC_SUPABASE_URL और NEXT_PUBLIC_SUPABASE_ANON_KEY सेट करें।',
-      invalidCredentials: 'अमान्य मोबाइल नंबर/पीएनओ या पासवर्ड। कृपया अपना विवरण जांचें।',
+      invalidCredentials: 'अमान्य लॉगिन आईडी या पासवर्ड। कृपया अपना विवरण जांचें।',
       unexpectedError: 'लॉग इन पूरा करने में असमर्थ। कृपया पुनः प्रयास करें।',
-      emptyFieldsError: 'कृपया मोबाइल नंबर/पीएनओ और पासवर्ड दोनों दर्ज करें।',
+      emptyFieldsError: 'कृपया लॉगिन आईडी और पासवर्ड दोनों दर्ज करें।',
       emblemAlt: 'अयोध्या पुलिस प्रतीक चिह्न',
     },
     header: {
@@ -163,6 +169,7 @@ export const translations: Record<Language, Translations> = {
     },
     nav: {
       dashboard: 'डैशबोर्ड',
+      hobRegister: 'एचओबी / ईएल रजिस्टर',
       units: 'इकाइयाँ एवं थाने',
       seats: 'अधिकारी पद (सीटें)',
       routing: 'रूटिंग मैट्रिक्स',
@@ -175,6 +182,8 @@ export const translations: Record<Language, Translations> = {
       activeLeaves: 'सक्रिय अवकाश',
       applyLeave: 'अवकाश हेतु आवेदन',
       myLeaveHistory: 'मेरा अवकाश इतिहास',
+      authorityDeskSection: 'अधिकारी डेस्क',
+      personalLeaveSection: 'मेरा व्यक्तिगत अवकाश',
     },
     placeholders: {
       step1Badge: 'मॉड्यूल तैयार',

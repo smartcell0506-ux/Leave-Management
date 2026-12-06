@@ -1,0 +1,127 @@
+-- =============================================================================
+-- Ayodhya Police Leave Management System
+-- Official Offices, Major Wings & SSP Office Branches/Cells Seed Script
+-- Idempotent: safe to run multiple times without duplicating existing Thanas.
+-- Strictly designation/unit-based: NO personal officer names.
+-- =============================================================================
+
+-- =============================================================================
+-- 1. ENSURE SPECIALIZED POLICE STATIONS (REMAINING THANAS, IF NOT PRESENT)
+-- =============================================================================
+
+WITH remaining_thanas(name_en, name_hi) AS (
+  VALUES
+    ('Thana Anti-Human Trafficking', 'थाना एन्टी ह्यूमन ट्रैफिकिंग'),
+    ('Thana Cyber Crime', 'थाना साइबर क्राइम')
+)
+INSERT INTO public.units (name_en, name_hi, unit_type, is_active)
+SELECT s.name_en, s.name_hi, 'THANA', true
+FROM remaining_thanas s
+WHERE NOT EXISTS (
+  SELECT 1
+  FROM public.units u
+  WHERE lower(trim(u.name_en)) = lower(trim(s.name_en))
+     OR trim(u.name_hi) = trim(s.name_hi)
+);
+
+-- =============================================================================
+-- 2. MAJOR DISTRICT WINGS (unit_type = 'OFFICE')
+-- 3. SENIOR OFFICER & CO OFFICES (unit_type = 'OFFICE')
+-- =============================================================================
+
+WITH seed_offices(name_en, name_hi) AS (
+  VALUES
+    -- 2. Major District Wings
+    ('Reserve Police Lines', 'रिजर्व पुलिस लाइन'),
+    ('UP-112 / PRV', 'यूपी-112'),
+    ('Traffic Police', 'यातायात पुलिस'),
+
+    -- 3. Senior Officer & CO Offices
+    ('Addl. SP City Office', 'कार्यालय अपर पुलिस अधीक्षक नगर'),
+    ('Addl. SP Rural Office', 'कार्यालय अपर पुलिस अधीक्षक ग्रामीण'),
+    ('Addl. SP Security Office', 'कार्यालय अपर पुलिस अधीक्षक सुरक्षा'),
+    ('Addl. SP Protocol & VVIP Cell', 'कार्यालय अ०पु०अ० प्रोटोकाल / वीवीआईपी सेल'),
+    ('CO City Office', 'कार्यालय क्षेत्राधिकारी नगर'),
+    ('CO Ayodhya Office', 'कार्यालय क्षेत्राधिकारी अयोध्या'),
+    ('CO Bikapur Office', 'कार्यालय क्षेत्राधिकारी बीकापुर'),
+    ('CO Milkipur Office', 'कार्यालय क्षेत्राधिकारी मिल्कीपुर'),
+    ('CO Sadar Office', 'कार्यालय क्षेत्राधिकारी सदर'),
+    ('CO Rudauli Office', 'कार्यालय क्षेत्राधिकारी रूदौली'),
+    ('CO Traffic Office', 'कार्यालय क्षेत्राधिकारी यातायात'),
+    ('CO Lines Office', 'कार्यालय क्षेत्राधिकारी लाइंस'),
+    ('CO Parisar Office', 'कार्यालय क्षेत्राधिकारी परिसर'),
+    ('CO Office', 'कार्यालय क्षेत्राधिकारी कार्यालय')
+)
+INSERT INTO public.units (name_en, name_hi, unit_type, is_active)
+SELECT s.name_en, s.name_hi, 'OFFICE', true
+FROM seed_offices s
+WHERE NOT EXISTS (
+  SELECT 1
+  FROM public.units u
+  WHERE lower(trim(u.name_en)) = lower(trim(s.name_en))
+);
+
+-- =============================================================================
+-- 4. SSP OFFICE BRANCHES, CELLS & SPECIALIZED UNITS (unit_type = 'SSP_OFFICE')
+-- Note: Yellow Zone / RJB Parisar Suraksha, SSP Peshi Kala / SSP Reader Office /
+-- PRO Cell, IGRS Cell / CM Dashboard Cell, and Field Unit / Fingerprint Unit
+-- are strictly maintained as distinct individual units.
+-- =============================================================================
+
+WITH seed_ssp_office_cells(name_en, name_hi) AS (
+  VALUES
+    ('Yellow Zone', 'यलो जोन'),
+    ('RJB Parisar Suraksha', 'रामजन्मभूमि परिसर सुरक्षा'),
+    ('SSP Peshi Kala', 'पेशी कला व०पु०अ०'),
+    ('SSP Reader Office', 'वाचक व०पु०अ०'),
+    ('PRO Cell', 'पी०आर०ओ० सेल'),
+    ('IGRS Cell', 'आईजीआरएस सेल'),
+    ('CM Dashboard Cell', 'सीएम डैशबोर्ड सेल'),
+    ('Field Unit', 'फील्ड यूनिट'),
+    ('Fingerprint Unit', 'अंगुलि चिन्ह इकाई'),
+    ('Prosecution Office', 'अभियोजन कार्यालय'),
+    ('Court Summon Cell', 'न्यायालय सम्मन सेल'),
+    ('Jal Police Chauki', 'जल पुलिस चौकी'),
+    ('Darshan Cell', 'दर्शन सेल'),
+    ('LIU', 'स्थानीय अभिसूचना इकाई'),
+    ('Mahila Prakoshth / Help Desk', 'महिला प्रकोष्ठ / हेल्प डेस्क'),
+    ('District Training Unit / RTC / JTC', 'जिला प्रशिक्षण इकाई'),
+    ('Head Clerk Office', 'प्रधान लिपिक कार्यालय'),
+    ('SWAT / SOG Team', 'स्वाट / एसओजी टीम'),
+    ('Confidential Office', 'गोपनीय कार्यालय'),
+    ('Monitoring Cell', 'मॉनीटरिंग सेल'),
+    ('Surveillance Cell', 'सर्विलांस सेल'),
+    ('Special Inquiry Cell', 'विशेष जांच प्रकोष्ठ'),
+    ('Airport Security', 'एयरपोर्ट सुरक्षा'),
+    ('Legal Cell', 'विधि प्रकोष्ठ'),
+    ('MT / Transport Branch', 'परिवहन / एमटी शाखा'),
+    ('DCRB', 'डीसीआरबी'),
+    ('Crime Branch', 'अपराध शाखा'),
+    ('Complaint Cell', 'शिकायत प्रकोष्ठ'),
+    ('Cyber Cell', 'साइबर सेल'),
+    ('Accounts Branch', 'आंकिक शाखा'),
+    ('Human Rights Cell', 'मानवाधिकार सेल'),
+    ('Social Media Cell', 'सोशल मीडिया सेल'),
+    ('CCTNS Office', 'सीसीटीएनएस कार्यालय'),
+    ('Drone Cell', 'ड्रोन सेल'),
+    ('Police Control Room / Radio', 'पुलिस कंट्रोल रूम / रेडियो'),
+    ('RTI / Jansuchna Cell', 'जनसूचना सेल'),
+    ('Smart Cell', 'स्मार्ट सेल'),
+    ('SDM Court Duty', 'एसडीएम न्यायालय ड्यूटी'),
+    ('Sadar Malkhana', 'सदर मालखाना'),
+    ('Interpol Cell', 'इण्टरपोल सेल'),
+    ('Passport Cell', 'पासपोर्ट सेल'),
+    ('Operation Drishti / Trinetra Cell', 'ऑपरेशन दृष्टि / त्रिनेत्र सेल'),
+    ('Narcotics Cell', 'नारकोटिक्स सेल'),
+    ('MAC Cell', 'मैक सेल'),
+    ('GD Office', 'जीडी कार्यालय'),
+    ('Dog Squad', 'डॉग स्क्वायड')
+)
+INSERT INTO public.units (name_en, name_hi, unit_type, is_active)
+SELECT s.name_en, s.name_hi, 'SSP_OFFICE', true
+FROM seed_ssp_office_cells s
+WHERE NOT EXISTS (
+  SELECT 1
+  FROM public.units u
+  WHERE lower(trim(u.name_en)) = lower(trim(s.name_en))
+);

@@ -78,8 +78,11 @@ async function fetchMunshiDeskData(unitId: string): Promise<{
 }> {
   const supabase = createClient();
 
-  // Real-time overstay check before loading desk
-  await supabase.rpc('flag_overstay_leaves');
+  // Real-time overstay & midnight expiry sync before loading desk
+  await Promise.all([
+    supabase.rpc('flag_overstay_leaves'),
+    supabase.rpc('expire_unactioned_leaves'),
+  ]);
 
   const [appsRes, ranksRes] = await Promise.all([
     supabase

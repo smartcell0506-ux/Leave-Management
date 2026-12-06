@@ -25,6 +25,7 @@ interface ActionHistoryRow {
   application: LeaveApplication | null;
   applicant: Pick<Profile, 'id' | 'pno_number' | 'full_name'> | null;
   unit: Pick<Unit, 'id' | 'name_en' | 'name_hi'> | null;
+  finalDecisionLabel: string | null;
 }
 
 const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
@@ -33,6 +34,7 @@ const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   NOT_RECOMMEND: 'border-amber-200 bg-amber-50 text-amber-800',
   REJECT: 'border-red-200 bg-red-50 text-red-700',
   AUTO_ESCALATE: 'border-purple-200 bg-purple-50 text-purple-700',
+  AUTO_EXPIRE: 'border-orange-200 bg-orange-50 text-orange-800',
 };
 
 async function fetchActionHistory(
@@ -102,7 +104,7 @@ async function fetchActionHistory(
   const applicantIds = Array.from(new Set(apps.map((a) => a.applicant_id)));
   const unitIds = Array.from(new Set(apps.map((a) => a.unit_id)));
 
-  const [applicantsRes, unitsRes] = await Promise.all([
+  const [applicantsRes, unitsRes, seatsRes, finalLogsRes] = await Promise.all([
     applicantIds.length > 0
       ? supabase
           .from('profiles')
@@ -112,10 +114,33 @@ async function fetchActionHistory(
     unitIds.length > 0
       ? supabase.from('units').select('id, name_en, name_hi').in('id', unitIds)
       : Promise.resolve({ data: [], error: null }),
+    supabase.from('seats').select('id, seat_code, title_en, title_hi').range(0, 999),
+    appIds.length > 0
+      ? supabase
+          .from('approval_logs')
+          .select('*')
+          .in('application_id', appIds)
+          .in('action', ['APPROVE', 'REJECT'])
+          .order('created_at', { ascending: false })
+      : Promise.resolve({ data: [], error: null }),
   ]);
 
   if (applicantsRes.error) throw applicantsRes.error;
   if (unitsRes.error) throw unitsRes.error;
+  if (seatsRes.error) throw seatsRes.error;
+  if (finalLogsRes.error) throw finalLogsRes.error;
+
+  const seatsById = new Map<string, Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'>>();
+  ((seatsRes.data ?? []) as Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'>[]).forEach(
+    (s) => seatsById.set(s.id, s)
+  );
+
+  const finalLogByApp = new Map<string, ApprovalLog>();
+  for (const fl of (finalLogsRes.data ?? []) as ApprovalLog[]) {
+    if (!finalLogByApp.has(fl.application_id)) {
+      finalLogByApp.set(fl.application_id, fl);
+    }
+  }
 
   const applicantsById = new Map<
     string,
@@ -134,7 +159,31 @@ async function fetchActionHistory(
     const app = appsById.get(log.application_id) ?? null;
     const applicant = app ? applicantsById.get(app.applicant_id) ?? null : null;
     const unit = app ? unitsById.get(app.unit_id) ?? null : null;
-    return { log, application: app, applicant, unit };
+    const fl = app ? finalLogByApp.get(app.id) : undefined;
+    const flSeat = fl?.actor_seat_id ? seatsById.get(fl.actor_seat_id) : undefined;
+
+    let finalDecisionLabel: string | null = null;
+    if (app?.status === 'REJECTED') {
+      finalDecisionLabel = flSeat
+        ? `Rejected by ${flSeat.title_en}`
+        : `Rejected by ${fl?.actor_name ?? 'Senior Authority'}`;
+    } else if (
+      app &&
+      ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(app.status)
+    ) {
+      const seatTitle =
+        app.approved_by_seat_title || flSeat?.title_en || fl?.actor_name || 'Authority';
+      finalDecisionLabel = `Approved (${app.current_recommended_days}d) by ${seatTitle}`;
+    } else if (app?.status === 'PENDING') {
+      const curSeat = app.current_seat_id ? seatsById.get(app.current_seat_id) : undefined;
+      finalDecisionLabel = curSeat
+        ? `Pending at ${curSeat.title_en}`
+        : 'Pending at Senior Authority';
+    } else if (app?.status === 'EXPIRED') {
+      finalDecisionLabel = 'Expired (Midnight Auto-Expiry)';
+    }
+
+    return { log, application: app, applicant, unit, finalDecisionLabel };
   });
 
   return { seat: seatInfo, rows };
@@ -304,6 +353,9 @@ export function ActionHistoryView() {
                     {language === 'hi' ? 'अभ्युक्ति / टिप्पणी' : 'Remarks'}
                   </th>
                   <th className="px-4 py-3.5">
+                    {language === 'hi' ? 'अंतिम स्थिति / निर्णय' : 'Final Outcome'}
+                  </th>
+                  <th className="px-4 py-3.5">
                     {language === 'hi' ? 'दिनांक एवं समय' : 'Timestamp'}
                   </th>
                   <th className="px-4 py-3.5 text-right">
@@ -312,7 +364,8 @@ export function ActionHistoryView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredRows.map(({ log, application, applicant, unit }) => (
+                {filteredRows.map(
+                  ({ log, application, applicant, unit, finalDecisionLabel }) => (
                   <tr key={log.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3.5">
                       <p className="font-medium text-slate-900">
@@ -353,6 +406,9 @@ export function ActionHistoryView() {
                     </td>
                     <td className="max-w-xs px-4 py-3.5 text-xs text-slate-600">
                       {log.remarks || <span className="text-slate-400">—</span>}
+                    </td>
+                    <td className="max-w-xs px-4 py-3.5 text-xs font-medium text-slate-700">
+                      {finalDecisionLabel ?? '—'}
                     </td>
                     <td className="px-4 py-3.5 text-xs text-slate-500">
                       {formatTimestampIst(log.created_at, language)}

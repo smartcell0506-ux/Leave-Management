@@ -7,6 +7,35 @@ import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 
+function resolveDeterministicAuthEmail(identifier: string): string | null {
+  const clean = identifier.trim();
+  if (!clean) return null;
+
+  const digitsOnly = clean.replace(/\D/g, '');
+  const isNumericOnly = /^\+?[\d\s-]+$/.test(clean);
+
+  // 10-digit CUG number (or +91XXXXXXXXXX)
+  if (isNumericOnly && digitsOnly.length === 10) {
+    return `${digitsOnly}@cug.ayodhyapolice.in`;
+  }
+  if (isNumericOnly && digitsOnly.length === 12 && digitsOnly.startsWith('91')) {
+    return `${digitsOnly.slice(-10)}@cug.ayodhyapolice.in`;
+  }
+
+  // 9-digit PNO number
+  if (isNumericOnly && digitsOnly.length === 9) {
+    return `${digitsOnly}@pno.ayodhyapolice.in`;
+  }
+
+  // Alphanumeric Office Seat Code (e.g. smartcell, dcrb, igrs, procell, peshi)
+  const code = clean.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  if (code) {
+    return `${code}@office.ayodhyapolice.in`;
+  }
+
+  return null;
+}
+
 export function LoginForm() {
   const router = useRouter();
   const { t, toggleLanguage } = useLanguage();
@@ -74,29 +103,52 @@ export function LoginForm() {
           }
         }
 
-        const digitsOnly = trimmedIdentifier.replace(/\D/g, '');
-        if (!authEmail && !authPhone && digitsOnly.length >= 10) {
-          const tenDigits = digitsOnly.slice(-10);
-          authPhone = `+91${tenDigits}`;
-        }
+        const deterministicEmail = resolveDeterministicAuthEmail(trimmedIdentifier);
 
-        if (!authEmail && !authPhone) {
-          setErrorMessage(t.login.invalidCredentials);
-          setIsSubmitting(false);
-          return;
-        }
+        if (authEmail) {
+          const { error: signInError } = await supabase.auth.signInWithPassword({
+            email: authEmail,
+            password,
+          });
 
-        const { error: signInError } = authPhone && !authEmail
-          ? await supabase.auth.signInWithPassword({
+          if (signInError) {
+            setErrorMessage(t.login.invalidCredentials);
+            setIsSubmitting(false);
+            return;
+          }
+        } else if (deterministicEmail) {
+          const { error: signInError } = await supabase.auth.signInWithPassword({
+            email: deterministicEmail,
+            password,
+          });
+
+          if (signInError && authPhone) {
+            const { error: phoneError } = await supabase.auth.signInWithPassword({
               phone: authPhone.startsWith('+') ? authPhone : `+${authPhone}`,
               password,
-            })
-          : await supabase.auth.signInWithPassword({
-              email: authEmail as string,
-              password,
             });
+            if (phoneError) {
+              setErrorMessage(t.login.invalidCredentials);
+              setIsSubmitting(false);
+              return;
+            }
+          } else if (signInError) {
+            setErrorMessage(t.login.invalidCredentials);
+            setIsSubmitting(false);
+            return;
+          }
+        } else if (authPhone) {
+          const { error: signInError } = await supabase.auth.signInWithPassword({
+            phone: authPhone.startsWith('+') ? authPhone : `+${authPhone}`,
+            password,
+          });
 
-        if (signInError) {
+          if (signInError) {
+            setErrorMessage(t.login.invalidCredentials);
+            setIsSubmitting(false);
+            return;
+          }
+        } else {
           setErrorMessage(t.login.invalidCredentials);
           setIsSubmitting(false);
           return;

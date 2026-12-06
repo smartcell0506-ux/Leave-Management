@@ -286,20 +286,21 @@ function LeavePassModalBody({
                   </p>
                 </div>
 
-                <div className="rounded-lg border border-slate-300 px-3.5 py-2.5">
+                <div className="rounded-lg border border-slate-300 px-3.5 py-2.5 sm:col-span-2 print:col-span-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                    स्वीकर्ता अधिकारी / Approving Authority
+                    स्वीकृतकर्ता अधिकारी / Approved By
                   </p>
                   <p className="mt-0.5 text-xs font-bold text-slate-900">
-                    {pass.approving_seat_hi
-                      ? `${pass.approving_seat_hi} (${pass.approving_seat_en ?? ''})`
-                      : pass.approving_seat_en || '—'}
+                    स्वीकृतकर्ता अधिकारी (Approved By):{' '}
+                    {pass.approved_by_seat_title ||
+                      (pass.approving_seat_hi
+                        ? `${pass.approving_seat_en ?? ''} / ${pass.approving_seat_hi}`
+                        : pass.approving_seat_en || '—')}{' '}
+                    ({pass.approving_officer_name || '—'})
+                    {pass.approved_at
+                      ? ` — दिनांक ${formatTimestampIst(pass.approved_at, 'hi')}`
+                      : ''}
                   </p>
-                  {pass.approving_officer_name && (
-                    <p className="text-[11px] text-slate-600">
-                      {pass.approving_officer_name}
-                    </p>
-                  )}
                 </div>
               </div>
 

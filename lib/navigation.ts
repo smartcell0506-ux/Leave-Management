@@ -14,7 +14,10 @@ export type NavIconKey =
   | 'book-open-check'
   | 'calendar-check'
   | 'file-plus-2'
+  | 'file-spreadsheet'
   | 'clock';
+
+export type NavSection = 'admin' | 'authority' | 'personal' | 'munshi';
 
 export interface NavItem {
   id: string;
@@ -23,6 +26,8 @@ export interface NavItem {
   icon: NavIconKey;
   roles: UserRole[];
   authorityLevels?: AuthorityLevel[];
+  seatCodes?: string[];
+  section?: NavSection;
 }
 
 export const NAV_ITEMS: NavItem[] = [
@@ -34,6 +39,17 @@ export const NAV_ITEMS: NavItem[] = [
     icon: 'layout-dashboard',
     roles: ['SUPER_ADMIN'],
     authorityLevels: [4],
+    section: 'admin',
+  },
+  {
+    id: 'admin-hob-register',
+    href: '/admin/hob-register',
+    labelKey: 'hobRegister',
+    icon: 'file-spreadsheet',
+    roles: ['SUPER_ADMIN'],
+    authorityLevels: [4],
+    seatCodes: ['HEAD_CLERK'],
+    section: 'admin',
   },
   {
     id: 'admin-units',
@@ -77,6 +93,7 @@ export const NAV_ITEMS: NavItem[] = [
     labelKey: 'pendingApprovals',
     icon: 'clipboard-check',
     roles: ['AUTHORITY'],
+    section: 'authority',
   },
   {
     id: 'authority-history',
@@ -84,6 +101,7 @@ export const NAV_ITEMS: NavItem[] = [
     labelKey: 'actionHistory',
     icon: 'history',
     roles: ['AUTHORITY'],
+    section: 'authority',
   },
   {
     id: 'authority-unit-status',
@@ -91,6 +109,7 @@ export const NAV_ITEMS: NavItem[] = [
     labelKey: 'unitLeaveStatus',
     icon: 'activity',
     roles: ['AUTHORITY'],
+    section: 'authority',
   },
   // MUNSHI
   {
@@ -99,6 +118,7 @@ export const NAV_ITEMS: NavItem[] = [
     labelKey: 'gdDesk',
     icon: 'book-open-check',
     roles: ['MUNSHI'],
+    section: 'munshi',
   },
   {
     id: 'munshi-active-leaves',
@@ -106,21 +126,24 @@ export const NAV_ITEMS: NavItem[] = [
     labelKey: 'activeLeaves',
     icon: 'calendar-check',
     roles: ['MUNSHI'],
+    section: 'munshi',
   },
-  // APPLICANT
+  // APPLICANT & DUAL-MODE AUTHORITY PERSONAL LEAVE
   {
     id: 'applicant-apply',
     href: '/applicant/apply',
     labelKey: 'applyLeave',
     icon: 'file-plus-2',
-    roles: ['APPLICANT'],
+    roles: ['APPLICANT', 'AUTHORITY'],
+    section: 'personal',
   },
   {
     id: 'applicant-history',
     href: '/applicant/history',
     labelKey: 'myLeaveHistory',
     icon: 'clock',
-    roles: ['APPLICANT'],
+    roles: ['APPLICANT', 'AUTHORITY'],
+    section: 'personal',
   },
 ];
 
@@ -137,14 +160,17 @@ export function getNavItemsForRole(role: UserRole): NavItem[] {
 
 export function getNavItemsForProfile(
   role: UserRole,
-  authorityLevel?: AuthorityLevel | null
+  authorityLevel?: AuthorityLevel | null,
+  seatCode?: string | null
 ): NavItem[] {
+  const upperSeat = seatCode?.toUpperCase() ?? '';
   return NAV_ITEMS.filter(
     (item) =>
       item.roles.includes(role) ||
       (role === 'AUTHORITY' &&
         Boolean(authorityLevel) &&
-        Boolean(item.authorityLevels?.includes(authorityLevel as AuthorityLevel)))
+        Boolean(item.authorityLevels?.includes(authorityLevel as AuthorityLevel))) ||
+      (Boolean(upperSeat) && Boolean(item.seatCodes?.includes(upperSeat)))
   );
 }
 
@@ -159,7 +185,8 @@ export function isRouteAllowedForRole(pathname: string, role: UserRole): boolean
 export function isRouteAllowedForProfile(
   pathname: string,
   role: UserRole,
-  authorityLevel?: AuthorityLevel | null
+  authorityLevel?: AuthorityLevel | null,
+  seatCode?: string | null
 ): boolean {
   const matched = NAV_ITEMS.find(
     (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
@@ -171,6 +198,10 @@ export function isRouteAllowedForProfile(
     authorityLevel &&
     matched.authorityLevels?.includes(authorityLevel)
   ) {
+    return true;
+  }
+  const upperSeat = seatCode?.toUpperCase() ?? '';
+  if (upperSeat && matched.seatCodes?.includes(upperSeat)) {
     return true;
   }
   return false;

@@ -33,7 +33,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const navItems = profile
-    ? getNavItemsForProfile(profile.role, profile.seat?.authority_level)
+    ? getNavItemsForProfile(
+        profile.role,
+        profile.seat?.authority_level,
+        profile.seat?.seat_code
+      )
     : [];
 
   const seatOrRankBadge = profile
@@ -60,7 +64,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       ? isRouteAllowedForProfile(
           pathname,
           profile.role,
-          profile.seat?.authority_level
+          profile.seat?.authority_level,
+          profile.seat?.seat_code
         )
       : true;
 
@@ -117,35 +122,54 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Role Navigation Links */}
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Primary">
-          {navItems.map((item) => {
+          {navItems.map((item, idx) => {
             const isActive =
               pathname === item.href || pathname.startsWith(`${item.href}/`);
             const label = t.nav[item.labelKey];
+            const prevSection = idx > 0 ? navItems[idx - 1]?.section : undefined;
+            const showAuthorityGrouping = profile?.role === 'AUTHORITY';
+            const showSectionHeader =
+              showAuthorityGrouping &&
+              !isCollapsed &&
+              item.section !== prevSection &&
+              (item.section === 'authority' || item.section === 'personal');
 
             return (
-              <Link
-                key={item.id}
-                href={item.href}
-                onClick={() => setIsMobileMenuOpen(false)}
-                title={isCollapsed ? label : undefined}
-                className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
-                  isCollapsed ? 'lg:justify-center lg:px-2' : ''
-                } ${
-                  isActive
-                    ? 'bg-[#0F2744] text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-              >
-                <NavIcon
-                  name={item.icon}
-                  className={`h-4 w-4 shrink-0 ${
+              <React.Fragment key={item.id}>
+                {showSectionHeader && (
+                  <p
+                    className={`px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400 ${
+                      idx > 0 ? 'mt-4 pt-3 border-t border-slate-100' : 'mb-1'
+                    }`}
+                  >
+                    {item.section === 'authority'
+                      ? t.nav.authorityDeskSection
+                      : t.nav.personalLeaveSection}
+                  </p>
+                )}
+                <Link
+                  href={item.href}
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  title={isCollapsed ? label : undefined}
+                  className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+                    isCollapsed ? 'lg:justify-center lg:px-2' : ''
+                  } ${
                     isActive
-                      ? 'text-amber-300'
-                      : 'text-slate-500 group-hover:text-slate-800'
+                      ? 'bg-[#0F2744] text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
-                />
-                {!isCollapsed && <span className="truncate">{label}</span>}
-              </Link>
+                >
+                  <NavIcon
+                    name={item.icon}
+                    className={`h-4 w-4 shrink-0 ${
+                      isActive
+                        ? 'text-amber-300'
+                        : 'text-slate-500 group-hover:text-slate-800'
+                    }`}
+                  />
+                  {!isCollapsed && <span className="truncate">{label}</span>}
+                </Link>
+              </React.Fragment>
             );
           })}
         </nav>

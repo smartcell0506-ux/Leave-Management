@@ -224,20 +224,18 @@ export default async function VerifyPassPage({
 
               <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Approving Authority Seat
+                  स्वीकृतकर्ता अधिकारी (Approved By)
                 </p>
                 <p className="mt-0.5 text-sm font-semibold text-slate-900">
-                  {pass.approving_seat_en ?? '—'}
-                  {pass.approving_seat_hi ? ` · ${pass.approving_seat_hi}` : ''}
+                  {pass.approved_by_seat_title ||
+                    (pass.approving_seat_hi
+                      ? `${pass.approving_seat_en ?? '—'} / ${pass.approving_seat_hi}`
+                      : pass.approving_seat_en ?? '—')}{' '}
+                  ({pass.approving_officer_name || '—'})
+                  {pass.approved_at
+                    ? ` — दिनांक ${formatTimestampIst(pass.approved_at, 'hi')}`
+                    : ''}
                 </p>
-                {pass.approving_officer_name && (
-                  <p className="text-xs text-slate-600">
-                    {pass.approving_officer_name}
-                    {pass.approved_at
-                      ? ` · ${formatTimestampIst(pass.approved_at, 'en')}`
-                      : ''}
-                  </p>
-                )}
               </div>
             </div>
           </div>

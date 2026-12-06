@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS public.seats (
   -- 1 = SHO / Incharge, 2 = CO, 3 = Addl_SP, 4 = SSP
   current_officer_name text,
   current_officer_mobile text,
+  cug_number text,
   user_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -89,6 +90,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   ),
   seat_id uuid REFERENCES public.seats(id) ON DELETE SET NULL,
   mobile text,
+  cug_number text,
   is_active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -119,13 +121,16 @@ CREATE TABLE IF NOT EXISTS public.leave_applications (
   current_seat_id uuid REFERENCES public.seats(id) ON DELETE RESTRICT,
   stage_received_at timestamptz NOT NULL DEFAULT now(),
   status text NOT NULL DEFAULT 'PENDING' CHECK (
-    status IN ('PENDING', 'APPROVED', 'REJECTED', 'DEPARTED', 'RETURNED', 'OVERSTAY')
+    status IN ('PENDING', 'APPROVED', 'REJECTED', 'DEPARTED', 'RETURNED', 'OVERSTAY', 'EXPIRED')
   ),
   gd_departure_no text,
   gd_return_no text,
   departed_at timestamptz,
   returned_at timestamptz,
   gd_remarks text,
+  approved_by_seat_title text,
+  approved_by_officer_name text,
+  approved_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -137,7 +142,7 @@ CREATE TABLE IF NOT EXISTS public.approval_logs (
   actor_seat_id uuid REFERENCES public.seats(id) ON DELETE SET NULL,
   actor_name text NOT NULL,
   action text NOT NULL CHECK (
-    action IN ('RECOMMEND', 'NOT_RECOMMEND', 'APPROVE', 'REJECT', 'AUTO_ESCALATE')
+    action IN ('RECOMMEND', 'NOT_RECOMMEND', 'APPROVE', 'REJECT', 'AUTO_ESCALATE', 'AUTO_EXPIRE')
   ),
   days_recommended integer CHECK (days_recommended IS NULL OR days_recommended >= 1),
   remarks text,
@@ -151,6 +156,7 @@ CREATE TABLE IF NOT EXISTS public.approval_logs (
 CREATE INDEX IF NOT EXISTS idx_ranks_active ON public.ranks(is_active);
 CREATE INDEX IF NOT EXISTS idx_units_type_active ON public.units(unit_type, is_active);
 CREATE INDEX IF NOT EXISTS idx_seats_user_id ON public.seats(user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_seats_cug_unique ON public.seats(cug_number) WHERE cug_number IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_seats_level ON public.seats(authority_level);
 CREATE INDEX IF NOT EXISTS idx_routing_matrix_seats ON public.routing_matrix(
   level_1_seat_id, level_2_seat_id, level_3_seat_id, level_4_seat_id
@@ -158,12 +164,14 @@ CREATE INDEX IF NOT EXISTS idx_routing_matrix_seats ON public.routing_matrix(
 CREATE INDEX IF NOT EXISTS idx_leave_rules_rank_type ON public.leave_rules(rank_id, leave_type);
 CREATE INDEX IF NOT EXISTS idx_profiles_pno ON public.profiles(pno_number);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_mobile_unique ON public.profiles(mobile) WHERE mobile IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_cug_unique ON public.profiles(cug_number) WHERE cug_number IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_profiles_unit_role ON public.profiles(unit_id, role);
 CREATE INDEX IF NOT EXISTS idx_profiles_seat_id ON public.profiles(seat_id);
 CREATE INDEX IF NOT EXISTS idx_leave_apps_applicant ON public.leave_applications(applicant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_leave_apps_unit_status ON public.leave_applications(unit_id, status);
 CREATE INDEX IF NOT EXISTS idx_leave_apps_seat_status ON public.leave_applications(current_seat_id, status);
 CREATE INDEX IF NOT EXISTS idx_leave_apps_escalation ON public.leave_applications(status, stage_received_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_leave_apps_one_active_per_applicant ON public.leave_applications(applicant_id) WHERE status IN ('PENDING', 'APPROVED', 'DEPARTED', 'OVERSTAY');
 CREATE INDEX IF NOT EXISTS idx_approval_logs_app_created ON public.approval_logs(application_id, created_at);
 
 -- =============================================================================
@@ -535,6 +543,19 @@ AS $$
         WHERE al.application_id = p_app_id
           AND al.actor_seat_id = public.get_my_seat_id()
       )
+      OR EXISTS (
+        SELECT 1
+        FROM public.leave_applications la_self
+        JOIN public.profiles prof ON prof.id = la_self.applicant_id
+        JOIN public.routing_matrix rm_prof ON rm_prof.unit_id = prof.unit_id
+        WHERE la_self.id = p_app_id
+          AND public.get_my_seat_id() IN (
+            rm_prof.level_1_seat_id,
+            rm_prof.level_2_seat_id,
+            rm_prof.level_3_seat_id,
+            rm_prof.level_4_seat_id
+          )
+      )
     );
 $$;
 
@@ -641,6 +662,7 @@ BEGIN
         v_mobile_10 IS NOT NULL
         AND (
           right(regexp_replace(coalesce(p.mobile, ''), '[^0-9]', '', 'g'), 10) = v_mobile_10
+          OR right(regexp_replace(coalesce(p.cug_number, ''), '[^0-9]', '', 'g'), 10) = v_mobile_10
           OR right(regexp_replace(coalesce(u.phone, ''), '[^0-9]', '', 'g'), 10) = v_mobile_10
         )
       )
@@ -1234,5 +1256,7 @@ VALUES
   ('Head Constable', 'मुख्य आरक्षी', 'HC', false, true),
   ('Sub-Inspector', 'उप-निरीक्षक', 'SI', false, true),
   ('Inspector', 'निरीक्षक', 'INSP', false, true),
+  ('Computer Operator Grade A', 'कम्प्यूटर ऑपरेटर ग्रेड ए', 'CO_GRADE_A', false, true),
+  ('Computer Operator Grade B', 'कम्प्यूटर ऑपरेटर ग्रेड बी', 'CO_GRADE_B', false, true),
   ('DSP', 'पुलिस उपाधीक्षक', 'DSP', true, false)
 ON CONFLICT (code) DO NOTHING;

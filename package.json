@@ -15,7 +15,8 @@
     "next": "latest",
     "qrcode.react": "^4.2.0",
     "react": "latest",
-    "react-dom": "latest"
+    "react-dom": "latest",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "latest",

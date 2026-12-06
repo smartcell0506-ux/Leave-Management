@@ -99,6 +99,15 @@ export function LeaveRulesManager() {
   const [modalIsActive, setModalIsActive] = useState(true);
   const [isModalSaving, setIsModalSaving] = useState(false);
 
+  // Add Rank Modal
+  const [isRankModalOpen, setIsRankModalOpen] = useState(false);
+  const [rankNameEn, setRankNameEn] = useState('');
+  const [rankNameHi, setRankNameHi] = useState('');
+  const [rankCode, setRankCode] = useState('');
+  const [rankIsGazetted, setRankIsGazetted] = useState(false);
+  const [rankIsActive, setRankIsActive] = useState(true);
+  const [isRankSaving, setIsRankSaving] = useState(false);
+
   const loadData = useCallback(async () => {
     try {
       const data = await fetchRulesAndRanks();
@@ -359,6 +368,62 @@ export function LeaveRulesManager() {
     }
   }
 
+  function openAddRankModal() {
+    setRankNameEn('');
+    setRankNameHi('');
+    setRankCode('');
+    setRankIsGazetted(false);
+    setRankIsActive(true);
+    setIsRankModalOpen(true);
+  }
+
+  async function handleAddRankSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const trimmedEn = rankNameEn.trim();
+    const trimmedHi = rankNameHi.trim();
+    const normalizedCode = rankCode.trim().toUpperCase().replace(/\s+/g, '_');
+
+    if (!trimmedEn || !trimmedHi || !normalizedCode) {
+      toast.error(
+        'Validation error',
+        'English Name, Hindi Name, and Code are required.'
+      );
+      return;
+    }
+
+    setIsRankSaving(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.from('ranks').insert({
+        name_en: trimmedEn,
+        name_hi: trimmedHi,
+        code: normalizedCode,
+        is_gazetted: rankIsGazetted,
+        is_active: rankIsActive,
+      });
+
+      if (error) throw error;
+
+      toast.success(
+        language === 'hi' ? 'नई रैंक जोड़ी गई' : 'Rank created',
+        `${trimmedEn} (${normalizedCode}) added.`
+      );
+      setIsRankModalOpen(false);
+      setIsRanksOpen(true);
+      await loadData();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Please try again.';
+      toast.error(
+        'Failed to add rank',
+        msg.toLowerCase().includes('duplicate') || msg.includes('23505')
+          ? `Rank code "${normalizedCode}" already exists.`
+          : msg
+      );
+    } finally {
+      setIsRankSaving(false);
+    }
+  }
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       {/* Page Header */}
@@ -392,12 +457,12 @@ export function LeaveRulesManager() {
 
       {/* Collapsible Ranks Section */}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-        <button
-          type="button"
-          onClick={() => setIsRanksOpen((prev) => !prev)}
-          className="flex w-full items-center justify-between px-5 py-4 text-left transition-colors hover:bg-slate-50/70"
-        >
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+          <button
+            type="button"
+            onClick={() => setIsRanksOpen((prev) => !prev)}
+            className="flex flex-1 items-center gap-3 text-left transition-opacity hover:opacity-80"
+          >
             <Shield className="h-4 w-4 text-[#0F2744]" />
             <div>
               <h2 className="text-sm font-semibold text-slate-900">
@@ -407,13 +472,22 @@ export function LeaveRulesManager() {
                 {activeRanks.length} of {ranks.length} ranks active (toggle DSP on when needed)
               </p>
             </div>
-          </div>
-          {isRanksOpen ? (
-            <ChevronUp className="h-4 w-4 text-slate-500" />
-          ) : (
-            <ChevronDown className="h-4 w-4 text-slate-500" />
-          )}
-        </button>
+            {isRanksOpen ? (
+              <ChevronUp className="ml-1 h-4 w-4 text-slate-500" />
+            ) : (
+              <ChevronDown className="ml-1 h-4 w-4 text-slate-500" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={openAddRankModal}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50"
+          >
+            <Plus className="h-3.5 w-3.5 text-[#0F2744]" />
+            <span>{language === 'hi' ? 'नई रैंक जोड़ें' : 'Add Rank'}</span>
+          </button>
+        </div>
 
         {isRanksOpen && (
           <div className="border-t border-slate-200">
@@ -856,6 +930,100 @@ export function LeaveRulesManager() {
             >
               {isModalSaving && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>Save Rule</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Add Rank Modal */}
+      <Modal
+        open={isRankModalOpen}
+        onClose={() => !isRankSaving && setIsRankModalOpen(false)}
+        title={language === 'hi' ? 'नई पुलिस रैंक जोड़ें' : 'Add Police Rank'}
+        subtitle="Create a new rank so it becomes available for leave rules and personnel assignment."
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleAddRankSubmit} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              English Name <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={rankNameEn}
+              onChange={(e) => setRankNameEn(e.target.value)}
+              placeholder="e.g. Computer Operator Grade A"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              Hindi Name <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={rankNameHi}
+              onChange={(e) => setRankNameHi(e.target.value)}
+              placeholder="e.g. कम्प्यूटर ऑपरेटर ग्रेड ए"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              Code <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={rankCode}
+              onChange={(e) => setRankCode(e.target.value.toUpperCase())}
+              placeholder="e.g. CO_GRADE_A"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900">
+              <span>Is Gazetted</span>
+              <input
+                type="checkbox"
+                checked={rankIsGazetted}
+                onChange={(e) => setRankIsGazetted(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-[#0F2744]"
+              />
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900">
+              <span>Is Active</span>
+              <input
+                type="checkbox"
+                checked={rankIsActive}
+                onChange={(e) => setRankIsActive(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-[#0F2744]"
+              />
+            </label>
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isRankSaving}
+              onClick={() => setIsRankModalOpen(false)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isRankSaving}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-70"
+            >
+              {isRankSaving && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>{language === 'hi' ? 'रैंक सहेजें' : 'Save Rank'}</span>
             </button>
           </div>
         </form>

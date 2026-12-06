@@ -3,12 +3,24 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRightLeft,
+  CheckCircle2,
+  Download,
   Edit2,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  KeyRound,
   Loader2,
   Plus,
   Search,
+  ShieldCheck,
+  Upload,
+  UserCheck,
   Users,
+  UserX,
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { createClient } from '@/lib/supabase/client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
@@ -42,6 +54,34 @@ interface UsersManagerProps {
   canCreateAuthUsers: boolean;
 }
 
+interface BulkProvisionResult {
+  createdCount: number;
+  skippedCount: number;
+  failed: Array<{ seat_code: string; error: string }>;
+}
+
+type LoginIdType = 'CUG' | 'PNO' | 'OFFICE' | 'EMAIL';
+
+interface ParsedImportRow {
+  rowIndex: number;
+  pno_number: string;
+  full_name: string;
+  raw_rank: string;
+  rank_id: string | null;
+  matched_rank_label: string | null;
+  raw_unit: string;
+  unit_id: string | null;
+  matched_unit_label: string | null;
+  mobile: string;
+  mobileError: boolean;
+}
+
+interface BulkImportResult {
+  createdCount: number;
+  updatedCount: number;
+  failed: Array<{ pno_number: string; error: string }>;
+}
+
 async function fetchPersonnelDirectory(): Promise<{
   profiles: ProfileWithDetails[];
   activeRanks: Rank[];
@@ -54,17 +94,7 @@ async function fetchPersonnelDirectory(): Promise<{
       .from('profiles')
       .select(
         `
-        id,
-        pno_number,
-        full_name,
-        rank_id,
-        unit_id,
-        role,
-        seat_id,
-        mobile,
-        is_active,
-        created_at,
-        updated_at,
+        *,
         rank:ranks (id, name_en, name_hi, code),
         unit:units (id, name_en, name_hi, unit_type),
         seat:seats (id, seat_code, title_en, title_hi, authority_level)
@@ -81,7 +111,8 @@ async function fetchPersonnelDirectory(): Promise<{
       .from('units')
       .select('*')
       .eq('is_active', true)
-      .order('name_en', { ascending: true }),
+      .order('name_en', { ascending: true })
+      .range(0, 999),
     supabase
       .from('seats')
       .select('*')
@@ -135,10 +166,40 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
   const [role, setRole] = useState<UserRole>('APPLICANT');
   const [seatId, setSeatId] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loginIdType, setLoginIdType] = useState<LoginIdType>('PNO');
   const [email, setEmail] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+
+  // Reset Password Modal state
+  const [resetTarget, setResetTarget] = useState<ProfileWithDetails | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
+
+  // Bulk CUG Provisioning Modal state
+  const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
+  const [bulkPassword, setBulkPassword] = useState('');
+  const [showBulkPassword, setShowBulkPassword] = useState(false);
+  const [isBulkProvisioning, setIsBulkProvisioning] = useState(false);
+  const [bulkResult, setBulkResult] = useState<BulkProvisionResult | null>(null);
+
+  // Bulk Excel/CSV Staff Import Modal state
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [importFileName, setImportFileName] = useState('');
+  const [parsedImportRows, setParsedImportRows] = useState<ParsedImportRow[]>([]);
+  const [importPassword, setImportPassword] = useState('Ayodhya@2026');
+  const [showImportPassword, setShowImportPassword] = useState(false);
+  const [isImportingStaff, setIsImportingStaff] = useState(false);
+  const [importResult, setImportResult] = useState<BulkImportResult | null>(null);
+
+  // 1-Click Transfer Unit Modal state
+  const [transferTarget, setTransferTarget] = useState<ProfileWithDetails | null>(null);
+  const [transferUnitId, setTransferUnitId] = useState('');
+  const [transferSeatId, setTransferSeatId] = useState('');
+  const [isTransferring, setIsTransferring] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -184,6 +245,14 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
     };
   }, [toast]);
 
+  const unprovisionedCugSeats = useMemo(
+    () =>
+      seats.filter(
+        (s) => Boolean(s.cug_number && s.cug_number.trim()) && !s.user_id
+      ),
+    [seats]
+  );
+
   const filteredProfiles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return profiles.filter((p) => {
@@ -193,7 +262,8 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
       return (
         p.pno_number.toLowerCase().includes(q) ||
         p.full_name.toLowerCase().includes(q) ||
-        (p.mobile ?? '').toLowerCase().includes(q)
+        (p.mobile ?? '').toLowerCase().includes(q) ||
+        (p.cug_number ?? '').toLowerCase().includes(q)
       );
     });
   }, [profiles, searchQuery, unitFilter, roleFilter]);
@@ -208,6 +278,8 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
     setRole('APPLICANT');
     setSeatId('');
     setPassword('');
+    setShowPassword(false);
+    setLoginIdType('PNO');
     setEmail('');
     setIsActive(true);
     setIsModalOpen(true);
@@ -223,6 +295,8 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
     setRole(profile.role);
     setSeatId(profile.seat_id ?? '');
     setPassword('');
+    setShowPassword(false);
+    setLoginIdType('EMAIL');
     setEmail('');
     setIsActive(profile.is_active);
     setIsModalOpen(true);
@@ -292,32 +366,77 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
 
         toast.success('Personnel updated', `${trimmedName} (${trimmedPno}) saved.`);
       } else {
-        if (!normalizedMobile) {
-          toast.error(
-            'Mobile required',
-            'Enter a 10-digit mobile number for personnel login.'
-          );
-          setIsSaving(false);
-          return;
+        const rawLoginId = email.trim();
+        let resolvedAuthEmail = '';
+        let resolvedCugNumber: string | undefined;
+
+        if (loginIdType === 'CUG') {
+          const cugDigits = rawLoginId.replace(/\D/g, '');
+          if (cugDigits.length !== 10) {
+            toast.error(
+              'Valid 10-digit CUG required',
+              'Enter a 10-digit CUG number (e.g. 9454403303).'
+            );
+            setIsSaving(false);
+            return;
+          }
+          resolvedCugNumber = cugDigits;
+          resolvedAuthEmail = `${cugDigits}@cug.ayodhyapolice.in`;
+        } else if (loginIdType === 'PNO') {
+          const pnoSlug = (rawLoginId || trimmedPno)
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]/g, '');
+          if (!pnoSlug) {
+            toast.error('Valid PNO required', 'Enter a valid PNO number.');
+            setIsSaving(false);
+            return;
+          }
+          resolvedAuthEmail = `${pnoSlug}@pno.ayodhyapolice.in`;
+        } else if (loginIdType === 'OFFICE') {
+          const officeSlug = rawLoginId
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]/g, '');
+          if (!officeSlug) {
+            toast.error(
+              'Office Seat Code required',
+              'Enter an alphanumeric code (e.g. smartcell, dcrb, igrs).'
+            );
+            setIsSaving(false);
+            return;
+          }
+          resolvedAuthEmail = `${officeSlug}@office.ayodhyapolice.in`;
+        } else {
+          const lowerEmail = rawLoginId.toLowerCase();
+          if (!lowerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lowerEmail)) {
+            toast.error(
+              'Valid email required',
+              'Enter a valid email address (e.g. co.city@ayodhyapolice.in).'
+            );
+            setIsSaving(false);
+            return;
+          }
+          resolvedAuthEmail = lowerEmail;
         }
+
         if (password.length < 6) {
           toast.error(
             'Password required',
-            'Initial password must be at least 6 characters.'
+            'Temporary password must be at least 6 characters.'
           );
           setIsSaving(false);
           return;
         }
 
-        const res = await fetch('/api/admin/users', {
+        const res = await fetch('/api/admin/create-user', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            email: resolvedAuthEmail,
+            password,
             pno_number: trimmedPno,
             full_name: trimmedName,
-            mobile: normalizedMobile,
-            email: email.trim() || undefined,
-            password,
+            mobile: normalizedMobile || undefined,
+            cug_number: resolvedCugNumber,
             rank_id: rankId || null,
             unit_id: unitId || null,
             role,
@@ -328,10 +447,13 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
 
         const result = (await res.json()) as { error?: string };
         if (!res.ok) {
-          throw new Error(result.error || 'Unable to create personnel account.');
+          throw new Error(result.error || 'Unable to create user account.');
         }
 
-        toast.success('Personnel created', `${trimmedName} (${trimmedPno}) added.`);
+        toast.success(
+          'User account created',
+          `${trimmedName} (${resolvedAuthEmail}) is ready to sign in.`
+        );
       }
 
       setIsModalOpen(false);
@@ -374,6 +496,390 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
     }
   }
 
+  function openResetPasswordModal(profile: ProfileWithDetails) {
+    setResetTarget(profile);
+    setNewPassword('');
+    setShowNewPassword(false);
+  }
+
+  async function handleResetPassword(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!resetTarget) return;
+
+    if (newPassword.length < 6) {
+      toast.error(
+        'Password too short',
+        'New password must be at least 6 characters.'
+      );
+      return;
+    }
+
+    setIsResettingPassword(true);
+    try {
+      const res = await fetch('/api/admin/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: resetTarget.id,
+          new_password: newPassword,
+        }),
+      });
+      const result = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        throw new Error(result.error || 'Unable to reset password.');
+      }
+
+      toast.success(
+        'Password updated',
+        `Password reset for ${resetTarget.full_name} (${resetTarget.pno_number}).`
+      );
+      setResetTarget(null);
+      setNewPassword('');
+    } catch (err) {
+      toast.error(
+        'Reset failed',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setIsResettingPassword(false);
+    }
+  }
+
+  function openBulkProvisionModal() {
+    setBulkPassword('');
+    setShowBulkPassword(false);
+    setBulkResult(null);
+    setIsBulkModalOpen(true);
+  }
+
+  async function handleBulkProvisionCug(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (bulkPassword.length < 8) {
+      toast.error(
+        'Password too short',
+        'Temporary default password must be at least 8 characters.'
+      );
+      return;
+    }
+
+    setIsBulkProvisioning(true);
+    setBulkResult(null);
+    try {
+      const res = await fetch('/api/admin/bulk-provision-cug', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ defaultPassword: bulkPassword }),
+      });
+
+      const result = (await res.json()) as Partial<BulkProvisionResult> & {
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(result.error || 'Bulk CUG provisioning failed.');
+      }
+
+      const normalizedResult: BulkProvisionResult = {
+        createdCount: result.createdCount ?? 0,
+        skippedCount: result.skippedCount ?? 0,
+        failed: Array.isArray(result.failed) ? result.failed : [],
+      };
+      setBulkResult(normalizedResult);
+      await loadData();
+
+      if (normalizedResult.failed.length === 0) {
+        toast.success(
+          'Bulk CUG provisioning complete',
+          `Created ${normalizedResult.createdCount}, Skipped ${normalizedResult.skippedCount}.`
+        );
+      } else {
+        toast.error(
+          'Completed with errors',
+          `Created ${normalizedResult.createdCount}, Skipped ${normalizedResult.skippedCount}, Failed ${normalizedResult.failed.length}.`
+        );
+      }
+    } catch (err) {
+      toast.error(
+        'Provisioning failed',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setIsBulkProvisioning(false);
+    }
+  }
+
+  function openImportStaffModal() {
+    setImportFileName('');
+    setParsedImportRows([]);
+    setImportPassword('Ayodhya@2026');
+    setShowImportPassword(false);
+    setImportResult(null);
+    setIsImportModalOpen(true);
+  }
+
+  function handleDownloadSampleTemplate() {
+    const sampleData = [
+      {
+        'PNO Number': '182045678',
+        'Full Name': 'Ramesh Kumar Verma',
+        Rank: activeRanks[0]?.name_en ?? 'Constable',
+        'Unit/Thana Name': units[0]?.name_en ?? 'Kotwali Nagar',
+        Mobile: '9876543210',
+      },
+      {
+        'PNO Number': '192087654',
+        'Full Name': 'Suresh Singh Yadav',
+        Rank: activeRanks[1]?.name_en ?? 'Head Constable',
+        'Unit/Thana Name': units[1]?.name_en ?? 'Thana Cantt',
+        Mobile: '9876543211',
+      },
+    ];
+    const worksheet = XLSX.utils.json_to_sheet(sampleData);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Staff_Import_Template');
+    XLSX.writeFile(workbook, 'ayodhya_police_staff_template.xlsx');
+  }
+
+  async function handleImportFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setImportFileName(file.name);
+    setImportResult(null);
+
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const workbook = XLSX.read(arrayBuffer, { type: 'array' });
+      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+      if (!firstSheet) {
+        toast.error('Empty spreadsheet', 'No worksheet found in uploaded file.');
+        return;
+      }
+
+      const rawObjects = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, {
+        defval: '',
+      });
+
+      const rankMap = new Map<string, Rank>();
+      for (const r of activeRanks) {
+        rankMap.set(r.name_en.trim().toLowerCase(), r);
+        rankMap.set(r.name_hi.trim().toLowerCase(), r);
+        rankMap.set(r.code.trim().toLowerCase(), r);
+      }
+
+      const unitMap = new Map<string, Unit>();
+      for (const u of units) {
+        unitMap.set(u.name_en.trim().toLowerCase(), u);
+        unitMap.set(u.name_hi.trim().toLowerCase(), u);
+      }
+
+      const parsed: ParsedImportRow[] = rawObjects
+        .map((row, index) => {
+          const normalizedKeys: Record<string, string> = {};
+          for (const [k, v] of Object.entries(row)) {
+            normalizedKeys[k.trim().toLowerCase()] = String(v ?? '').trim();
+          }
+
+          const pno = (
+            normalizedKeys['pno number'] ||
+            normalizedKeys['pno'] ||
+            normalizedKeys['pno_number'] ||
+            ''
+          ).toUpperCase();
+          const name =
+            normalizedKeys['full name'] ||
+            normalizedKeys['name'] ||
+            normalizedKeys['full_name'] ||
+            '';
+          const rawRank =
+            normalizedKeys['rank'] || normalizedKeys['rank name'] || '';
+          const rawUnit =
+            normalizedKeys['unit/thana name'] ||
+            normalizedKeys['unit/thana'] ||
+            normalizedKeys['unit'] ||
+            normalizedKeys['thana'] ||
+            normalizedKeys['unit name'] ||
+            '';
+          const rawMobile =
+            normalizedKeys['mobile'] || normalizedKeys['mobile number'] || '';
+          const mobileDigits = rawMobile.replace(/\D/g, '');
+          const cleanMobile =
+            mobileDigits.length >= 10 ? mobileDigits.slice(-10) : '';
+          const mobileError = Boolean(rawMobile.trim() && !cleanMobile);
+
+          const matchedRank = rawRank
+            ? rankMap.get(rawRank.trim().toLowerCase()) ?? null
+            : null;
+          const matchedUnit = rawUnit
+            ? unitMap.get(rawUnit.trim().toLowerCase()) ?? null
+            : null;
+
+          return {
+            rowIndex: index + 2,
+            pno_number: pno,
+            full_name: name,
+            raw_rank: rawRank,
+            rank_id: matchedRank?.id ?? null,
+            matched_rank_label: matchedRank
+              ? `${matchedRank.name_en} (${matchedRank.code})`
+              : null,
+            raw_unit: rawUnit,
+            unit_id: matchedUnit?.id ?? null,
+            matched_unit_label: matchedUnit?.name_en ?? null,
+            mobile: cleanMobile || rawMobile,
+            mobileError,
+          };
+        })
+        .filter((r) => r.pno_number || r.full_name);
+
+      setParsedImportRows(parsed);
+      if (parsed.length === 0) {
+        toast.error(
+          'No valid rows found',
+          'Ensure columns match: PNO Number, Full Name, Rank, Unit/Thana Name, Mobile.'
+        );
+      }
+    } catch (err) {
+      toast.error(
+        'Unable to parse file',
+        err instanceof Error ? err.message : 'Please upload a valid .xlsx or .csv file.'
+      );
+    }
+  }
+
+  async function handleBulkImportSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (parsedImportRows.length === 0) return;
+
+    if (importPassword.length < 6) {
+      toast.error(
+        'Password too short',
+        'Default temporary password must be at least 6 characters.'
+      );
+      return;
+    }
+
+    setIsImportingStaff(true);
+    setImportResult(null);
+    try {
+      const res = await fetch('/api/admin/bulk-import-staff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          defaultPassword: importPassword,
+          rows: parsedImportRows.map((r) => ({
+            pno_number: r.pno_number,
+            full_name: r.full_name,
+            rank_id: r.rank_id,
+            rank_name: r.raw_rank,
+            unit_id: r.unit_id,
+            unit_name: r.raw_unit,
+            mobile: r.mobile,
+          })),
+        }),
+      });
+
+      const result = (await res.json()) as Partial<BulkImportResult> & {
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(result.error || 'Bulk staff import failed.');
+      }
+
+      const normalized: BulkImportResult = {
+        createdCount: result.createdCount ?? 0,
+        updatedCount: result.updatedCount ?? 0,
+        failed: Array.isArray(result.failed) ? result.failed : [],
+      };
+      setImportResult(normalized);
+      await loadData();
+
+      if (normalized.failed.length === 0) {
+        toast.success(
+          'Staff import complete',
+          `Created ${normalized.createdCount}, Updated ${normalized.updatedCount}.`
+        );
+      } else {
+        toast.error(
+          'Import completed with errors',
+          `Created ${normalized.createdCount}, Updated ${normalized.updatedCount}, Failed ${normalized.failed.length}.`
+        );
+      }
+    } catch (err) {
+      toast.error(
+        'Bulk import failed',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setIsImportingStaff(false);
+    }
+  }
+
+  function openTransferModal(profile: ProfileWithDetails) {
+    setTransferTarget(profile);
+    setTransferUnitId(profile.unit_id ?? units[0]?.id ?? '');
+    setTransferSeatId(profile.seat_id ?? '');
+  }
+
+  async function handleTransferUnit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!transferTarget) return;
+
+    if (!transferUnitId) {
+      toast.error('Unit required', 'Please select a destination unit.');
+      return;
+    }
+
+    setIsTransferring(true);
+    try {
+      const supabase = createClient();
+      const nextSeatId =
+        transferTarget.role === 'AUTHORITY' && transferSeatId ? transferSeatId : null;
+
+      const { error } = await supabase
+        .from('profiles')
+        .update({
+          unit_id: transferUnitId,
+          seat_id:
+            transferTarget.role === 'AUTHORITY'
+              ? nextSeatId
+              : transferTarget.seat_id,
+        })
+        .eq('id', transferTarget.id);
+
+      if (error) throw error;
+
+      if (transferTarget.role === 'AUTHORITY') {
+        if (transferTarget.seat_id && transferTarget.seat_id !== nextSeatId) {
+          await supabase
+            .from('seats')
+            .update({ user_id: null })
+            .eq('id', transferTarget.seat_id)
+            .eq('user_id', transferTarget.id);
+        }
+        if (nextSeatId && nextSeatId !== transferTarget.seat_id) {
+          await supabase
+            .from('seats')
+            .update({ user_id: transferTarget.id })
+            .eq('id', nextSeatId);
+        }
+      }
+
+      toast.success(
+        language === 'hi' ? 'यूनिट स्थानांतरण पूर्ण' : 'Unit transferred',
+        `${transferTarget.full_name} (${transferTarget.pno_number}) updated without affecting past leave history.`
+      );
+      setTransferTarget(null);
+      await loadData();
+    } catch (err) {
+      toast.error(
+        'Transfer failed',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setIsTransferring(false);
+    }
+  }
+
   return (
     <div className="mx-auto max-w-7xl space-y-6">
       {/* Page Header */}
@@ -394,14 +900,42 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={openAddModal}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
-        >
-          <Plus className="h-4 w-4" />
-          <span>{language === 'hi' ? 'नया कार्मिक जोड़ें' : 'Add Personnel'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={openImportStaffModal}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
+            <span>
+              {language === 'hi'
+                ? 'स्टाफ Excel / CSV आयात'
+                : 'Bulk Import Staff (Excel / CSV)'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openBulkProvisionModal}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50"
+          >
+            <ShieldCheck className="h-4 w-4 text-[#0F2744]" />
+            <span>
+              {language === 'hi'
+                ? 'CUG खाते एक साथ बनाएँ'
+                : 'Bulk Provision CUG Accounts'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{language === 'hi' ? 'नया उपयोगकर्ता जोड़ें' : 'Add User'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Filters & Search */}
@@ -507,7 +1041,16 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                       {p.full_name}
                     </td>
                     <td className="px-4 py-3.5 font-mono text-xs text-slate-600">
-                      {p.mobile || '—'}
+                      {p.cug_number ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>{p.cug_number}</span>
+                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                            CUG
+                          </span>
+                        </span>
+                      ) : (
+                        p.mobile || '—'
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-xs text-slate-700">
                       {p.rank ? `${p.rank.name_en} (${p.rank.code})` : '—'}
@@ -559,14 +1102,67 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                       </button>
                     </td>
                     <td className="px-4 py-3.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(p)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
-                      >
-                        <Edit2 className="h-3.5 w-3.5" />
-                        <span>{language === 'hi' ? 'संपादित करें' : 'Edit'}</span>
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openTransferModal(p)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-800 transition-colors hover:bg-sky-100"
+                        >
+                          <ArrowRightLeft className="h-3.5 w-3.5" />
+                          <span>
+                            {language === 'hi' ? 'यूनिट बदलें' : 'Transfer Unit'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(p)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                        >
+                          <Edit2 className="h-3.5 w-3.5" />
+                          <span>{language === 'hi' ? 'संपादित करें' : 'Edit'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canCreateAuthUsers}
+                          onClick={() => openResetPasswordModal(p)}
+                          title={
+                            canCreateAuthUsers
+                              ? 'Reset user password'
+                              : 'Requires SUPABASE_SERVICE_ROLE_KEY'
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          <span>
+                            {language === 'hi' ? 'पासवर्ड रीसेट' : 'Reset Password'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={togglingId === p.id}
+                          onClick={() => handleToggleActive(p)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                            p.is_active
+                              ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                              : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                          }`}
+                        >
+                          {p.is_active ? (
+                            <UserX className="h-3.5 w-3.5" />
+                          ) : (
+                            <UserCheck className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {p.is_active
+                              ? language === 'hi'
+                                ? 'निष्क्रिय करें'
+                                : 'Deactivate'
+                              : language === 'hi'
+                                ? 'सक्रिय करें'
+                                : 'Activate'}
+                          </span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -580,11 +1176,19 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
       <Modal
         open={isModalOpen}
         onClose={() => !isSaving && setIsModalOpen(false)}
-        title={editingProfile ? 'Edit Personnel Profile' : 'Add Personnel'}
+        title={
+          editingProfile
+            ? language === 'hi'
+              ? 'कार्मिक प्रोफ़ाइल संपादित करें'
+              : 'Edit Personnel Profile'
+            : language === 'hi'
+              ? 'नया उपयोगकर्ता जोड़ें'
+              : 'Add User'
+        }
         subtitle={
           editingProfile
             ? `Updating PNO ${editingProfile.pno_number}`
-            : 'Create an authenticated personnel account and assign role & unit.'
+            : 'Create a verified login account and assign role, unit, and authority seat.'
         }
         maxWidthClass="max-w-xl"
       >
@@ -603,6 +1207,117 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
         )}
 
         <form onSubmit={handleSave} className="space-y-4">
+          {!editingProfile && (
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                  Login ID Type <span className="text-red-500">*</span>
+                </label>
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {(
+                    [
+                      { key: 'PNO', label: 'PNO Number' },
+                      { key: 'CUG', label: 'CUG Number' },
+                      { key: 'OFFICE', label: 'Office Seat Code' },
+                      { key: 'EMAIL', label: 'Email' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => {
+                        setLoginIdType(opt.key);
+                        setEmail('');
+                      }}
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                        loginIdType === opt.key
+                          ? 'border-[#0F2744] bg-[#0F2744] text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    {loginIdType === 'CUG'
+                      ? '10-Digit CUG Number'
+                      : loginIdType === 'PNO'
+                        ? 'PNO Login ID'
+                        : loginIdType === 'OFFICE'
+                          ? 'Office Seat Code'
+                          : 'Email (Login ID)'}{' '}
+                    <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type={loginIdType === 'EMAIL' ? 'email' : 'text'}
+                    required
+                    value={email}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEmail(val);
+                      if (loginIdType === 'PNO') {
+                        setPnoNumber(val.toUpperCase());
+                      }
+                    }}
+                    placeholder={
+                      loginIdType === 'CUG'
+                        ? 'e.g. 9454403303'
+                        : loginIdType === 'PNO'
+                          ? 'e.g. 182045678'
+                          : loginIdType === 'OFFICE'
+                            ? 'e.g. smartcell, dcrb, igrs'
+                            : 'e.g. co.city@ayodhyapolice.in'
+                    }
+                    className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                  />
+                  <p className="mt-1 font-mono text-[11px] text-slate-500">
+                    Auth:{' '}
+                    {loginIdType === 'CUG'
+                      ? `${email.replace(/\D/g, '') || 'XXXXXXXXXX'}@cug.ayodhyapolice.in`
+                      : loginIdType === 'PNO'
+                        ? `${(email.trim() || pnoNumber.trim() || 'pno').toLowerCase().replace(/[^a-z0-9_-]/g, '')}@pno.ayodhyapolice.in`
+                        : loginIdType === 'OFFICE'
+                          ? `${(email.trim() || 'code').toLowerCase().replace(/[^a-z0-9_-]/g, '')}@office.ayodhyapolice.in`
+                          : email.trim().toLowerCase() || 'name@ayodhyapolice.in'}
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    Temporary Password <span className="text-red-500">*</span>
+                  </label>
+                  <div className="relative mt-1.5">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Min. 6 characters"
+                      className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-10 pl-3.5 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
@@ -636,14 +1351,13 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Mobile Number {!editingProfile && <span className="text-red-500">*</span>}
+                Mobile Number
               </label>
               <input
                 type="tel"
-                required={!editingProfile}
                 value={mobile}
                 onChange={(e) => setMobile(e.target.value)}
-                placeholder="10-digit mobile (for login)"
+                placeholder="10-digit mobile (optional)"
                 className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               />
             </div>
@@ -731,38 +1445,6 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
             </div>
           )}
 
-          {!editingProfile && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                  Initial Password <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Min. 6 characters"
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                  Auth Email (Optional)
-                </label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Auto-generated if blank"
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-                />
-              </div>
-            </div>
-          )}
-
           <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
             <div>
               <p className="text-sm font-medium text-slate-900">Account Active</p>
@@ -793,7 +1475,549 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
               className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
             >
               {isSaving && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>{editingProfile ? 'Save Changes' : 'Create Personnel'}</span>
+              <span>
+                {editingProfile
+                  ? language === 'hi'
+                    ? 'परिवर्तन सहेजें'
+                    : 'Save Changes'
+                  : language === 'hi'
+                    ? 'उपयोगकर्ता बनाएँ'
+                    : 'Create User'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Reset Password Modal */}
+      <Modal
+        open={Boolean(resetTarget)}
+        onClose={() => !isResettingPassword && setResetTarget(null)}
+        title={language === 'hi' ? 'पासवर्ड रीसेट करें' : 'Reset User Password'}
+        subtitle={
+          resetTarget
+            ? `${resetTarget.full_name} (PNO: ${resetTarget.pno_number})`
+            : undefined
+        }
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleResetPassword} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              New Temporary Password <span className="text-red-500">*</span>
+            </label>
+            <div className="relative mt-1.5">
+              <input
+                type={showNewPassword ? 'text' : 'password'}
+                required
+                minLength={6}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Min. 6 characters"
+                className="w-full rounded-xl border border-slate-300 py-2 pr-10 pl-3.5 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPassword((prev) => !prev)}
+                aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700"
+              >
+                {showNewPassword ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isResettingPassword}
+              onClick={() => setResetTarget(null)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isResettingPassword}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+            >
+              {isResettingPassword && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>
+                {language === 'hi' ? 'पासवर्ड अपडेट करें' : 'Update Password'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Bulk Provision CUG Accounts Modal */}
+      <Modal
+        open={isBulkModalOpen}
+        onClose={() => !isBulkProvisioning && setIsBulkModalOpen(false)}
+        title={
+          language === 'hi'
+            ? 'CUG खाते एक साथ बनाएँ'
+            : 'Bulk Provision CUG Accounts'
+        }
+        subtitle="Auto-create designation-based AUTHORITY accounts for all unprovisioned CUG seats."
+        maxWidthClass="max-w-lg"
+      >
+        {!canCreateAuthUsers && (
+          <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            <div>
+              <p className="font-semibold">Service Role Key Required</p>
+              <p className="mt-0.5 text-amber-800">
+                Configure <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> on
+                the server before provisioning CUG accounts.
+              </p>
+            </div>
+          </div>
+        )}
+
+        <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+              Unprovisioned CUG Seats Ready
+            </span>
+            <span className="inline-flex items-center rounded-full bg-[#0F2744] px-2.5 py-0.5 font-mono text-xs font-semibold text-white">
+              {unprovisionedCugSeats.length}
+            </span>
+          </div>
+          <p className="mt-1.5 text-xs text-slate-500">
+            {unprovisionedCugSeats.length > 0
+              ? 'Each seat will receive a designation-based AUTHORITY profile linked to its official CUG number (no personal names).'
+              : 'All seats with CUG numbers already have linked user accounts (or run supabase/seed_cug_numbers.sql first).'}
+          </p>
+        </div>
+
+        <form onSubmit={handleBulkProvisionCug} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              Temporary Default Password <span className="text-red-500">*</span>
+            </label>
+            <div className="relative mt-1.5">
+              <input
+                type={showBulkPassword ? 'text' : 'password'}
+                required
+                minLength={8}
+                value={bulkPassword}
+                onChange={(e) => setBulkPassword(e.target.value)}
+                placeholder="e.g. Ayodhya@2026 (min. 8 chars)"
+                className="w-full rounded-xl border border-slate-300 py-2 pr-10 pl-3.5 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowBulkPassword((prev) => !prev)}
+                aria-label={showBulkPassword ? 'Hide password' : 'Show password'}
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700"
+              >
+                {showBulkPassword ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {bulkResult && (
+            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+              <div className="flex items-center gap-2 font-semibold text-slate-900">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                <span>Provisioning Result Summary</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-center">
+                  <p className="text-[11px] font-medium text-emerald-700">Created</p>
+                  <p className="mt-0.5 text-base font-bold text-emerald-900">
+                    {bulkResult.createdCount}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-center">
+                  <p className="text-[11px] font-medium text-amber-700">Skipped</p>
+                  <p className="mt-0.5 text-base font-bold text-amber-900">
+                    {bulkResult.skippedCount}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-center">
+                  <p className="text-[11px] font-medium text-rose-700">Errors</p>
+                  <p className="mt-0.5 text-base font-bold text-rose-900">
+                    {bulkResult.failed.length}
+                  </p>
+                </div>
+              </div>
+              {bulkResult.failed.length > 0 && (
+                <div className="max-h-32 space-y-1 overflow-y-auto rounded-lg border border-rose-200 bg-white p-2 text-[11px] text-rose-700">
+                  {bulkResult.failed.map((item) => (
+                    <p key={item.seat_code}>
+                      <span className="font-mono font-semibold">{item.seat_code}</span>:{' '}
+                      {item.error}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isBulkProvisioning}
+              onClick={() => setIsBulkModalOpen(false)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {bulkResult ? 'Close' : 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              disabled={
+                isBulkProvisioning ||
+                !canCreateAuthUsers ||
+                unprovisionedCugSeats.length === 0
+              }
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+            >
+              {isBulkProvisioning && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>
+                {language === 'hi' ? 'CUG खाते बनाएँ' : 'Provision Accounts'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Bulk Import Staff (Excel / CSV) Modal */}
+      <Modal
+        open={isImportModalOpen}
+        onClose={() => !isImportingStaff && setIsImportModalOpen(false)}
+        title={
+          language === 'hi'
+            ? 'स्टाफ Excel / CSV बल्क आयात'
+            : 'Bulk Import Staff (Excel / CSV)'
+        }
+        subtitle="Upload .xlsx or .csv to create APPLICANT accounts (${pno}@pno.ayodhyapolice.in)."
+        maxWidthClass="max-w-4xl"
+      >
+        {!canCreateAuthUsers && (
+          <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            <div>
+              <p className="font-semibold">Service Role Key Required</p>
+              <p className="mt-0.5 text-amber-800">
+                Configure <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> on
+                the server before importing staff accounts.
+              </p>
+            </div>
+          </div>
+        )}
+
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+          <div className="text-xs text-slate-600">
+            <p className="font-semibold text-slate-900">
+              Expected Columns: <span className="font-mono">PNO Number, Full Name, Rank, Unit/Thana Name, Mobile</span>
+            </p>
+            <p className="mt-0.5">
+              Download the template to ensure exact rank and unit names match cleanly.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleDownloadSampleTemplate}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+          >
+            <Download className="h-3.5 w-3.5 text-[#0F2744]" />
+            <span>Download Sample Template (.xlsx)</span>
+          </button>
+        </div>
+
+        <form onSubmit={handleBulkImportSubmit} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Upload Excel / CSV File <span className="text-red-500">*</span>
+              </label>
+              <label className="mt-1.5 flex cursor-pointer items-center justify-between rounded-xl border border-dashed border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-700 hover:border-[#0F2744]">
+                <span className="truncate">
+                  {importFileName || 'Choose .xlsx, .xls, or .csv file...'}
+                </span>
+                <Upload className="h-4 w-4 shrink-0 text-slate-400" />
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleImportFileChange}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Default Temporary Password <span className="text-red-500">*</span>
+              </label>
+              <div className="relative mt-1.5">
+                <input
+                  type={showImportPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={importPassword}
+                  onChange={(e) => setImportPassword(e.target.value)}
+                  placeholder="Min. 6 characters"
+                  className="w-full rounded-xl border border-slate-300 py-2 pr-10 pl-3.5 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowImportPassword((prev) => !prev)}
+                  aria-label={showImportPassword ? 'Hide password' : 'Show password'}
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700"
+                >
+                  {showImportPassword ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {parsedImportRows.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-800">
+                  Preview ({parsedImportRows.length} rows parsed)
+                </span>
+                <div className="flex items-center gap-3 text-[11px]">
+                  <span className="text-amber-700">
+                    Unmatched Rank:{' '}
+                    {parsedImportRows.filter((r) => r.raw_rank && !r.rank_id).length}
+                  </span>
+                  <span className="text-rose-700">
+                    Unmatched Unit:{' '}
+                    {parsedImportRows.filter((r) => r.raw_unit && !r.unit_id).length}
+                  </span>
+                </div>
+              </div>
+
+              <div className="max-h-60 overflow-auto rounded-xl border border-slate-200">
+                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                  <thead className="sticky top-0 bg-slate-50 text-[11px] font-semibold uppercase text-slate-500">
+                    <tr>
+                      <th className="px-3 py-2">Row</th>
+                      <th className="px-3 py-2">PNO</th>
+                      <th className="px-3 py-2">Full Name</th>
+                      <th className="px-3 py-2">Rank Match</th>
+                      <th className="px-3 py-2">Unit Match</th>
+                      <th className="px-3 py-2">Mobile</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {parsedImportRows.slice(0, 100).map((r) => (
+                      <tr key={`${r.rowIndex}-${r.pno_number}`}>
+                        <td className="px-3 py-2 font-mono text-slate-400">{r.rowIndex}</td>
+                        <td className="px-3 py-2 font-mono font-semibold text-slate-900">
+                          {r.pno_number || (
+                            <span className="text-rose-600">Missing</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-slate-800">
+                          {r.full_name || (
+                            <span className="text-rose-600">Missing</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          {r.matched_rank_label ? (
+                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                              {r.matched_rank_label}
+                            </span>
+                          ) : (
+                            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">
+                              Unmatched: {r.raw_rank || 'Blank'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          {r.matched_unit_label ? (
+                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                              {r.matched_unit_label}
+                            </span>
+                          ) : (
+                            <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[11px] font-medium text-rose-700">
+                              Unmatched: {r.raw_unit || 'Blank'}
+                            </span>
+                          )}
+                        </td>
+                        <td
+                          className={`px-3 py-2 font-mono ${
+                            r.mobileError ? 'text-rose-600' : 'text-slate-600'
+                          }`}
+                        >
+                          {r.mobile || '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {parsedImportRows.length > 100 && (
+                <p className="text-[11px] text-slate-500">
+                  Showing first 100 rows in preview; all {parsedImportRows.length} rows will be imported.
+                </p>
+              )}
+            </div>
+          )}
+
+          {importResult && (
+            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+              <div className="flex items-center gap-2 font-semibold text-slate-900">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                <span>Staff Import Summary</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-center">
+                  <p className="text-[11px] font-medium text-emerald-700">Created</p>
+                  <p className="mt-0.5 text-base font-bold text-emerald-900">
+                    {importResult.createdCount}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-center">
+                  <p className="text-[11px] font-medium text-sky-700">Updated</p>
+                  <p className="mt-0.5 text-base font-bold text-sky-900">
+                    {importResult.updatedCount}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-center">
+                  <p className="text-[11px] font-medium text-rose-700">Failed</p>
+                  <p className="mt-0.5 text-base font-bold text-rose-900">
+                    {importResult.failed.length}
+                  </p>
+                </div>
+              </div>
+              {importResult.failed.length > 0 && (
+                <div className="max-h-32 space-y-1 overflow-y-auto rounded-lg border border-rose-200 bg-white p-2 text-[11px] text-rose-700">
+                  {importResult.failed.map((item, idx) => (
+                    <p key={`${item.pno_number}-${idx}`}>
+                      <span className="font-mono font-semibold">{item.pno_number}</span>:{' '}
+                      {item.error}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isImportingStaff}
+              onClick={() => setIsImportModalOpen(false)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {importResult ? 'Close' : 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              disabled={
+                isImportingStaff ||
+                !canCreateAuthUsers ||
+                parsedImportRows.length === 0
+              }
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+            >
+              {isImportingStaff && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>
+                {language === 'hi'
+                  ? 'स्टाफ आयात करें'
+                  : `Import ${parsedImportRows.length} Staff`}
+              </span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* 1-Click Transfer Unit Modal */}
+      <Modal
+        open={Boolean(transferTarget)}
+        onClose={() => !isTransferring && setTransferTarget(null)}
+        title={language === 'hi' ? '1-क्लिक यूनिट स्थानांतरण' : 'Transfer Personnel Unit'}
+        subtitle={
+          transferTarget
+            ? `${transferTarget.full_name} (PNO: ${transferTarget.pno_number})`
+            : undefined
+        }
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleTransferUnit} className="space-y-4">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+            <span className="font-semibold text-slate-800">Current Unit:</span>{' '}
+            {transferTarget?.unit?.name_en ?? 'Unassigned'}
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              Destination Unit / Thana <span className="text-red-500">*</span>
+            </label>
+            <select
+              required
+              value={transferUnitId}
+              onChange={(e) => setTransferUnitId(e.target.value)}
+              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            >
+              <option value="">Select Unit...</option>
+              {units.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name_en} ({u.unit_type})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {transferTarget?.role === 'AUTHORITY' && (
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Authority Seat (Optional)
+              </label>
+              <select
+                value={transferSeatId}
+                onChange={(e) => setTransferSeatId(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              >
+                <option value="">Keep Unassigned / None</option>
+                {seats.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.seat_code} — {s.title_en} (L{s.authority_level})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <p className="text-[11px] text-slate-500">
+            Historical leave applications retain their original unit snapshot and remain unaffected.
+          </p>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isTransferring}
+              onClick={() => setTransferTarget(null)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isTransferring}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+            >
+              {isTransferring && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>
+                {language === 'hi' ? 'स्थानांतरित करें' : 'Confirm Transfer'}
+              </span>
             </button>
           </div>
         </form>

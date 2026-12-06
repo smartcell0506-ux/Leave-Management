@@ -35,7 +35,8 @@ async function fetchUnitsData(): Promise<Unit[]> {
     .from('units')
     .select('*')
     .order('unit_type', { ascending: true })
-    .order('name_en', { ascending: true });
+    .order('name_en', { ascending: true })
+    .range(0, 999);
 
   if (error) throw error;
   return (data ?? []) as Unit[];
@@ -93,6 +94,19 @@ export function UnitsManager() {
       cancelled = true;
     };
   }, [toast]);
+
+  const unitCounts = useMemo(() => {
+    const counts: Record<FilterType, number> = {
+      ALL: units.length,
+      THANA: 0,
+      OFFICE: 0,
+      SSP_OFFICE: 0,
+    };
+    for (const u of units) {
+      counts[u.unit_type] += 1;
+    }
+    return counts;
+  }, [units]);
 
   const filteredUnits = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -231,29 +245,44 @@ export function UnitsManager() {
       </div>
 
       {/* Filters Bar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap gap-1.5">
-          {(['ALL', 'THANA', 'OFFICE', 'SSP_OFFICE'] as const).map((filter) => {
-            const active = typeFilter === filter;
-            const label = filter === 'ALL' ? 'All' : filter;
+          {(
+            [
+              { key: 'ALL', en: 'All', hi: 'सभी' },
+              { key: 'THANA', en: 'THANA', hi: 'थाना' },
+              { key: 'OFFICE', en: 'OFFICE', hi: 'कार्यालय' },
+              { key: 'SSP_OFFICE', en: 'SSP_OFFICE', hi: 'एसएसपी कार्यालय' },
+            ] as const
+          ).map((tab) => {
+            const active = typeFilter === tab.key;
             return (
               <button
-                key={filter}
+                key={tab.key}
                 type="button"
-                onClick={() => setTypeFilter(filter)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                onClick={() => setTypeFilter(tab.key)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                   active
                     ? 'bg-[#0F2744] text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
                 }`}
               >
-                {label}
+                <span>{language === 'hi' ? tab.hi : tab.en}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : 'bg-white text-slate-700'
+                  }`}
+                >
+                  {unitCounts[tab.key]}
+                </span>
               </button>
             );
           })}
         </div>
 
-        <div className="relative w-full sm:w-72">
+        <div className="relative w-full lg:w-72">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"

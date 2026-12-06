@@ -49,6 +49,7 @@ const STATUS_BADGE_STYLES: Record<ApplicationStatus, string> = {
   DEPARTED: 'border-sky-200 bg-sky-50 text-sky-700',
   RETURNED: 'border-slate-200 bg-slate-100 text-slate-700',
   OVERSTAY: 'border-rose-300 bg-rose-50 text-rose-800',
+  EXPIRED: 'border-slate-300 bg-slate-100 text-slate-600',
 };
 
 const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
@@ -57,6 +58,7 @@ const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   APPROVE: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   REJECT: 'border-red-200 bg-red-50 text-red-700',
   AUTO_ESCALATE: 'border-purple-200 bg-purple-50 text-purple-700',
+  AUTO_EXPIRE: 'border-orange-200 bg-orange-50 text-orange-800',
 };
 
 async function fetchApplicantHistoryData(applicantId: string): Promise<{

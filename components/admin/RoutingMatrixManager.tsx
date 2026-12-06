@@ -15,7 +15,7 @@ import { useToast } from '@/components/providers/ToastProvider';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import type { RoutingMatrix, Seat, Unit } from '@/types/database';
 
-type RoutingUnitFilter = 'ALL' | 'THANA' | 'OFFICES';
+type RoutingUnitFilter = 'ALL' | 'THANA' | 'OFFICE' | 'SSP_OFFICE';
 
 interface RoutingDraft {
   level_1_seat_id: string;
@@ -36,13 +36,15 @@ async function fetchRoutingData(): Promise<{
       .select('*')
       .eq('is_active', true)
       .order('unit_type', { ascending: true })
-      .order('name_en', { ascending: true }),
+      .order('name_en', { ascending: true })
+      .range(0, 999),
     supabase
       .from('seats')
       .select('*')
       .order('authority_level', { ascending: true })
-      .order('title_en', { ascending: true }),
-    supabase.from('routing_matrix').select('*'),
+      .order('title_en', { ascending: true })
+      .range(0, 999),
+    supabase.from('routing_matrix').select('*').range(0, 999),
   ]);
 
   if (unitsRes.error) throw unitsRes.error;
@@ -119,15 +121,23 @@ export function RoutingMatrixManager() {
     };
   }, [seats]);
 
+  const unitCounts = useMemo(() => {
+    const counts: Record<RoutingUnitFilter, number> = {
+      ALL: units.length,
+      THANA: 0,
+      OFFICE: 0,
+      SSP_OFFICE: 0,
+    };
+    for (const u of units) {
+      counts[u.unit_type] += 1;
+    }
+    return counts;
+  }, [units]);
+
   const filteredUnits = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return units.filter((unit) => {
-      if (unitFilter === 'THANA' && unit.unit_type !== 'THANA') return false;
-      if (
-        unitFilter === 'OFFICES' &&
-        unit.unit_type !== 'OFFICE' &&
-        unit.unit_type !== 'SSP_OFFICE'
-      ) {
+      if (unitFilter !== 'ALL' && unit.unit_type !== unitFilter) {
         return false;
       }
       if (!q) return true;
@@ -318,32 +328,44 @@ export function RoutingMatrixManager() {
       )}
 
       {/* Filter & Search Bar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap gap-1.5">
-          {[
-            { key: 'ALL' as const, label: 'All Active Units' },
-            { key: 'THANA' as const, label: 'Thanas' },
-            { key: 'OFFICES' as const, label: 'Office & SSP Office' },
-          ].map((tab) => {
+          {(
+            [
+              { key: 'ALL', en: 'All Active Units', hi: 'सभी सक्रिय इकाइयाँ' },
+              { key: 'THANA', en: 'THANA', hi: 'थाना' },
+              { key: 'OFFICE', en: 'OFFICE', hi: 'कार्यालय' },
+              { key: 'SSP_OFFICE', en: 'SSP_OFFICE', hi: 'एसएसपी कार्यालय' },
+            ] as const
+          ).map((tab) => {
             const active = unitFilter === tab.key;
             return (
               <button
                 key={tab.key}
                 type="button"
                 onClick={() => setUnitFilter(tab.key)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                   active
                     ? 'bg-[#0F2744] text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
                 }`}
               >
-                {tab.label}
+                <span>{language === 'hi' ? tab.hi : tab.en}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : 'bg-white text-slate-700'
+                  }`}
+                >
+                  {unitCounts[tab.key]}
+                </span>
               </button>
             );
           })}
         </div>
 
-        <div className="relative w-full sm:w-72">
+        <div className="relative w-full lg:w-72">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"

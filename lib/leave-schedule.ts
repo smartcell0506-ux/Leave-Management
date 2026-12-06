@@ -146,18 +146,27 @@ export function getPendingDuration(
 }
 
 export function findFirstRoutingSeat(
-  routing: RoutingMatrix
+  routing: RoutingMatrix,
+  applicantSeatId?: string | null
 ): { stage: AuthorityLevel; seatId: string } | null {
-  if (routing.level_1_seat_id) {
+  let minStage = 1;
+  if (applicantSeatId) {
+    if (routing.level_4_seat_id === applicantSeatId) minStage = 5;
+    else if (routing.level_3_seat_id === applicantSeatId) minStage = 4;
+    else if (routing.level_2_seat_id === applicantSeatId) minStage = 3;
+    else if (routing.level_1_seat_id === applicantSeatId) minStage = 2;
+  }
+
+  if (minStage <= 1 && routing.level_1_seat_id) {
     return { stage: 1, seatId: routing.level_1_seat_id };
   }
-  if (routing.level_2_seat_id) {
+  if (minStage <= 2 && routing.level_2_seat_id) {
     return { stage: 2, seatId: routing.level_2_seat_id };
   }
-  if (routing.level_3_seat_id) {
+  if (minStage <= 3 && routing.level_3_seat_id) {
     return { stage: 3, seatId: routing.level_3_seat_id };
   }
-  if (routing.level_4_seat_id) {
+  if (minStage <= 4 && routing.level_4_seat_id) {
     return { stage: 4, seatId: routing.level_4_seat_id };
   }
   return null;

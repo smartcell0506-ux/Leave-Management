@@ -3,10 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   ClipboardCheck,
-  Clock,
+  History,
   Loader2,
   MapPin,
   Phone,
@@ -20,12 +21,14 @@ import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import { LeaveMotionCard } from '@/components/LeaveMotionCard';
 import {
   addDaysToYmd,
   calculateEndDate,
   formatDisplayDate,
   formatShortDate,
   formatTimestampIst,
+  getTodayIstYmd,
   LEAVE_TYPE_NAMES,
 } from '@/lib/leave-schedule';
 import type {
@@ -36,6 +39,7 @@ import type {
   LeaveRule,
   Profile,
   Rank,
+  RoutingMatrix,
   Seat,
   Unit,
 } from '@/types/database';
@@ -60,9 +64,25 @@ interface PendingInboxData {
   ranksById: Record<string, RankSnippet>;
   unitsById: Record<string, UnitSnippet>;
   seatsById: Record<string, SeatSnippet>;
+  routingByUnit: Record<string, RoutingMatrix>;
   rules: LeaveRule[];
   logsByApp: Record<string, ApprovalLog[]>;
 }
+
+interface ApplicantPastLeaveRow {
+  application: LeaveApplication;
+  approvedByLabel: string;
+}
+
+const PAST_STATUS_BADGE: Record<string, string> = {
+  PENDING: 'border-amber-200 bg-amber-50 text-amber-800',
+  APPROVED: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  DEPARTED: 'border-sky-200 bg-sky-50 text-sky-700',
+  RETURNED: 'border-slate-200 bg-slate-100 text-slate-700',
+  REJECTED: 'border-red-200 bg-red-50 text-red-700',
+  OVERSTAY: 'border-red-300 bg-red-100 text-red-800',
+  EXPIRED: 'border-slate-300 bg-slate-100 text-slate-600',
+};
 
 const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   RECOMMEND: 'border-sky-200 bg-sky-50 text-sky-700',
@@ -70,43 +90,93 @@ const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   APPROVE: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   REJECT: 'border-red-200 bg-red-50 text-red-700',
   AUTO_ESCALATE: 'border-purple-200 bg-purple-50 text-purple-700',
+  AUTO_EXPIRE: 'border-orange-200 bg-orange-50 text-orange-800',
 };
 
-function getSlaStatus(receivedIso: string, nowMs: number) {
-  const receivedMs = new Date(receivedIso).getTime();
-  const diffMs = Number.isNaN(receivedMs) ? 0 : Math.max(0, nowMs - receivedMs);
-  const totalMinutes = Math.floor(diffMs / 60000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  const exactHours = diffMs / (1000 * 60 * 60);
+async function fetchApplicantPastLeaves(
+  applicantId: string,
+  excludeAppId: string,
+  seatsById: Record<string, SeatSnippet>
+): Promise<{
+  items: ApplicantPastLeaveRow[];
+  totalClYear: number;
+  totalElYear: number;
+  lastLeave: ApplicantPastLeaveRow | null;
+}> {
+  const supabase = createClient();
+  const { data: appsData, error } = await supabase
+    .from('leave_applications')
+    .select('*')
+    .eq('applicant_id', applicantId)
+    .neq('id', excludeAppId)
+    .order('start_date', { ascending: false })
+    .limit(50);
 
-  if (exactHours > 24) {
-    return {
-      tier: 'overdue' as const,
-      hours,
-      minutes,
-      badgeClass: 'border-red-200 bg-red-50 text-red-700',
-      labelEn: `Overdue (>24h · ${hours}h ${minutes}m)`,
-      labelHi: `अतिदेय (>24h · ${hours}घं ${minutes}मि)`,
-    };
+  if (error) throw error;
+
+  const pastApps = (appsData ?? []) as LeaveApplication[];
+  const approveLogMap: Record<string, ApprovalLog> = {};
+
+  if (pastApps.length > 0) {
+    const pastIds = pastApps.map((a) => a.id);
+    const { data: logsData } = await supabase
+      .from('approval_logs')
+      .select('*')
+      .in('application_id', pastIds)
+      .in('action', ['APPROVE', 'REJECT'])
+      .order('created_at', { ascending: false });
+
+    for (const log of (logsData ?? []) as ApprovalLog[]) {
+      if (!approveLogMap[log.application_id]) {
+        approveLogMap[log.application_id] = log;
+      }
+    }
   }
-  if (exactHours >= 18) {
-    return {
-      tier: 'warning' as const,
-      hours,
-      minutes,
-      badgeClass: 'border-amber-200 bg-amber-50 text-amber-800',
-      labelEn: `${hours}h ${minutes}m held`,
-      labelHi: `${hours}घं ${minutes}मि से लंबित`,
-    };
-  }
+
+  const currentYear = getTodayIstYmd().slice(0, 4);
+  const sanctionedStatuses = new Set(['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY']);
+
+  let totalClYear = 0;
+  let totalElYear = 0;
+
+  const items: ApplicantPastLeaveRow[] = pastApps.map((app) => {
+    if (
+      app.start_date.startsWith(currentYear) &&
+      sanctionedStatuses.has(app.status)
+    ) {
+      if (app.leave_type === 'CL') totalClYear += app.current_recommended_days;
+      if (app.leave_type === 'EL') totalElYear += app.current_recommended_days;
+    }
+
+    const log = approveLogMap[app.id];
+    const seatFromLog = log?.actor_seat_id
+      ? seatsById[log.actor_seat_id]
+      : undefined;
+
+    let approvedByLabel = '—';
+    if (app.approved_by_seat_title) {
+      approvedByLabel = app.approved_by_officer_name
+        ? `${app.approved_by_seat_title} (${app.approved_by_officer_name})`
+        : app.approved_by_seat_title;
+    } else if (log) {
+      const seatName = seatFromLog?.title_en ?? log.actor_name;
+      approvedByLabel =
+        log.actor_name && seatFromLog?.title_en
+          ? `${seatName} (${log.actor_name})`
+          : seatName;
+    }
+
+    return { application: app, approvedByLabel };
+  });
+
+  const lastLeave =
+    items.find((row) => sanctionedStatuses.has(row.application.status)) ?? null;
+
   return {
-    tier: 'healthy' as const,
-    hours,
-    minutes,
-    badgeClass: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-    labelEn: `${hours}h ${minutes}m held`,
-    labelHi: `${hours}घं ${minutes}मि से लंबित`,
+    items: items.slice(0, 10),
+    totalClYear,
+    totalElYear,
+    lastLeave,
   };
 }
 
@@ -115,6 +185,9 @@ async function fetchPendingInboxData(
   profileSeatId: string | null
 ): Promise<PendingInboxData> {
   const supabase = createClient();
+
+  // Lightweight midnight expiry check on inbox load
+  await supabase.rpc('expire_unactioned_leaves');
 
   // Resolve officer's active seat
   let resolvedSeat: SeatSnippet | null = null;
@@ -142,33 +215,40 @@ async function fetchPendingInboxData(
       ranksById: {},
       unitsById: {},
       seatsById: {},
+      routingByUnit: {},
       rules: [],
       logsByApp: {},
     };
   }
 
-  const [appsRes, ranksRes, unitsRes, seatsRes, rulesRes] = await Promise.all([
-    supabase
-      .from('leave_applications')
-      .select('*')
-      .eq('status', 'PENDING')
-      .eq('current_seat_id', resolvedSeat.id)
-      .order('stage_received_at', { ascending: true }),
-    supabase.from('ranks').select('id, name_en, name_hi, code'),
-    supabase.from('units').select('id, name_en, name_hi, unit_type'),
-    supabase
-      .from('seats')
-      .select('id, seat_code, title_en, title_hi, authority_level'),
-    supabase.from('leave_rules').select('*').eq('is_active', true),
-  ]);
+  const [appsRes, ranksRes, unitsRes, seatsRes, rulesRes, routingRes] =
+    await Promise.all([
+      supabase
+        .from('leave_applications')
+        .select('*')
+        .eq('status', 'PENDING')
+        .eq('current_seat_id', resolvedSeat.id)
+        .order('stage_received_at', { ascending: true }),
+      supabase.from('ranks').select('id, name_en, name_hi, code'),
+      supabase.from('units').select('id, name_en, name_hi, unit_type').range(0, 999),
+      supabase
+        .from('seats')
+        .select('id, seat_code, title_en, title_hi, authority_level')
+        .range(0, 999),
+      supabase.from('leave_rules').select('*').eq('is_active', true),
+      supabase.from('routing_matrix').select('*').range(0, 999),
+    ]);
 
   if (appsRes.error) throw appsRes.error;
   if (ranksRes.error) throw ranksRes.error;
   if (unitsRes.error) throw unitsRes.error;
   if (seatsRes.error) throw seatsRes.error;
   if (rulesRes.error) throw rulesRes.error;
+  if (routingRes.error) throw routingRes.error;
 
-  const applications = (appsRes.data ?? []) as LeaveApplication[];
+  const applications = ((appsRes.data ?? []) as LeaveApplication[]).filter(
+    (app) => app.applicant_id !== userId
+  );
 
   const ranksById: Record<string, RankSnippet> = {};
   ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
@@ -183,6 +263,11 @@ async function fetchPendingInboxData(
   const seatsById: Record<string, SeatSnippet> = {};
   ((seatsRes.data ?? []) as SeatSnippet[]).forEach((s) => {
     seatsById[s.id] = s;
+  });
+
+  const routingByUnit: Record<string, RoutingMatrix> = {};
+  ((routingRes.data ?? []) as RoutingMatrix[]).forEach((rm) => {
+    routingByUnit[rm.unit_id] = rm;
   });
 
   const applicantsById: Record<string, ApplicantSnippet> = {};
@@ -226,6 +311,7 @@ async function fetchPendingInboxData(
     ranksById,
     unitsById,
     seatsById,
+    routingByUnit,
     rules: (rulesRes.data ?? []) as LeaveRule[],
     logsByApp,
   };
@@ -248,6 +334,53 @@ export function PendingApprovalsInbox() {
   const [actingAction, setActingAction] = useState<
     'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMEND' | 'REJECT' | null
   >(null);
+
+  const [pastHistoryState, setPastHistoryState] = useState<{
+    forAppId: string;
+    items: ApplicantPastLeaveRow[];
+    totalClYear: number;
+    totalElYear: number;
+    lastLeave: ApplicantPastLeaveRow | null;
+    error: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!reviewApp) return;
+    let cancelled = false;
+    fetchApplicantPastLeaves(
+      reviewApp.applicant_id,
+      reviewApp.id,
+      data?.seatsById ?? {}
+    )
+      .then((res) => {
+        if (!cancelled) {
+          setPastHistoryState({ forAppId: reviewApp.id, ...res, error: null });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setPastHistoryState({
+            forAppId: reviewApp.id,
+            items: [],
+            totalClYear: 0,
+            totalElYear: 0,
+            lastLeave: null,
+            error: err instanceof Error ? err.message : 'Unable to load history.',
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [reviewApp, data?.seatsById]);
+
+  const isPastHistoryLoading =
+    Boolean(reviewApp) && pastHistoryState?.forAppId !== reviewApp?.id;
+  const activePastHistory =
+    reviewApp && pastHistoryState?.forAppId === reviewApp.id
+      ? pastHistoryState
+      : null;
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -370,6 +503,7 @@ export function PendingApprovalsInbox() {
 
   const canApprove =
     Boolean(reviewApp) &&
+    reviewApp?.applicant_id !== profile?.id &&
     !daysBoundaryError &&
     (authorityLimitInfo.isSsp ||
       (authorityLimitInfo.hasRule &&
@@ -377,6 +511,7 @@ export function PendingApprovalsInbox() {
 
   const canForward =
     Boolean(reviewApp && data?.seat) &&
+    reviewApp?.applicant_id !== profile?.id &&
     (data?.seat?.authority_level ?? 4) < 4 &&
     !daysBoundaryError;
 
@@ -384,6 +519,15 @@ export function PendingApprovalsInbox() {
     action: 'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMEND' | 'REJECT'
   ) {
     if (!reviewApp) return;
+    if (reviewApp.applicant_id === profile?.id) {
+      toast.error(
+        language === 'hi' ? 'स्व-स्वीकृति प्रतिबंधित है' : 'Self-approval forbidden',
+        language === 'hi'
+          ? 'अधिकारी अपने स्वयं के अवकाश आवेदन पर कार्यवाही नहीं कर सकते।'
+          : 'You cannot approve or act on your own leave application.'
+      );
+      return;
+    }
     setRemarksError(null);
 
     if (daysBoundaryError) {
@@ -528,104 +672,29 @@ export function PendingApprovalsInbox() {
           </p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-3.5">
           {data.applications.map((app) => {
             const applicant = data.applicantsById[app.applicant_id];
             const rank = applicant?.rank_id ? data.ranksById[applicant.rank_id] : null;
             const unit = data.unitsById[app.unit_id];
             const appLogs = data.logsByApp[app.id] ?? [];
-            const lastRecLog = [...appLogs]
-              .reverse()
-              .find((l) => l.action === 'RECOMMEND' || l.action === 'NOT_RECOMMEND');
-            const lastRecSeat = lastRecLog?.actor_seat_id
-              ? data.seatsById[lastRecLog.actor_seat_id]
-              : null;
-
-            const sla = getSlaStatus(app.stage_received_at, nowMs);
+            const routing = data.routingByUnit[app.unit_id] ?? null;
 
             return (
-              <div
+              <LeaveMotionCard
                 key={app.id}
-                className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs transition-colors hover:border-slate-300 lg:flex-row lg:items-center lg:justify-between"
-              >
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-slate-900">
-                      {applicant?.full_name ?? 'Unknown Applicant'}
-                    </span>
-                    {applicant?.pno_number && (
-                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
-                        PNO: {applicant.pno_number}
-                      </span>
-                    )}
-                    {rank && (
-                      <span className="text-xs font-medium text-slate-600">
-                        {language === 'hi' ? rank.name_hi : rank.name_en}
-                      </span>
-                    )}
-                    <span className="text-slate-300">·</span>
-                    <span className="text-xs font-medium text-slate-600">
-                      {unit
-                        ? language === 'hi'
-                          ? unit.name_hi
-                          : unit.name_en
-                        : '—'}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5 text-xs">
-                    <span className="inline-flex rounded-md border border-[#0F2744]/20 bg-[#0F2744]/5 px-2 py-0.5 font-semibold text-[#0F2744]">
-                      {app.leave_type}
-                    </span>
-                    <span className="text-slate-600">
-                      {language === 'hi' ? 'प्रारंभ:' : 'Starts:'}{' '}
-                      <strong className="text-slate-900">
-                        {formatDisplayDate(app.start_date, language)}
-                      </strong>
-                    </span>
-
-                    {/* Days Comparison Badge */}
-                    <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-medium text-slate-700">
-                      <span>Applied: {app.applied_days}d</span>
-                      <span className="text-slate-300">|</span>
-                      <span
-                        className={
-                          app.current_recommended_days < app.applied_days
-                            ? 'font-semibold text-amber-700'
-                            : 'font-semibold text-emerald-700'
-                        }
-                      >
-                        {lastRecSeat
-                          ? `L${lastRecSeat.authority_level} Rec: ${app.current_recommended_days}d`
-                          : `Current Rec: ${app.current_recommended_days}d`}
-                      </span>
-                    </span>
-
-                    {/* 24-Hour SLA Badge */}
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${sla.badgeClass}`}
-                    >
-                      <Clock className="h-3 w-3" />
-                      <span>{language === 'hi' ? sla.labelHi : sla.labelEn}</span>
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex shrink-0 items-center justify-end">
-                  <button
-                    type="button"
-                    onClick={() => openReviewModal(app)}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
-                  >
-                    <span>
-                      {language === 'hi'
-                        ? 'समीक्षा एवं कार्यवाही करें'
-                        : 'Review & Take Action'}
-                    </span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
+                application={app}
+                applicantName={applicant?.full_name ?? 'Unknown Applicant'}
+                pnoNumber={applicant?.pno_number}
+                rank={rank}
+                unit={unit}
+                routing={routing}
+                seatsById={data.seatsById}
+                logs={appLogs}
+                nowMs={nowMs}
+                language={language}
+                onSelect={() => openReviewModal(app)}
+              />
             );
           })}
         </div>
@@ -653,7 +722,7 @@ export function PendingApprovalsInbox() {
               }`
             : undefined
         }
-        maxWidthClass="max-w-2xl"
+        maxWidthClass="max-w-3xl"
       >
         {reviewApp && (
           <div className="space-y-5">
@@ -784,6 +853,119 @@ export function PendingApprovalsInbox() {
                   {formatShortDate(recalculatedReturnDay, language)}, 12:00 PM से पहले
                 </p>
               </div>
+            </div>
+
+            {/* Applicant Past Leave Profile & History Panel */}
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                  <History className="h-4 w-4 text-[#0F2744]" />
+                  <span>
+                    आवेदक का पिछला अवकाश विवरण (Applicant Leave Profile &amp; History)
+                  </span>
+                </div>
+                {isPastHistoryLoading && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />
+                )}
+              </div>
+
+              {isPastHistoryLoading ? (
+                <p className="text-xs text-slate-500">
+                  {language === 'hi'
+                    ? 'पिछला अवकाश इतिहास लोड हो रहा है...'
+                    : 'Loading applicant past leave history...'}
+                </p>
+              ) : activePastHistory?.error ? (
+                <p className="text-xs text-rose-600">{activePastHistory.error}</p>
+              ) : (
+                <>
+                  {/* Quick Summary Pills (Current Year) */}
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-800">
+                      CL ({getTodayIstYmd().slice(0, 4)}):{' '}
+                      {activePastHistory?.totalClYear ?? 0} दिन
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 font-semibold text-emerald-800">
+                      EL ({getTodayIstYmd().slice(0, 4)}):{' '}
+                      {activePastHistory?.totalElYear ?? 0} दिन
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 font-medium text-slate-700">
+                      {activePastHistory?.lastLeave
+                        ? `पिछली छुट्टी: ${formatShortDate(
+                            activePastHistory.lastLeave.application.start_date,
+                            'en'
+                          )} – ${formatShortDate(
+                            activePastHistory.lastLeave.application.end_date,
+                            'en'
+                          )} (${activePastHistory.lastLeave.application.current_recommended_days} दिन, ${activePastHistory.lastLeave.application.leave_type})`
+                        : 'कोई पिछला रिकॉर्ड नहीं'}
+                    </span>
+                  </div>
+
+                  {/* Recent Leave History Table (Last 5-10 leaves) */}
+                  {activePastHistory && activePastHistory.items.length > 0 && (
+                    <div className="max-h-52 overflow-auto rounded-lg border border-slate-200 bg-white">
+                      <table className="min-w-full divide-y divide-slate-200 text-left text-[11px]">
+                        <thead className="sticky top-0 bg-slate-50 font-semibold uppercase text-slate-500">
+                          <tr>
+                            <th className="px-2.5 py-2">Type</th>
+                            <th className="px-2.5 py-2">Dates</th>
+                            <th className="px-2.5 py-2">Days</th>
+                            <th className="px-2.5 py-2">Reason (कारण)</th>
+                            <th className="px-2.5 py-2">Status</th>
+                            <th className="px-2.5 py-2">Approved By</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {activePastHistory.items.map(
+                            ({ application: pastApp, approvedByLabel }) => {
+                              const isOverstayRow = pastApp.status === 'OVERSTAY';
+                              return (
+                                <tr
+                                  key={pastApp.id}
+                                  className={
+                                    isOverstayRow ? 'bg-red-50/90' : 'hover:bg-slate-50'
+                                  }
+                                >
+                                  <td className="px-2.5 py-2 font-semibold text-slate-900">
+                                    {pastApp.leave_type}
+                                  </td>
+                                  <td className="whitespace-nowrap px-2.5 py-2 text-slate-700">
+                                    {formatShortDate(pastApp.start_date, 'en')} –{' '}
+                                    {formatShortDate(pastApp.end_date, 'en')}
+                                  </td>
+                                  <td className="px-2.5 py-2 font-semibold text-slate-800">
+                                    {pastApp.current_recommended_days}d
+                                  </td>
+                                  <td className="max-w-[160px] truncate px-2.5 py-2 text-slate-600">
+                                    {pastApp.reason}
+                                  </td>
+                                  <td className="px-2.5 py-2">
+                                    <span
+                                      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                                        PAST_STATUS_BADGE[pastApp.status] ??
+                                        'border-slate-200 bg-slate-100 text-slate-700'
+                                      }`}
+                                    >
+                                      {isOverstayRow && (
+                                        <AlertTriangle className="h-2.5 w-2.5" />
+                                      )}
+                                      {pastApp.status}
+                                    </span>
+                                  </td>
+                                  <td className="px-2.5 py-2 text-slate-600">
+                                    {approvedByLabel}
+                                  </td>
+                                </tr>
+                              );
+                            }
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
 
             {/* Previous Approval Logs */}

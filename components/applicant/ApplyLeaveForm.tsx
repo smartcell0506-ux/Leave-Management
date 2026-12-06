@@ -49,7 +49,8 @@ type SeatTitle = Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi' | 'auth
 async function fetchApplicantFormContext(
   applicantId: string,
   rankId: string | null,
-  unitId: string | null
+  unitId: string | null,
+  seatId: string | null
 ): Promise<{
   rules: LeaveRule[];
   routing: RoutingMatrix | null;
@@ -57,6 +58,9 @@ async function fetchApplicantFormContext(
   existingApps: ExistingAppSummary[];
 }> {
   const supabase = createClient();
+
+  // Lightweight midnight expiry sync before checking active leave status
+  await supabase.rpc('expire_unactioned_leaves');
 
   const rulesPromise = rankId
     ? supabase
@@ -94,7 +98,7 @@ async function fetchApplicantFormContext(
   let firstSeat: SeatTitle | null = null;
 
   if (routing) {
-    const firstTarget = findFirstRoutingSeat(routing);
+    const firstTarget = findFirstRoutingSeat(routing, seatId);
     if (firstTarget) {
       const { data: seatData } = await supabase
         .from('seats')
@@ -137,7 +141,12 @@ export function ApplyLeaveForm() {
     if (!profile) return;
     let cancelled = false;
 
-    fetchApplicantFormContext(profile.id, profile.rank_id, profile.unit_id)
+    fetchApplicantFormContext(
+      profile.id,
+      profile.rank_id,
+      profile.unit_id,
+      profile.role === 'AUTHORITY' ? profile.seat_id : null
+    )
       .then((res) => {
         if (cancelled) return;
         setRules(res.rules);
@@ -190,6 +199,7 @@ export function ApplyLeaveForm() {
       existingApps.find(
         (app) =>
           app.status === 'PENDING' ||
+          app.status === 'APPROVED' ||
           app.status === 'DEPARTED' ||
           app.status === 'OVERSTAY'
       ) ?? null,
@@ -206,8 +216,14 @@ export function ApplyLeaveForm() {
   }, [existingApps, startDate, endDate]);
 
   const firstRoutingTarget = useMemo(
-    () => (routing ? findFirstRoutingSeat(routing) : null),
-    [routing]
+    () =>
+      routing
+        ? findFirstRoutingSeat(
+            routing,
+            profile?.role === 'AUTHORITY' ? profile.seat_id : null
+          )
+        : null,
+    [routing, profile]
   );
 
   // Strict inline validations
@@ -311,9 +327,19 @@ export function ApplyLeaveForm() {
       router.push('/applicant/history');
       router.refresh();
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : '';
+      const isDuplicateErr =
+        rawMsg.includes('idx_leave_apps_one_active_per_applicant') ||
+        rawMsg.toLowerCase().includes('duplicate key') ||
+        rawMsg.toLowerCase().includes('already exists');
+
       toast.error(
         language === 'hi' ? 'आवेदन सबमिट नहीं हो सका' : 'Submission failed',
-        err instanceof Error ? err.message : 'Please try again.'
+        isDuplicateErr
+          ? language === 'hi'
+            ? 'आपका एक सक्रिय अवकाश आवेदन (PENDING/APPROVED/DEPARTED/OVERSTAY) पहले से मौजूद है। उसके पूर्ण/निरस्त होने के बाद ही नया आवेदन किया जा सकता है।'
+            : 'You already have an active leave application (PENDING, APPROVED, DEPARTED, or OVERSTAY). Complete or close it before applying again.'
+          : rawMsg || 'Please try again.'
       );
       setIsSubmitting(false);
     }

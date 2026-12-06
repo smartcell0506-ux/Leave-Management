@@ -66,8 +66,11 @@ function escapeCsvCell(value: string | number | null | undefined): string {
 async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
   const supabase = createClient();
 
-  // Real-time overstay sync before computing dashboard KPIs
-  await supabase.rpc('flag_overstay_leaves');
+  // Real-time overstay & midnight expiry sync before computing dashboard KPIs
+  await Promise.all([
+    supabase.rpc('flag_overstay_leaves'),
+    supabase.rpc('expire_unactioned_leaves'),
+  ]);
 
   const [unitsRes, profilesRes, ranksRes, seatsRes, appsRes] = await Promise.all([
     supabase
@@ -75,7 +78,8 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
       .select('*')
       .eq('is_active', true)
       .order('unit_type', { ascending: true })
-      .order('name_en', { ascending: true }),
+      .order('name_en', { ascending: true })
+      .range(0, 999),
     supabase
       .from('profiles')
       .select('id, pno_number, full_name, rank_id, unit_id, is_active'),
@@ -184,9 +188,10 @@ export function AdminDashboardView() {
   async function handleRunSync() {
     setIsSyncing(true);
     try {
-      const [overstayRes, escalateRes] = await Promise.all([
+      const [overstayRes, escalateRes, expireRes] = await Promise.all([
         fetch('/api/cron/overstay', { method: 'POST' }),
         fetch('/api/cron/escalate', { method: 'POST' }),
+        fetch('/api/cron/expire-leaves', { method: 'POST' }),
       ]);
 
       const overstayJson = (await overstayRes.json()) as {
@@ -197,6 +202,10 @@ export function AdminDashboardView() {
         escalated_count?: number;
         error?: string;
       };
+      const expireJson = (await expireRes.json()) as {
+        expired_count?: number;
+        error?: string;
+      };
 
       if (!overstayRes.ok) {
         throw new Error(overstayJson.error || 'Overstay sync failed');
@@ -204,17 +213,21 @@ export function AdminDashboardView() {
       if (!escalateRes.ok) {
         throw new Error(escalateJson.error || '24h escalation sync failed');
       }
+      if (!expireRes.ok) {
+        throw new Error(expireJson.error || 'Midnight expiry sync failed');
+      }
 
       const flagged = overstayJson.flagged_count ?? 0;
       const escalated = escalateJson.escalated_count ?? 0;
+      const expired = expireJson.expired_count ?? 0;
 
       toast.success(
         language === 'hi'
-          ? '24 घंटे एस्केलेशन व ओवरस्टे सिंक पूर्ण'
-          : '24h Escalation & Overstay Sync Complete',
+          ? 'सिंक पूर्ण (एस्केलेशन, ओवरस्टे व स्वतः निरस्तीकरण)'
+          : '24h Escalation, Overstay & Expiry Sync Complete',
         language === 'hi'
-          ? `एस्केलेट: ${escalated} · ओवरस्टे चिह्नित: ${flagged}`
-          : `Escalated: ${escalated} file(s) · Overstay flagged: ${flagged} file(s)`
+          ? `एस्केलेट: ${escalated} · ओवरस्टे: ${flagged} · स्वतः निरस्त: ${expired}`
+          : `Escalated: ${escalated} · Overstay: ${flagged} · Auto-Expired: ${expired}`
       );
       await reloadData();
     } catch (err) {
@@ -964,6 +977,7 @@ export function AdminDashboardView() {
                 <option value="DEPARTED">DEPARTED</option>
                 <option value="RETURNED">RETURNED</option>
                 <option value="OVERSTAY">OVERSTAY</option>
+                <option value="EXPIRED">EXPIRED</option>
               </select>
             </div>
           </div>

@@ -97,6 +97,41 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.trg_audit_seats()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    PERFORM public.write_admin_audit_log(
+      'SEAT_CREATED',
+      'SEAT',
+      NEW.id::text,
+      NEW.title_en || ' (' || NEW.seat_code || ')',
+      'Level ' || NEW.authority_level
+    );
+  ELSIF TG_OP = 'UPDATE' AND (
+    NEW.user_id IS DISTINCT FROM OLD.user_id
+    OR NEW.acting_user_id IS DISTINCT FROM OLD.acting_user_id
+    OR NEW.current_officer_name IS DISTINCT FROM OLD.current_officer_name
+    OR NEW.current_officer_mobile IS DISTINCT FROM OLD.current_officer_mobile
+    OR NEW.cug_number IS DISTINCT FROM OLD.cug_number
+  ) THEN
+    PERFORM public.write_admin_audit_log(
+      'SEAT_UPDATED',
+      'SEAT',
+      NEW.id::text,
+      NEW.title_en || ' (' || NEW.seat_code || ')',
+      'Officer: ' || COALESCE(NEW.current_officer_name, 'Vacant') ||
+      CASE WHEN NEW.acting_user_id IS DISTINCT FROM OLD.acting_user_id THEN ' | Additional Charge updated' ELSE '' END
+    );
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
 -- 3. Add missing Level 2 / Level 3 Gazetted Officer seats (idempotent)
 INSERT INTO public.seats (
   seat_code,

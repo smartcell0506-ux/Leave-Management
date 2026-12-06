@@ -329,7 +329,9 @@ BEGIN
   ELSIF TG_OP = 'UPDATE' AND (
     NEW.user_id IS DISTINCT FROM OLD.user_id
     OR NEW.acting_user_id IS DISTINCT FROM OLD.acting_user_id
-    OR NEW.is_active IS DISTINCT FROM OLD.is_active
+    OR NEW.current_officer_name IS DISTINCT FROM OLD.current_officer_name
+    OR NEW.current_officer_mobile IS DISTINCT FROM OLD.current_officer_mobile
+    OR NEW.cug_number IS DISTINCT FROM OLD.cug_number
   ) THEN
     PERFORM public.write_admin_audit_log(
       'SEAT_UPDATED',

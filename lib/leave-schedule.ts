@@ -63,9 +63,38 @@ export function calculateEndDate(startDateYmd: string, appliedDays: number): str
   return addDaysToYmd(startDateYmd, safeDays - 1);
 }
 
-export function calculateDepartureEligibleIso(startDateYmd: string): string {
+export function calculateDepartureSchedule(
+  startDateYmd: string,
+  nowMs: number = Date.now()
+): {
+  iso: string;
+  isImmediateClamped: boolean;
+  standardPrevDayYmd: string;
+} {
   const prevDay = addDaysToYmd(startDateYmd, -1);
-  return `${prevDay}T12:00:00+05:30`;
+  const standardIso = `${prevDay}T12:00:00+05:30`;
+  const standardMs = new Date(standardIso).getTime();
+
+  if (!Number.isNaN(standardMs) && standardMs < nowMs) {
+    return {
+      iso: new Date(nowMs).toISOString(),
+      isImmediateClamped: true,
+      standardPrevDayYmd: prevDay,
+    };
+  }
+
+  return {
+    iso: standardIso,
+    isImmediateClamped: false,
+    standardPrevDayYmd: prevDay,
+  };
+}
+
+export function calculateDepartureEligibleIso(
+  startDateYmd: string,
+  nowMs: number = Date.now()
+): string {
+  return calculateDepartureSchedule(startDateYmd, nowMs).iso;
 }
 
 export function calculateReturnDeadlineIso(endDateYmd: string): string {
@@ -80,6 +109,10 @@ export function getTodayIstYmd(): string {
     month: '2-digit',
     day: '2-digit',
   }).format(new Date());
+}
+
+export function getTomorrowIstYmd(): string {
+  return addDaysToYmd(getTodayIstYmd(), 1);
 }
 
 export function formatShortDate(ymd: string, lang: Language): string {

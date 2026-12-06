@@ -178,6 +178,14 @@ export const NAV_ITEMS: NavItem[] = [
   },
   // APPLICANT & DUAL-MODE AUTHORITY PERSONAL LEAVE
   {
+    id: 'applicant-dashboard',
+    href: '/applicant/dashboard',
+    labelKey: 'dashboard',
+    icon: 'layout-dashboard',
+    roles: ['APPLICANT', 'AUTHORITY'],
+    section: 'personal',
+  },
+  {
     id: 'applicant-apply',
     href: '/applicant/apply',
     labelKey: 'applyLeave',
@@ -207,7 +215,7 @@ export const ROLE_DEFAULT_ROUTES: Record<UserRole, string> = {
   SUPER_ADMIN: '/admin/dashboard',
   AUTHORITY: '/authority/pending',
   MUNSHI: '/munshi/gd-desk',
-  APPLICANT: '/applicant/apply',
+  APPLICANT: '/applicant/dashboard',
 };
 
 function isNavItemAllowed(

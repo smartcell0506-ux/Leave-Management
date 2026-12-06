@@ -363,7 +363,10 @@ BEGIN
   NEW.current_stage := v_first_stage;
   NEW.current_seat_id := v_first_seat;
   NEW.stage_received_at := now();
-  NEW.departure_eligible_at := (((NEW.start_date - 1)::text || ' 12:00:00')::timestamp AT TIME ZONE 'Asia/Kolkata');
+  NEW.departure_eligible_at := GREATEST(
+    now(),
+    (((NEW.start_date - 1)::text || ' 12:00:00')::timestamp AT TIME ZONE 'Asia/Kolkata')
+  );
   NEW.return_deadline_at := (((NEW.end_date + 1)::text || ' 12:00:00')::timestamp AT TIME ZONE 'Asia/Kolkata');
 
   RETURN NEW;

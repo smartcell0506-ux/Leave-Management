@@ -26,12 +26,14 @@ import { useToast } from '@/components/providers/ToastProvider';
 import {
   addDaysToYmd,
   calculateDepartureEligibleIso,
+  calculateDepartureSchedule,
   calculateEndDate,
   calculateReturnDeadlineIso,
   findFirstRoutingSeat,
   formatDisplayDate,
   formatShortDate,
   getTodayIstYmd,
+  getTomorrowIstYmd,
   LEAVE_TYPE_NAMES,
 } from '@/lib/leave-schedule';
 import type {
@@ -194,12 +196,13 @@ export function ApplyLeaveForm() {
   const [isLoading, setIsLoading] = useState(true);
 
   const [selectedLeaveType, setSelectedLeaveType] = useState<LeaveType | ''>('');
-  const [startDate, setStartDate] = useState<string>(() => getTodayIstYmd());
+  const [startDate, setStartDate] = useState<string>(() => getTomorrowIstYmd());
   const [appliedDaysInput, setAppliedDaysInput] = useState<string>('1');
   const [reason, setReason] = useState('');
   const [leaveAddress, setLeaveAddress] = useState('');
   const [contactMobile, setContactMobile] = useState(profile?.mobile ?? '');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const languageRef = useRef(language);
   const profileId = profile?.id ?? null;
   const profileRankId = profile?.rank_id ?? null;
@@ -210,6 +213,13 @@ export function ApplyLeaveForm() {
   useEffect(() => {
     languageRef.current = language;
   }, [language]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!profileId) return;
@@ -271,6 +281,11 @@ export function ApplyLeaveForm() {
     if (!startDate || appliedDays < 1) return '';
     return calculateEndDate(startDate, appliedDays);
   }, [startDate, appliedDays]);
+
+  const departureSchedule = useMemo(() => {
+    if (!startDate) return null;
+    return calculateDepartureSchedule(startDate, nowMs);
+  }, [startDate, nowMs]);
 
   useEffect(() => {
     if (!profile?.unit_id || !startDate || !endDate) return;
@@ -466,7 +481,10 @@ export function ApplyLeaveForm() {
         uploadedName = attachmentFile.name;
       }
 
-      const departureEligibleAt = calculateDepartureEligibleIso(startDate);
+      const departureEligibleAt = calculateDepartureEligibleIso(
+        startDate,
+        Date.now()
+      );
       const returnDeadlineAt = calculateReturnDeadlineIso(endDate);
 
       const { error } = await supabase.from('leave_applications').insert({
@@ -549,7 +567,7 @@ export function ApplyLeaveForm() {
       ? 'अनिर्धारित'
       : 'Unassigned';
 
-  const prevDayYmd = startDate ? addDaysToYmd(startDate, -1) : '';
+  const prevDayYmd = departureSchedule?.standardPrevDayYmd ?? '';
   const nextDayYmd = endDate ? addDaysToYmd(endDate, 1) : '';
 
   return (
@@ -828,7 +846,7 @@ export function ApplyLeaveForm() {
                 <input
                   id="start_date"
                   type="date"
-                  min={selectedLeaveType !== 'MEDICAL' ? getTodayIstYmd() : undefined}
+                  min={getTodayIstYmd()}
                   required
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
@@ -954,9 +972,13 @@ export function ApplyLeaveForm() {
                       रवानगी पात्रता (Departure Eligible)
                     </p>
                     <p className="mt-1 text-sm font-semibold text-emerald-700">
-                      {language === 'hi'
-                        ? `${formatShortDate(prevDayYmd, 'hi')}, 12:00 PM के बाद`
-                        : `After ${formatShortDate(prevDayYmd, 'en')}, 12:00 PM`}
+                      {departureSchedule?.isImmediateClamped
+                        ? language === 'hi'
+                          ? 'तुरंत (अप्रूवल के बाद आज से)'
+                          : 'Immediate (Today, upon approval)'
+                        : language === 'hi'
+                          ? `${formatShortDate(prevDayYmd, 'hi')}, 12:00 PM के बाद`
+                          : `After ${formatShortDate(prevDayYmd, 'en')}, 12:00 PM`}
                     </p>
                   </div>
 

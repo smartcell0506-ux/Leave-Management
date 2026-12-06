@@ -33,20 +33,31 @@ async function loadRoleAlerts(
 
   if (role === 'SUPER_ADMIN') {
     const cutoff24Iso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const [overstayRes, overdueRes] = await Promise.all([
-      supabase
-        .from('leave_applications')
-        .select('id', { count: 'exact', head: true })
-        .eq('status', 'OVERSTAY'),
-      supabase
-        .from('leave_applications')
-        .select('id', { count: 'exact', head: true })
-        .eq('status', 'PENDING')
-        .lt('stage_received_at', cutoff24Iso),
-    ]);
+    const [overstayRes, overdueRes, transferRes, discrepancyRes] =
+      await Promise.all([
+        supabase
+          .from('leave_applications')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'OVERSTAY'),
+        supabase
+          .from('leave_applications')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'PENDING')
+          .lt('stage_received_at', cutoff24Iso),
+        supabase
+          .from('unit_transfer_requests')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'PENDING'),
+        supabase
+          .from('force_discrepancy_reports')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'OPEN'),
+      ]);
 
     const overstayCount = overstayRes.count ?? 0;
     const overdueCount = overdueRes.count ?? 0;
+    const pendingTransfers = transferRes.count ?? 0;
+    const openReports = discrepancyRes.count ?? 0;
 
     if (overstayCount > 0) {
       alerts.push({
@@ -76,6 +87,21 @@ async function loadRoleAlerts(
             ? 'मास्टर कंट्रोल रूम से रिमाइंडर भेजें'
             : 'Review & send officer reminder in Control Room',
         href: '/admin/master-leaves',
+      });
+    }
+    if (pendingTransfers > 0 || openReports > 0) {
+      alerts.push({
+        id: 'admin-transfer-force',
+        severity: 'info',
+        title:
+          lang === 'hi'
+            ? `${pendingTransfers} स्थानान्तरण / ${openReports} फोर्स रिपोर्ट`
+            : `${pendingTransfers} Transfer(s) · ${openReports} Force Report(s)`,
+        detail:
+          lang === 'hi'
+            ? 'स्थानान्तरण रवानगी व बल विसंगति अनुरोधों की समीक्षा करें'
+            : 'Pending Munshi transfers & SHO force discrepancy reports',
+        href: '/admin/transfer-requests',
       });
     }
     return alerts;

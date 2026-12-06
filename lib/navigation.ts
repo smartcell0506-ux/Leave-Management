@@ -16,7 +16,9 @@ export type NavIconKey =
   | 'calendar-check'
   | 'file-plus-2'
   | 'file-spreadsheet'
-  | 'clock';
+  | 'clock'
+  | 'arrow-left-right'
+  | 'users-round';
 
 export type NavSection = 'admin' | 'authority' | 'personal' | 'munshi';
 
@@ -27,6 +29,7 @@ export interface NavItem {
   icon: NavIconKey;
   roles: UserRole[];
   authorityLevels?: AuthorityLevel[];
+  requiredAuthorityLevels?: AuthorityLevel[];
   seatCodes?: string[];
   section?: NavSection;
 }
@@ -47,6 +50,14 @@ export const NAV_ITEMS: NavItem[] = [
     href: '/admin/master-leaves',
     labelKey: 'masterLeaves',
     icon: 'list-checks',
+    roles: ['SUPER_ADMIN'],
+    section: 'admin',
+  },
+  {
+    id: 'admin-transfer-requests',
+    href: '/admin/transfer-requests',
+    labelKey: 'transferRequests',
+    icon: 'arrow-left-right',
     roles: ['SUPER_ADMIN'],
     section: 'admin',
   },
@@ -120,6 +131,15 @@ export const NAV_ITEMS: NavItem[] = [
     roles: ['AUTHORITY'],
     section: 'authority',
   },
+  {
+    id: 'authority-unit-force',
+    href: '/authority/unit-force',
+    labelKey: 'unitForce',
+    icon: 'users-round',
+    roles: ['AUTHORITY'],
+    requiredAuthorityLevels: [1],
+    section: 'authority',
+  },
   // MUNSHI
   {
     id: 'munshi-desk',
@@ -167,19 +187,42 @@ export function getNavItemsForRole(role: UserRole): NavItem[] {
   return NAV_ITEMS.filter((item) => item.roles.includes(role));
 }
 
+function isNavItemAllowed(
+  item: NavItem,
+  role: UserRole,
+  authorityLevel?: AuthorityLevel | null,
+  seatCode?: string | null
+): boolean {
+  const upperSeat = seatCode?.toUpperCase() ?? '';
+  const baseMatch =
+    item.roles.includes(role) ||
+    (role === 'AUTHORITY' &&
+      Boolean(authorityLevel) &&
+      Boolean(item.authorityLevels?.includes(authorityLevel as AuthorityLevel))) ||
+    (Boolean(upperSeat) && Boolean(item.seatCodes?.includes(upperSeat)));
+
+  if (!baseMatch) return false;
+
+  if (
+    item.requiredAuthorityLevels &&
+    item.requiredAuthorityLevels.length > 0 &&
+    role === 'AUTHORITY'
+  ) {
+    return Boolean(
+      authorityLevel && item.requiredAuthorityLevels.includes(authorityLevel)
+    );
+  }
+
+  return true;
+}
+
 export function getNavItemsForProfile(
   role: UserRole,
   authorityLevel?: AuthorityLevel | null,
   seatCode?: string | null
 ): NavItem[] {
-  const upperSeat = seatCode?.toUpperCase() ?? '';
-  return NAV_ITEMS.filter(
-    (item) =>
-      item.roles.includes(role) ||
-      (role === 'AUTHORITY' &&
-        Boolean(authorityLevel) &&
-        Boolean(item.authorityLevels?.includes(authorityLevel as AuthorityLevel))) ||
-      (Boolean(upperSeat) && Boolean(item.seatCodes?.includes(upperSeat)))
+  return NAV_ITEMS.filter((item) =>
+    isNavItemAllowed(item, role, authorityLevel, seatCode)
   );
 }
 
@@ -201,17 +244,5 @@ export function isRouteAllowedForProfile(
     (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
   );
   if (!matched) return true;
-  if (matched.roles.includes(role)) return true;
-  if (
-    role === 'AUTHORITY' &&
-    authorityLevel &&
-    matched.authorityLevels?.includes(authorityLevel)
-  ) {
-    return true;
-  }
-  const upperSeat = seatCode?.toUpperCase() ?? '';
-  if (upperSeat && matched.seatCodes?.includes(upperSeat)) {
-    return true;
-  }
-  return false;
+  return isNavItemAllowed(matched, role, authorityLevel, seatCode);
 }

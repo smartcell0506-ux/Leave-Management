@@ -37,6 +37,7 @@ export interface Translations {
   nav: {
     dashboard: string;
     masterLeaves: string;
+    transferRequests: string;
     hobRegister: string;
     units: string;
     seats: string;
@@ -46,6 +47,7 @@ export interface Translations {
     pendingApprovals: string;
     actionHistory: string;
     unitLeaveStatus: string;
+    unitForce: string;
     gdDesk: string;
     activeLeaves: string;
     applyLeave: string;
@@ -104,6 +106,7 @@ export const translations: Record<Language, Translations> = {
     nav: {
       dashboard: 'Dashboard',
       masterLeaves: 'Master Leave Tracker',
+      transferRequests: 'Transfer & Force Requests',
       hobRegister: 'HOB / EL Register',
       units: 'Units & Thanas',
       seats: 'Authority Seats',
@@ -113,6 +116,7 @@ export const translations: Record<Language, Translations> = {
       pendingApprovals: 'Pending Approvals',
       actionHistory: 'Action History',
       unitLeaveStatus: 'Unit Leave Status',
+      unitForce: 'My Unit Force',
       gdDesk: 'GD Departure / Return Desk',
       activeLeaves: 'Active Leaves',
       applyLeave: 'Apply for Leave',
@@ -172,6 +176,7 @@ export const translations: Record<Language, Translations> = {
     nav: {
       dashboard: 'डैशबोर्ड',
       masterLeaves: 'मास्टर अवकाश ट्रैकर',
+      transferRequests: 'स्थानान्तरण एवं फोर्स अनुरोध',
       hobRegister: 'एचओबी / ईएल रजिस्टर',
       units: 'इकाइयाँ एवं थाने',
       seats: 'अधिकारी पद (सीटें)',
@@ -181,6 +186,7 @@ export const translations: Record<Language, Translations> = {
       pendingApprovals: 'लंबित स्वीकृतियाँ',
       actionHistory: 'कार्यवाही इतिहास',
       unitLeaveStatus: 'इकाई अवकाश स्थिति',
+      unitForce: 'मेरी यूनिट की फोर्स',
       gdDesk: 'जीडी रवानगी / आमद डेस्क',
       activeLeaves: 'सक्रिय अवकाश',
       applyLeave: 'अवकाश हेतु आवेदन',

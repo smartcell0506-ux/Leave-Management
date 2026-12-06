@@ -178,3 +178,43 @@ export interface PublicLeavePass {
   approving_officer_name: string | null;
   approved_at: string | null;
 }
+
+export type TransferRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface UnitTransferRequest {
+  id: string;
+  personnel_id: string;
+  from_unit_id: string;
+  to_unit_id: string;
+  transfer_order_no: string;
+  ravanagi_gd_no: string;
+  ravanagi_date: string;
+  remarks: string | null;
+  requested_by: string;
+  status: TransferRequestStatus;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  rejection_reason: string | null;
+  created_at: string;
+}
+
+export type DiscrepancyIssueType =
+  | 'MISSING_STAFF'
+  | 'EXTRA_STAFF'
+  | 'WRONG_RANK'
+  | 'OTHER';
+
+export type DiscrepancyReportStatus = 'OPEN' | 'RESOLVED';
+
+export interface ForceDiscrepancyReport {
+  id: string;
+  unit_id: string;
+  reported_by: string;
+  issue_type: DiscrepancyIssueType;
+  pno_or_name: string;
+  details: string;
+  status: DiscrepancyReportStatus;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  created_at: string;
+}

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Activity,
+  ArrowLeftRight,
   BookOpenCheck,
   Building2,
   CalendarCheck,
@@ -15,6 +16,7 @@ import {
   Scale,
   ShieldCheck,
   Users,
+  UsersRound,
 } from 'lucide-react';
 import type { NavIconKey } from '@/lib/navigation';
 
@@ -55,5 +57,9 @@ export function NavIcon({ name, className = 'h-4 w-4' }: NavIconProps) {
       return <FileSpreadsheet className={className} />;
     case 'clock':
       return <Clock className={className} />;
+    case 'arrow-left-right':
+      return <ArrowLeftRight className={className} />;
+    case 'users-round':
+      return <UsersRound className={className} />;
   }
 }

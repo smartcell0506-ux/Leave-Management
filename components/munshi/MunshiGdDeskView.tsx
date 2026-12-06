@@ -3,21 +3,26 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   BookOpenCheck,
   CheckCircle2,
   Clock,
   Loader2,
   LogIn,
   LogOut as LogOutIcon,
+  Plus,
   Printer,
   Search,
   ShieldAlert,
+  XCircle,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
+import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import {
@@ -25,21 +30,34 @@ import {
   formatDisplayDate,
   formatShortDate,
   formatTimestampIst,
+  getTodayIstYmd,
 } from '@/lib/leave-schedule';
 import type {
   ApplicationStatus,
   LeaveApplication,
   Profile,
   Rank,
+  Unit,
+  UnitTransferRequest,
 } from '@/types/database';
 
-type DeskTab = 'APPROVED' | 'DEPARTED' | 'OVERSTAY' | 'RETURNED';
+type DeskTab =
+  | 'APPROVED'
+  | 'DEPARTED'
+  | 'OVERSTAY'
+  | 'RETURNED'
+  | 'TRANSFER_RAVANAGI';
 
 type ApplicantSnippet = Pick<
   Profile,
   'id' | 'pno_number' | 'full_name' | 'rank_id' | 'mobile'
 >;
+type UnitStaffSnippet = Pick<
+  Profile,
+  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'role'
+>;
 type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
+type UnitSnippet = Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'>;
 
 function getNowIstDateTimeLocal(): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -75,6 +93,9 @@ async function fetchMunshiDeskData(unitId: string): Promise<{
   applications: LeaveApplication[];
   applicantsById: Record<string, ApplicantSnippet>;
   ranksById: Record<string, RankSnippet>;
+  unitStaff: UnitStaffSnippet[];
+  units: UnitSnippet[];
+  transferRequests: UnitTransferRequest[];
 }> {
   const supabase = createClient();
 
@@ -84,7 +105,7 @@ async function fetchMunshiDeskData(unitId: string): Promise<{
     supabase.rpc('expire_unactioned_leaves'),
   ]);
 
-  const [appsRes, ranksRes] = await Promise.all([
+  const [appsRes, ranksRes, unitStaff, unitsRes, transfersRes] = await Promise.all([
     supabase
       .from('leave_applications')
       .select('*')
@@ -92,24 +113,53 @@ async function fetchMunshiDeskData(unitId: string): Promise<{
       .in('status', ['APPROVED', 'DEPARTED', 'OVERSTAY', 'RETURNED'])
       .order('start_date', { ascending: true }),
     supabase.from('ranks').select('id, name_en, name_hi, code'),
+    fetchAllRange<UnitStaffSnippet>((from, to) =>
+      supabase
+        .from('profiles')
+        .select('id, pno_number, full_name, rank_id, role')
+        .eq('unit_id', unitId)
+        .eq('is_active', true)
+        .neq('role', 'SUPER_ADMIN')
+        .order('full_name', { ascending: true })
+        .range(from, to)
+    ),
+    supabase
+      .from('units')
+      .select('id, name_en, name_hi, unit_type')
+      .eq('is_active', true)
+      .order('name_en', { ascending: true }),
+    supabase
+      .from('unit_transfer_requests')
+      .select('*')
+      .eq('from_unit_id', unitId)
+      .order('created_at', { ascending: false }),
   ]);
 
   if (appsRes.error) throw appsRes.error;
   if (ranksRes.error) throw ranksRes.error;
+  if (unitsRes.error) throw unitsRes.error;
+  if (transfersRes.error) throw transfersRes.error;
 
   const applications = (appsRes.data ?? []) as LeaveApplication[];
+  const transferRequests = (transfersRes.data ?? []) as UnitTransferRequest[];
   const ranksById: Record<string, RankSnippet> = {};
   ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
     ranksById[r.id] = r;
   });
 
   const applicantsById: Record<string, ApplicantSnippet> = {};
-  if (applications.length > 0) {
-    const applicantIds = Array.from(new Set(applications.map((a) => a.applicant_id)));
+  const neededProfileIds = Array.from(
+    new Set([
+      ...applications.map((a) => a.applicant_id),
+      ...transferRequests.flatMap((t) => [t.personnel_id, t.requested_by]),
+    ])
+  );
+
+  if (neededProfileIds.length > 0) {
     const { data: profilesData, error: profilesError } = await supabase
       .from('profiles')
       .select('id, pno_number, full_name, rank_id, mobile')
-      .in('id', applicantIds);
+      .in('id', neededProfileIds);
 
     if (profilesError) throw profilesError;
     ((profilesData ?? []) as ApplicantSnippet[]).forEach((p) => {
@@ -117,7 +167,14 @@ async function fetchMunshiDeskData(unitId: string): Promise<{
     });
   }
 
-  return { applications, applicantsById, ranksById };
+  return {
+    applications,
+    applicantsById,
+    ranksById,
+    unitStaff,
+    units: (unitsRes.data ?? []) as UnitSnippet[],
+    transferRequests,
+  };
 }
 
 export function MunshiGdDeskView() {
@@ -130,9 +187,22 @@ export function MunshiGdDeskView() {
     Record<string, ApplicantSnippet>
   >({});
   const [ranksById, setRanksById] = useState<Record<string, RankSnippet>>({});
+  const [unitStaff, setUnitStaff] = useState<UnitStaffSnippet[]>([]);
+  const [units, setUnits] = useState<UnitSnippet[]>([]);
+  const [transferRequests, setTransferRequests] = useState<UnitTransferRequest[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<DeskTab>('APPROVED');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Transfer Ravanagi Modal
+  const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+  const [transferPersonnelId, setTransferPersonnelId] = useState('');
+  const [transferToUnitId, setTransferToUnitId] = useState('');
+  const [transferOrderNo, setTransferOrderNo] = useState('');
+  const [ravanagiGdNo, setRavanagiGdNo] = useState('');
+  const [ravanagiDate, setRavanagiDate] = useState(() => getTodayIstYmd());
+  const [transferRemarks, setTransferRemarks] = useState('');
+  const [isSavingTransfer, setIsSavingTransfer] = useState(false);
 
   // Departure Modal
   const [departApp, setDepartApp] = useState<LeaveApplication | null>(null);
@@ -159,6 +229,9 @@ export function MunshiGdDeskView() {
       setApplications(res.applications);
       setApplicantsById(res.applicantsById);
       setRanksById(res.ranksById);
+      setUnitStaff(res.unitStaff);
+      setUnits(res.units);
+      setTransferRequests(res.transferRequests);
     } catch (err) {
       toast.error(
         language === 'hi'
@@ -181,6 +254,9 @@ export function MunshiGdDeskView() {
         setApplications(res.applications);
         setApplicantsById(res.applicantsById);
         setRanksById(res.ranksById);
+        setUnitStaff(res.unitStaff);
+        setUnits(res.units);
+        setTransferRequests(res.transferRequests);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -207,9 +283,62 @@ export function MunshiGdDeskView() {
       DEPARTED: applications.filter((a) => a.status === 'DEPARTED').length,
       OVERSTAY: applications.filter((a) => a.status === 'OVERSTAY').length,
       RETURNED: applications.filter((a) => a.status === 'RETURNED').length,
+      TRANSFER_RAVANAGI: transferRequests.filter((t) => t.status === 'PENDING').length,
     }),
-    [applications]
+    [applications, transferRequests]
   );
+
+  const unitsById = useMemo(() => {
+    const map: Record<string, UnitSnippet> = {};
+    units.forEach((u) => {
+      map[u.id] = u;
+    });
+    return map;
+  }, [units]);
+
+  const personnelOptions = useMemo(
+    () =>
+      unitStaff.map((member) => {
+        const rank = member.rank_id ? ranksById[member.rank_id] : null;
+        return {
+          value: member.id,
+          label: `${member.full_name} (${member.pno_number})`,
+          sublabel: rank
+            ? `${language === 'hi' ? rank.name_hi : rank.name_en} (${rank.code}) · ${member.role}`
+            : member.role,
+        };
+      }),
+    [unitStaff, ranksById, language]
+  );
+
+  const destinationUnitOptions = useMemo(
+    () =>
+      units
+        .filter((u) => u.id !== profile?.unit_id)
+        .map((u) => ({
+          value: u.id,
+          label: language === 'hi' ? u.name_hi : u.name_en,
+          sublabel: `${language === 'hi' ? u.name_en : u.name_hi} · ${u.unit_type}`,
+        })),
+    [units, profile?.unit_id, language]
+  );
+
+  const filteredTransferRequests = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return transferRequests;
+    return transferRequests.filter((req) => {
+      const person = applicantsById[req.personnel_id];
+      const toUnit = unitsById[req.to_unit_id];
+      return (
+        (person?.full_name ?? '').toLowerCase().includes(q) ||
+        (person?.pno_number ?? '').toLowerCase().includes(q) ||
+        req.transfer_order_no.toLowerCase().includes(q) ||
+        req.ravanagi_gd_no.toLowerCase().includes(q) ||
+        (toUnit?.name_en ?? '').toLowerCase().includes(q) ||
+        (toUnit?.name_hi ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [transferRequests, applicantsById, unitsById, searchQuery]);
 
   const filteredApps = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -225,6 +354,101 @@ export function MunshiGdDeskView() {
       );
     });
   }, [applications, applicantsById, activeTab, searchQuery]);
+
+  function openTransferModal() {
+    setTransferPersonnelId('');
+    setTransferToUnitId('');
+    setTransferOrderNo('');
+    setRavanagiGdNo('');
+    setRavanagiDate(getTodayIstYmd());
+    setTransferRemarks('');
+    setIsTransferModalOpen(true);
+  }
+
+  async function handleSubmitTransferRequest(
+    e: React.FormEvent<HTMLFormElement>
+  ) {
+    e.preventDefault();
+    if (!profile?.unit_id) return;
+
+    if (!transferPersonnelId) {
+      toast.error(
+        language === 'hi' ? 'कार्मिक आवश्यक है' : 'Personnel Required',
+        language === 'hi'
+          ? 'कृपया स्थानान्तरित किए जा रहे कार्मिक का चयन करें।'
+          : 'Please select the personnel being transferred.'
+      );
+      return;
+    }
+
+    if (!transferToUnitId || transferToUnitId === profile.unit_id) {
+      toast.error(
+        language === 'hi' ? 'गंतव्य इकाई आवश्यक है' : 'Destination Unit Required',
+        language === 'hi'
+          ? 'कृपया भिन्न गंतव्य थाना / इकाई का चयन करें।'
+          : 'Please select a valid destination unit.'
+      );
+      return;
+    }
+
+    if (!transferOrderNo.trim() || !ravanagiGdNo.trim() || !ravanagiDate) {
+      toast.error(
+        language === 'hi' ? 'विवरण आवश्यक है' : 'Validation Error',
+        language === 'hi'
+          ? 'स्थानान्तरण आदेश सं., रवानगी जीडी सं. व दिनांक आवश्यक हैं।'
+          : 'Transfer Order No., Ravanagi GD No., and Date are required.'
+      );
+      return;
+    }
+
+    const alreadyPending = transferRequests.some(
+      (r) => r.personnel_id === transferPersonnelId && r.status === 'PENDING'
+    );
+    if (alreadyPending) {
+      toast.error(
+        language === 'hi' ? 'अनुरोध पहले से लंबित है' : 'Pending Request Exists',
+        language === 'hi'
+          ? 'इस कार्मिक का एक स्थानान्तरण रवानगी अनुरोध स्मार्ट सेल के पास पहले से लंबित है।'
+          : 'A transfer request for this personnel is already pending Smart Cell approval.'
+      );
+      return;
+    }
+
+    setIsSavingTransfer(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.from('unit_transfer_requests').insert({
+        personnel_id: transferPersonnelId,
+        from_unit_id: profile.unit_id,
+        to_unit_id: transferToUnitId,
+        transfer_order_no: transferOrderNo.trim(),
+        ravanagi_gd_no: ravanagiGdNo.trim(),
+        ravanagi_date: ravanagiDate,
+        remarks: transferRemarks.trim() || null,
+        requested_by: profile.id,
+      });
+
+      if (error) throw error;
+
+      toast.success(
+        language === 'hi'
+          ? 'स्थानान्तरण रवानगी अनुरोध भेजा गया'
+          : 'Transfer Ravanagi Request Submitted',
+        language === 'hi'
+          ? 'स्मार्ट सेल (सुपर एडमिन) की स्वीकृति के बाद यूनिट अद्यतन हो जाएगी।'
+          : 'Unit posting will update automatically once approved by Smart Cell.'
+      );
+      setIsTransferModalOpen(false);
+      await reloadDesk();
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'अनुरोध भेजने में त्रुटि' : 'Failed to Submit Request',
+        err instanceof Error ? err.message : 'Unable to submit transfer request.'
+      );
+    } finally {
+      setIsSavingTransfer(false);
+    }
+  }
 
   function openDepartModal(app: LeaveApplication) {
     setDepartApp(app);
@@ -450,6 +674,14 @@ export function MunshiGdDeskView() {
       label: 'आमद पूर्ण (Returned)',
       count: counts.RETURNED,
     },
+    {
+      key: 'TRANSFER_RAVANAGI',
+      label:
+        language === 'hi'
+          ? 'स्थानान्तरण रवानगी (Transfer Ravanagi)'
+          : 'Transfer Ravanagi (स्थानान्तरण रवानगी)',
+      count: counts.TRANSFER_RAVANAGI,
+    },
   ];
 
   return (
@@ -526,21 +758,189 @@ export function MunshiGdDeskView() {
               })}
             </div>
 
-            <div className="relative sm:max-w-sm">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search Name, PNO, or GD Number..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-              />
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative w-full sm:max-w-sm">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={
+                    activeTab === 'TRANSFER_RAVANAGI'
+                      ? language === 'hi'
+                        ? 'नाम, पीएनओ, आदेश सं., जीडी सं. या गंतव्य इकाई खोजें...'
+                        : 'Search Name, PNO, Order No., GD No., or Unit...'
+                      : 'Search Name, PNO, or GD Number...'
+                  }
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              {activeTab === 'TRANSFER_RAVANAGI' && (
+                <button
+                  type="button"
+                  onClick={openTransferModal}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>
+                    {language === 'hi'
+                      ? '+ स्थानान्तरण रवानगी अनुरोध'
+                      : '+ Request Transfer Ravanagi'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
 
           {/* Table */}
           {isLoading ? (
             <TableSkeleton rows={5} columns={6} />
+          ) : activeTab === 'TRANSFER_RAVANAGI' ? (
+            filteredTransferRequests.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
+                <CheckCircle2 className="mx-auto h-8 w-8 text-slate-400" />
+                <p className="mt-3 text-sm font-semibold text-slate-900">
+                  {language === 'hi'
+                    ? 'कोई स्थानान्तरण रवानगी अनुरोध नहीं'
+                    : 'No Transfer Ravanagi Requests'}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {language === 'hi'
+                    ? 'स्थानान्तरित कार्मिक की रवानगी दर्ज करने के लिए "+ स्थानान्तरण रवानगी अनुरोध" पर क्लिक करें।'
+                    : 'Click "+ Request Transfer Ravanagi" to submit an outward transfer request to Smart Cell.'}
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+                <div className="overflow-x-auto">
+                  <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                    <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      <tr>
+                        <th className="px-4 py-3.5">
+                          {language === 'hi' ? 'कार्मिक / पीएनओ' : 'Personnel / PNO'}
+                        </th>
+                        <th className="px-4 py-3.5">
+                          {language === 'hi' ? 'गंतव्य इकाई' : 'Destination Unit'}
+                        </th>
+                        <th className="px-4 py-3.5">
+                          {language === 'hi'
+                            ? 'एसएसपी आदेश एवं रवानगी जीडी'
+                            : 'Order & Ravanagi GD'}
+                        </th>
+                        <th className="px-4 py-3.5">
+                          {language === 'hi' ? 'अनुरोधकर्ता' : 'Requested By'}
+                        </th>
+                        <th className="px-4 py-3.5">
+                          {language === 'hi' ? 'स्थिति' : 'Status'}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredTransferRequests.map((req) => {
+                        const person = applicantsById[req.personnel_id];
+                        const rank = person?.rank_id ? ranksById[person.rank_id] : null;
+                        const toUnit = unitsById[req.to_unit_id];
+                        const requester = applicantsById[req.requested_by];
+                        return (
+                          <tr key={req.id} className="align-top hover:bg-slate-50/70">
+                            <td className="px-4 py-3.5">
+                              <p className="text-sm font-medium text-slate-900">
+                                {person?.full_name ?? '—'}
+                              </p>
+                              <p className="font-mono text-[11px] text-slate-500">
+                                {person?.pno_number ?? '—'}
+                                {rank ? ` · ${rank.code}` : ''}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <div className="inline-flex items-center gap-1.5 font-medium text-slate-800">
+                                <ArrowRight className="h-3.5 w-3.5 text-[#0F2744]" />
+                                <span>
+                                  {toUnit
+                                    ? language === 'hi'
+                                      ? toUnit.name_hi
+                                      : toUnit.name_en
+                                    : '—'}
+                                </span>
+                              </div>
+                              {toUnit && (
+                                <p className="mt-0.5 text-[10px] text-slate-400">
+                                  {toUnit.unit_type}
+                                </p>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <p className="font-semibold text-slate-800">
+                                {language === 'hi' ? 'आदेश:' : 'Order:'}{' '}
+                                <span className="font-mono">{req.transfer_order_no}</span>
+                              </p>
+                              <p className="mt-0.5 font-mono text-[11px] text-slate-600">
+                                GD: {req.ravanagi_gd_no} ·{' '}
+                                {formatDisplayDate(req.ravanagi_date, language)}
+                              </p>
+                              {req.remarks && (
+                                <p className="mt-0.5 text-[11px] text-slate-500">
+                                  {req.remarks}
+                                </p>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5 text-slate-600">
+                              <p className="font-medium text-slate-800">
+                                {requester?.full_name ?? 'Unit Munshi'}
+                              </p>
+                              <p className="text-[11px] text-slate-400">
+                                {formatTimestampIst(req.created_at, language)}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3.5">
+                              {req.status === 'PENDING' ? (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                                  <Clock className="h-3 w-3" />
+                                  <span>
+                                    {language === 'hi'
+                                      ? 'स्मार्ट सेल स्वीकृति लंबित'
+                                      : 'Pending Smart Cell Approval'}
+                                  </span>
+                                </span>
+                              ) : req.status === 'APPROVED' ? (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                    <CheckCircle2 className="h-3 w-3" />
+                                    <span>
+                                      {language === 'hi' ? 'स्वीकृत' : 'Approved'}
+                                    </span>
+                                  </span>
+                                  {req.reviewed_at && (
+                                    <p className="mt-0.5 text-[10px] text-slate-400">
+                                      {formatTimestampIst(req.reviewed_at, language)}
+                                    </p>
+                                  )}
+                                </div>
+                              ) : (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[11px] font-semibold text-red-700">
+                                    <XCircle className="h-3 w-3" />
+                                    <span>
+                                      {language === 'hi' ? 'अस्वीकृत' : 'Rejected'}
+                                    </span>
+                                  </span>
+                                  {req.rejection_reason && (
+                                    <p className="mt-1 text-[11px] text-red-600">
+                                      {req.rejection_reason}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )
           ) : filteredApps.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
               <CheckCircle2 className="mx-auto h-8 w-8 text-slate-400" />
@@ -908,6 +1308,152 @@ export function MunshiGdDeskView() {
         applicationId={passAppId}
         onClose={() => setPassAppId(null)}
       />
+
+      {/* Request Transfer Ravanagi Modal */}
+      <Modal
+        open={isTransferModalOpen}
+        onClose={() => !isSavingTransfer && setIsTransferModalOpen(false)}
+        title={
+          language === 'hi'
+            ? 'स्थानान्तरण रवानगी अनुरोध / Request Transfer Ravanagi'
+            : 'Request Transfer Ravanagi'
+        }
+        subtitle={unitName ?? undefined}
+      >
+        <form onSubmit={handleSubmitTransferRequest} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi'
+                ? 'कार्मिक चुनें (केवल आपकी इकाई से)'
+                : 'Select Personnel (Current Unit)'}{' '}
+              <span className="text-red-500">*</span>
+            </label>
+            <SearchableSelect
+              value={transferPersonnelId}
+              onChange={setTransferPersonnelId}
+              options={personnelOptions}
+              placeholder={
+                language === 'hi' ? 'कार्मिक चुनें...' : 'Select unit personnel...'
+              }
+              emptyLabel={language === 'hi' ? 'चयन हटाएं' : 'Clear selection'}
+              searchPlaceholder={
+                language === 'hi' ? 'नाम या पीएनओ खोजें...' : 'Search name or PNO...'
+              }
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi'
+                ? 'गंतव्य इकाई / थाना'
+                : 'Destination Unit / Thana'}{' '}
+              <span className="text-red-500">*</span>
+            </label>
+            <SearchableSelect
+              value={transferToUnitId}
+              onChange={setTransferToUnitId}
+              options={destinationUnitOptions}
+              placeholder={
+                language === 'hi'
+                  ? 'गंतव्य थाना / इकाई चुनें...'
+                  : 'Select destination unit...'
+              }
+              emptyLabel={language === 'hi' ? 'चयन हटाएं' : 'Clear selection'}
+              searchPlaceholder={
+                language === 'hi' ? 'यूनिट या थाना खोजें...' : 'Search unit or Thana...'
+              }
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                {language === 'hi'
+                  ? 'एसएसपी स्थानान्तरण आदेश सं.'
+                  : 'SSP Transfer Order No.'}{' '}
+                <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={transferOrderNo}
+                onChange={(e) => setTransferOrderNo(e.target.value)}
+                placeholder="e.g. SSP-TR/2026/118"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                {language === 'hi' ? 'रवानगी जीडी सं.' : 'Ravanagi GD No.'}{' '}
+                <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={ravanagiGdNo}
+                onChange={(e) => setRavanagiGdNo(e.target.value)}
+                placeholder="e.g. GD-29/2026"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'रवानगी दिनांक' : 'Ravanagi Date'}{' '}
+              <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="date"
+              required
+              value={ravanagiDate}
+              onChange={(e) => setRavanagiDate(e.target.value)}
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'टिप्पणी (वैकल्पिक)' : 'Remarks (Optional)'}
+            </label>
+            <textarea
+              rows={2}
+              value={transferRemarks}
+              onChange={(e) => setTransferRemarks(e.target.value)}
+              placeholder={
+                language === 'hi'
+                  ? 'अतिरिक्त विवरण या आदेश संदर्भ...'
+                  : 'Optional remarks or dispatch details...'
+              }
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isSavingTransfer}
+              onClick={() => setIsTransferModalOpen(false)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              disabled={isSavingTransfer}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+            >
+              {isSavingTransfer && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>
+                {language === 'hi'
+                  ? 'स्मार्ट सेल को भेजें'
+                  : 'Submit Transfer Request'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

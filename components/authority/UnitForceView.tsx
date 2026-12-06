@@ -1,0 +1,983 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  Phone,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  UserCheck,
+  Users,
+  UsersRound,
+} from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
+import { fetchAllRange } from '@/lib/supabase/pagination';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { useLanguage } from '@/components/providers/LanguageProvider';
+import { useToast } from '@/components/providers/ToastProvider';
+import { Modal } from '@/components/ui/Modal';
+import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
+import type {
+  DiscrepancyIssueType,
+  ForceDiscrepancyReport,
+  LeaveApplication,
+  Profile,
+  Rank,
+  Seat,
+  Unit,
+} from '@/types/database';
+
+type UnitSnippet = Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'>;
+type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
+type StaffSnippet = Pick<
+  Profile,
+  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'unit_id' | 'role' | 'mobile' | 'cug_number'
+>;
+type ActiveLeaveSnippet = Pick<
+  LeaveApplication,
+  'id' | 'applicant_id' | 'status' | 'leave_type' | 'start_date' | 'end_date'
+>;
+
+type DutyStatus = 'ON_DUTY' | 'ON_LEAVE' | 'OVERSTAY';
+type RankBucketKey = 'INSP' | 'SI' | 'HC' | 'CONST' | 'CO' | 'OTHER';
+
+const ISSUE_TYPE_LABELS: Record<
+  DiscrepancyIssueType,
+  { en: string; hi: string; badgeClass: string }
+> = {
+  MISSING_STAFF: {
+    en: 'Missing Staff (Posted here, not in list)',
+    hi: 'अनुपस्थित कार्मिक (यहाँ तैनात, सूची में नहीं)',
+    badgeClass: 'border-amber-200 bg-amber-50 text-amber-800',
+  },
+  EXTRA_STAFF: {
+    en: 'Extra / Transferred Out Staff',
+    hi: 'अतिरिक्त / स्थानान्तरित कार्मिक',
+    badgeClass: 'border-sky-200 bg-sky-50 text-sky-800',
+  },
+  WRONG_RANK: {
+    en: 'Wrong Rank / Profile Details',
+    hi: 'गलत रैंक / प्रोफ़ाइल विवरण',
+    badgeClass: 'border-indigo-200 bg-indigo-50 text-indigo-800',
+  },
+  OTHER: {
+    en: 'Other Force Discrepancy',
+    hi: 'अन्य बल विसंगति',
+    badgeClass: 'border-slate-200 bg-slate-100 text-slate-700',
+  },
+};
+
+function getRankBucket(rank?: RankSnippet | null): RankBucketKey {
+  const code = (rank?.code ?? '').toUpperCase();
+  const name = (rank?.name_en ?? '').toLowerCase();
+  if (code === 'INSP' || name.includes('inspector') && !name.includes('sub')) {
+    return 'INSP';
+  }
+  if (code === 'SI' || name.includes('sub-inspector') || name.includes('sub inspector')) {
+    return 'SI';
+  }
+  if (code === 'HC' || name.includes('head constable')) {
+    return 'HC';
+  }
+  if (code === 'CONST' || name === 'constable') {
+    return 'CONST';
+  }
+  if (code.startsWith('CO_') || name.includes('computer operator')) {
+    return 'CO';
+  }
+  return 'OTHER';
+}
+
+async function resolveLevel1Units(
+  userId: string,
+  profileUnitId: string | null,
+  profileSeatId: string | null
+): Promise<UnitSnippet[]> {
+  const supabase = createClient();
+  const seatOr = [
+    profileSeatId ? `id.eq.${profileSeatId}` : null,
+    `user_id.eq.${userId}`,
+    `acting_user_id.eq.${userId}`,
+  ]
+    .filter(Boolean)
+    .join(',');
+
+  const { data: seatsData, error: seatsError } = await supabase
+    .from('seats')
+    .select('id, authority_level')
+    .eq('is_active', true)
+    .eq('authority_level', 1)
+    .or(seatOr);
+
+  if (seatsError) throw seatsError;
+
+  const level1SeatIds = ((seatsData ?? []) as Pick<Seat, 'id' | 'authority_level'>[]).map(
+    (s) => s.id
+  );
+
+  const unitIdSet = new Set<string>();
+  if (profileUnitId) unitIdSet.add(profileUnitId);
+
+  if (level1SeatIds.length > 0) {
+    const { data: routingRows, error: routingError } = await supabase
+      .from('routing_matrix')
+      .select('unit_id')
+      .in('level_1_seat_id', level1SeatIds);
+    if (routingError) throw routingError;
+    for (const row of routingRows ?? []) {
+      if (row.unit_id) unitIdSet.add(row.unit_id as string);
+    }
+  }
+
+  const unitIds = Array.from(unitIdSet);
+  if (unitIds.length === 0) return [];
+
+  const { data: unitsData, error: unitsError } = await supabase
+    .from('units')
+    .select('id, name_en, name_hi, unit_type')
+    .in('id', unitIds)
+    .eq('is_active', true)
+    .order('name_en', { ascending: true });
+
+  if (unitsError) throw unitsError;
+  return (unitsData ?? []) as UnitSnippet[];
+}
+
+async function fetchUnitForceDetails(unitId: string): Promise<{
+  staff: StaffSnippet[];
+  ranks: RankSnippet[];
+  activeLeavesByApplicant: Record<string, ActiveLeaveSnippet>;
+  reports: ForceDiscrepancyReport[];
+}> {
+  const supabase = createClient();
+
+  // Keep overstay status fresh before reading duty status
+  await supabase.rpc('flag_overstay_leaves');
+
+  const [staffRows, ranksRes, leavesRes, reportsRes] = await Promise.all([
+    fetchAllRange<StaffSnippet>((from, to) =>
+      supabase
+        .from('profiles')
+        .select('id, pno_number, full_name, rank_id, unit_id, role, mobile, cug_number')
+        .eq('unit_id', unitId)
+        .eq('is_active', true)
+        .order('full_name', { ascending: true })
+        .range(from, to)
+    ),
+    supabase
+      .from('ranks')
+      .select('id, name_en, name_hi, code')
+      .eq('is_active', true)
+      .order('name_en', { ascending: true }),
+    supabase
+      .from('leave_applications')
+      .select('id, applicant_id, status, leave_type, start_date, end_date')
+      .eq('unit_id', unitId)
+      .in('status', ['DEPARTED', 'OVERSTAY']),
+    supabase
+      .from('force_discrepancy_reports')
+      .select('*')
+      .eq('unit_id', unitId)
+      .order('created_at', { ascending: false }),
+  ]);
+
+  if (ranksRes.error) throw ranksRes.error;
+  if (leavesRes.error) throw leavesRes.error;
+  if (reportsRes.error) throw reportsRes.error;
+
+  const activeLeavesByApplicant: Record<string, ActiveLeaveSnippet> = {};
+  for (const row of (leavesRes.data ?? []) as ActiveLeaveSnippet[]) {
+    const existing = activeLeavesByApplicant[row.applicant_id];
+    if (!existing || row.status === 'OVERSTAY') {
+      activeLeavesByApplicant[row.applicant_id] = row;
+    }
+  }
+
+  return {
+    staff: staffRows,
+    ranks: (ranksRes.data ?? []) as RankSnippet[],
+    activeLeavesByApplicant,
+    reports: (reportsRes.data ?? []) as ForceDiscrepancyReport[],
+  };
+}
+
+export function UnitForceView() {
+  const { profile } = useAuth();
+  const { language } = useLanguage();
+  const toast = useToast();
+
+  const [units, setUnits] = useState<UnitSnippet[]>([]);
+  const [selectedUnitId, setSelectedUnitId] = useState<string>('');
+  const [staff, setStaff] = useState<StaffSnippet[]>([]);
+  const [ranks, setRanks] = useState<RankSnippet[]>([]);
+  const [activeLeavesByApplicant, setActiveLeavesByApplicant] = useState<
+    Record<string, ActiveLeaveSnippet>
+  >({});
+  const [reports, setReports] = useState<ForceDiscrepancyReport[]>([]);
+
+  const [isLoadingUnits, setIsLoadingUnits] = useState(true);
+  const [isLoadingForce, setIsLoadingForce] = useState(false);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [rankFilter, setRankFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | DutyStatus>('ALL');
+
+  // Discrepancy Report Modal
+  const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+  const [issueType, setIssueType] = useState<DiscrepancyIssueType>('MISSING_STAFF');
+  const [pnoOrName, setPnoOrName] = useState('');
+  const [details, setDetails] = useState('');
+  const [isSubmittingReport, setIsSubmittingReport] = useState(false);
+
+  useEffect(() => {
+    if (!profile) return;
+    let cancelled = false;
+
+    resolveLevel1Units(profile.id, profile.unit_id, profile.seat_id)
+      .then((list) => {
+        if (cancelled) return;
+        setUnits(list);
+        const preferred =
+          list.find((u) => u.id === profile.unit_id)?.id ?? list[0]?.id ?? '';
+        setSelectedUnitId(preferred);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          toast.error(
+            language === 'hi'
+              ? 'यूनिट विवरण लोड करने में त्रुटि'
+              : 'Failed to load assigned unit',
+            err instanceof Error ? err.message : undefined
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingUnits(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [profile, toast, language]);
+
+  const loadUnitForce = useCallback(
+    async (unitId: string) => {
+      if (!unitId) return;
+      setIsLoadingForce(true);
+      try {
+        const res = await fetchUnitForceDetails(unitId);
+        setStaff(res.staff);
+        setRanks(res.ranks);
+        setActiveLeavesByApplicant(res.activeLeavesByApplicant);
+        setReports(res.reports);
+      } catch (err) {
+        toast.error(
+          language === 'hi'
+            ? 'यूनिट फोर्स सूची लोड करने में त्रुटि'
+            : 'Failed to load unit force directory',
+          err instanceof Error ? err.message : undefined
+        );
+      } finally {
+        setIsLoadingForce(false);
+      }
+    },
+    [toast, language]
+  );
+
+  useEffect(() => {
+    if (!selectedUnitId) return;
+    let cancelled = false;
+
+    fetchUnitForceDetails(selectedUnitId)
+      .then((res) => {
+        if (cancelled) return;
+        setStaff(res.staff);
+        setRanks(res.ranks);
+        setActiveLeavesByApplicant(res.activeLeavesByApplicant);
+        setReports(res.reports);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          toast.error(
+            language === 'hi'
+              ? 'यूनिट फोर्स सूची लोड करने में त्रुटि'
+              : 'Failed to load unit force directory',
+            err instanceof Error ? err.message : undefined
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingForce(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedUnitId, toast, language]);
+
+  const ranksById = useMemo(() => {
+    const map: Record<string, RankSnippet> = {};
+    ranks.forEach((r) => {
+      map[r.id] = r;
+    });
+    return map;
+  }, [ranks]);
+
+  const staffWithStatus = useMemo(() => {
+    return staff.map((member) => {
+      const rank = member.rank_id ? ranksById[member.rank_id] ?? null : null;
+      const activeLeave = activeLeavesByApplicant[member.id] ?? null;
+      const dutyStatus: DutyStatus = !activeLeave
+        ? 'ON_DUTY'
+        : activeLeave.status === 'OVERSTAY'
+          ? 'OVERSTAY'
+          : 'ON_LEAVE';
+      const bucket = getRankBucket(rank);
+      return { member, rank, activeLeave, dutyStatus, bucket };
+    });
+  }, [staff, ranksById, activeLeavesByApplicant]);
+
+  const summary = useMemo(() => {
+    const buckets: Record<RankBucketKey, number> = {
+      INSP: 0,
+      SI: 0,
+      HC: 0,
+      CONST: 0,
+      CO: 0,
+      OTHER: 0,
+    };
+    let onLeaveCount = 0;
+    let overstayCount = 0;
+
+    for (const item of staffWithStatus) {
+      buckets[item.bucket] += 1;
+      if (item.dutyStatus === 'ON_LEAVE') onLeaveCount += 1;
+      if (item.dutyStatus === 'OVERSTAY') overstayCount += 1;
+    }
+
+    return {
+      total: staffWithStatus.length,
+      onLeaveTotal: onLeaveCount + overstayCount,
+      overstayCount,
+      buckets,
+    };
+  }, [staffWithStatus]);
+
+  const filteredStaff = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return staffWithStatus.filter(({ member, dutyStatus }) => {
+      if (rankFilter !== 'ALL' && member.rank_id !== rankFilter) return false;
+      if (statusFilter !== 'ALL' && dutyStatus !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        member.full_name.toLowerCase().includes(q) ||
+        member.pno_number.toLowerCase().includes(q) ||
+        (member.mobile ?? '').toLowerCase().includes(q) ||
+        (member.cug_number ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [staffWithStatus, rankFilter, statusFilter, searchQuery]);
+
+  async function handleSubmitDiscrepancy(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!profile || !selectedUnitId) return;
+
+    if (!pnoOrName.trim() || !details.trim()) {
+      toast.error(
+        language === 'hi' ? 'विवरण आवश्यक है' : 'Validation Error',
+        language === 'hi'
+          ? 'कृपया पीएनओ/नाम और पूरा विवरण दर्ज करें।'
+          : 'Please enter PNO / Name and discrepancy details.'
+      );
+      return;
+    }
+
+    setIsSubmittingReport(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.from('force_discrepancy_reports').insert({
+        unit_id: selectedUnitId,
+        reported_by: profile.id,
+        issue_type: issueType,
+        pno_or_name: pnoOrName.trim(),
+        details: details.trim(),
+      });
+
+      if (error) throw error;
+
+      toast.success(
+        language === 'hi'
+          ? 'विसंगति रिपोर्ट स्मार्ट सेल को भेजी गई'
+          : 'Discrepancy reported to Smart Cell',
+        language === 'hi'
+          ? 'सुपर एडमिन समीक्षा के उपरांत प्रोफ़ाइल अद्यतन की जाएगी।'
+          : 'Super Admin will review and update your unit force directory.'
+      );
+
+      setIsReportModalOpen(false);
+      setIssueType('MISSING_STAFF');
+      setPnoOrName('');
+      setDetails('');
+      await loadUnitForce(selectedUnitId);
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'रिपोर्ट सबमिट करने में त्रुटि' : 'Submission Failed',
+        err instanceof Error ? err.message : 'Unable to submit report.'
+      );
+    } finally {
+      setIsSubmittingReport(false);
+    }
+  }
+
+  if (!profile) return null;
+
+  const selectedUnit = units.find((u) => u.id === selectedUnitId) ?? null;
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
+            <UsersRound className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
+              {language === 'hi' ? 'मेरी यूनिट की फोर्स' : 'My Unit Force'}
+            </h1>
+            <p className="text-xs text-slate-500">
+              {selectedUnit
+                ? `${language === 'hi' ? selectedUnit.name_hi : selectedUnit.name_en} (${selectedUnit.unit_type}) · ${
+                    language === 'hi'
+                      ? 'इकाई में तैनात कुल कार्मिक एवं ड्यूटी स्थिति'
+                      : 'Posted unit strength & live duty/leave roster'
+                  }`
+                : language === 'hi'
+                  ? 'थाना/शाखा में तैनात बल का विवरण'
+                  : 'Posted personnel directory for your Thana / Branch'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {units.length > 1 && (
+            <select
+              aria-label="Select Unit"
+              value={selectedUnitId}
+              onChange={(e) => setSelectedUnitId(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-[#0F2744] focus:outline-none"
+            >
+              {units.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {language === 'hi' ? u.name_hi : u.name_en} ({u.unit_type})
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            disabled={!selectedUnitId || isLoadingForce}
+            onClick={() => selectedUnitId && loadUnitForce(selectedUnitId)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isLoadingForce ? 'animate-spin' : ''}`} />
+            <span>{language === 'hi' ? 'रीफ़्रेश' : 'Refresh'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!selectedUnitId}
+            onClick={() => setIsReportModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>
+              {language === 'hi'
+                ? 'स्मार्ट सेल को बल विसंगति रिपोर्ट करें'
+                : 'Report Missing / Force Discrepancy to Smart Cell'}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {isLoadingUnits ? (
+        <TableSkeleton rows={6} columns={5} />
+      ) : units.length === 0 ? (
+        <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
+          <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'कोई यूनिट / थाना संबद्ध नहीं है'
+              : 'No Unit Assigned to Your Level 1 Seat'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            {language === 'hi'
+              ? 'कृपया स्मार्ट सेल (सुपर एडमिन) से अपनी यूनिट संबद्ध कराएं।'
+              : 'Please ask Super Admin (Smart Cell) to link your profile/seat to a unit.'}
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* Top Summary Cards */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {/* Total Posted Strength */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  {language === 'hi' ? 'कुल तैनात बल' : 'Total Posted Strength'}
+                </span>
+                <Users className="h-4 w-4 text-[#0F2744]" />
+              </div>
+              <p className="mt-2 text-3xl font-bold text-slate-900">{summary.total}</p>
+              <p className="mt-1 text-xs text-slate-500">
+                {language === 'hi'
+                  ? `ड्यूटी पर: ${summary.total - summary.onLeaveTotal} कार्मिक`
+                  : `On Duty: ${summary.total - summary.onLeaveTotal} personnel`}
+              </p>
+            </div>
+
+            {/* Rank-wise Breakdown */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  {language === 'hi' ? 'रैंकवार विवरण' : 'Rank-Wise Breakdown'}
+                </span>
+                <UserCheck className="h-4 w-4 text-indigo-600" />
+              </div>
+              <div className="mt-2.5 grid grid-cols-3 gap-2 sm:grid-cols-5">
+                {[
+                  {
+                    key: 'INSP' as const,
+                    label: language === 'hi' ? 'निरी.' : 'Insp',
+                    count: summary.buckets.INSP,
+                  },
+                  {
+                    key: 'SI' as const,
+                    label: language === 'hi' ? 'उ.नि.' : 'SI',
+                    count: summary.buckets.SI,
+                  },
+                  {
+                    key: 'HC' as const,
+                    label: language === 'hi' ? 'मु.आ.' : 'HC',
+                    count: summary.buckets.HC,
+                  },
+                  {
+                    key: 'CONST' as const,
+                    label: language === 'hi' ? 'आरक्षी' : 'Const',
+                    count: summary.buckets.CONST,
+                  },
+                  {
+                    key: 'CO' as const,
+                    label: language === 'hi' ? 'कं.ऑ.' : 'Comp Op',
+                    count: summary.buckets.CO,
+                  },
+                ].map((b) => (
+                  <div
+                    key={b.key}
+                    className="rounded-xl border border-slate-100 bg-slate-50 px-2 py-1.5 text-center"
+                  >
+                    <p className="text-[10px] font-semibold uppercase text-slate-500">
+                      {b.label}
+                    </p>
+                    <p className="text-base font-bold text-slate-900">{b.count}</p>
+                  </div>
+                ))}
+              </div>
+              {summary.buckets.OTHER > 0 && (
+                <p className="mt-2 text-[11px] text-slate-500">
+                  {language === 'hi'
+                    ? `अन्य / अपूर्ण रैंक: ${summary.buckets.OTHER}`
+                    : `Other / Unassigned Rank: ${summary.buckets.OTHER}`}
+                </p>
+              )}
+            </div>
+
+            {/* Currently On Leave */}
+            <div className="rounded-2xl border border-sky-200/80 bg-white p-4 shadow-2xs sm:col-span-2 lg:col-span-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-700">
+                  {language === 'hi' ? 'वर्तमान में अवकाश पर' : 'Currently On Leave'}
+                </span>
+                <Clock className="h-4 w-4 text-sky-600" />
+              </div>
+              <p className="mt-2 text-3xl font-bold text-sky-700">
+                {summary.onLeaveTotal}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                {summary.overstayCount > 0 ? (
+                  <span className="font-semibold text-rose-700">
+                    {language === 'hi'
+                      ? `${summary.overstayCount} ओवरस्टे अलर्ट`
+                      : `${summary.overstayCount} Overstay Alert(s)`}
+                  </span>
+                ) : language === 'hi' ? (
+                  'जीडी रवानगी सक्रिय अवकाश'
+                ) : (
+                  'Departed via GD Desk'
+                )}
+              </p>
+            </div>
+          </div>
+
+          {/* Search & Filters */}
+          <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  language === 'hi'
+                    ? 'पीएनओ, नाम या मोबाइल खोजें...'
+                    : 'Search by PNO, Name, or Mobile...'
+                }
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <select
+              aria-label="Filter by Rank"
+              value={rankFilter}
+              onChange={(e) => setRankFilter(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            >
+              <option value="ALL">
+                {language === 'hi' ? 'सभी रैंक' : 'All Ranks'}
+              </option>
+              {ranks.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {language === 'hi' ? r.name_hi : r.name_en} ({r.code})
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by Duty Status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'ALL' | DutyStatus)}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            >
+              <option value="ALL">
+                {language === 'hi' ? 'सभी ड्यूटी स्थिति' : 'All Statuses'}
+              </option>
+              <option value="ON_DUTY">
+                {language === 'hi' ? 'ड्यूटी पर (On Duty)' : 'On Duty'}
+              </option>
+              <option value="ON_LEAVE">
+                {language === 'hi' ? 'अवकाश पर (On Leave)' : 'On Leave'}
+              </option>
+              <option value="OVERSTAY">
+                {language === 'hi' ? 'ओवरस्टे (Overstay)' : 'Overstay'}
+              </option>
+            </select>
+          </div>
+
+          {/* Force Directory Table */}
+          {isLoadingForce ? (
+            <TableSkeleton rows={6} columns={5} />
+          ) : filteredStaff.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
+              <Users className="mx-auto h-8 w-8 text-slate-400" />
+              <p className="mt-3 text-sm font-semibold text-slate-900">
+                {language === 'hi'
+                  ? 'फ़िल्टर से मेल खाने वाला कोई कार्मिक नहीं मिला'
+                  : 'No Personnel Match Current Filters'}
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                  <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3.5">
+                        {language === 'hi' ? 'पीएनओ' : 'PNO'}
+                      </th>
+                      <th className="px-4 py-3.5">
+                        {language === 'hi' ? 'पूरा नाम' : 'Full Name'}
+                      </th>
+                      <th className="px-4 py-3.5">
+                        {language === 'hi' ? 'रैंक' : 'Rank'}
+                      </th>
+                      <th className="px-4 py-3.5">
+                        {language === 'hi' ? 'मोबाइल' : 'Mobile'}
+                      </th>
+                      <th className="px-4 py-3.5">
+                        {language === 'hi' ? 'वर्तमान स्थिति' : 'Current Status'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredStaff.map(({ member, rank, activeLeave, dutyStatus }) => (
+                      <tr key={member.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3 font-mono font-semibold text-slate-800">
+                          {member.pno_number}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-medium text-slate-900">
+                              {member.full_name}
+                            </span>
+                            {member.role !== 'APPLICANT' && (
+                              <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                {member.role}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">
+                          {rank ? (
+                            <span className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800">
+                              {language === 'hi' ? rank.name_hi : rank.name_en} ({rank.code})
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-slate-700">
+                          {member.mobile || member.cug_number ? (
+                            <span className="inline-flex items-center gap-1">
+                              <Phone className="h-3 w-3 text-slate-400" />
+                              {member.mobile || member.cug_number}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          {dutyStatus === 'ON_DUTY' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                              <CheckCircle2 className="h-3 w-3" />
+                              <span>{language === 'hi' ? 'ड्यूटी पर' : 'On Duty'}</span>
+                            </span>
+                          ) : dutyStatus === 'OVERSTAY' ? (
+                            <div>
+                              <span className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
+                                <AlertTriangle className="h-3 w-3" />
+                                <span>{language === 'hi' ? 'ओवरस्टे' : 'Overstay'}</span>
+                              </span>
+                              {activeLeave && (
+                                <p className="mt-0.5 text-[10px] text-rose-700">
+                                  {activeLeave.leave_type} ·{' '}
+                                  {language === 'hi' ? 'समाप्ति:' : 'Ended:'}{' '}
+                                  {formatDisplayDate(activeLeave.end_date, language)}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <div>
+                              <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700">
+                                <Clock className="h-3 w-3" />
+                                <span>{language === 'hi' ? 'अवकाश पर' : 'On Leave'}</span>
+                              </span>
+                              {activeLeave && (
+                                <p className="mt-0.5 text-[10px] text-slate-500">
+                                  {activeLeave.leave_type} ·{' '}
+                                  {formatDisplayDate(activeLeave.start_date, language)} –{' '}
+                                  {formatDisplayDate(activeLeave.end_date, language)}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Previously Submitted Discrepancy Reports */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  {language === 'hi'
+                    ? 'पूर्व में भेजी गई बल विसंगति रिपोर्टें'
+                    : 'Submitted Force Discrepancy Reports'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {language === 'hi'
+                    ? 'स्मार्ट सेल (सुपर एडमिन) द्वारा समाधान की स्थिति'
+                    : 'Live resolution status updated by Smart Cell (Super Admin)'}
+                </p>
+              </div>
+              <span className="text-xs font-medium text-slate-500">
+                {reports.length} {language === 'hi' ? 'रिपोर्ट' : 'report(s)'}
+              </span>
+            </div>
+
+            {reports.length === 0 ? (
+              <p className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-6 text-center text-xs text-slate-500">
+                {language === 'hi'
+                  ? 'इस यूनिट से अभी तक कोई बल विसंगति रिपोर्ट नहीं भेजी गई है।'
+                  : 'No discrepancy reports submitted for this unit yet.'}
+              </p>
+            ) : (
+              <div className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
+                {reports.map((rep) => {
+                  const issueMeta = ISSUE_TYPE_LABELS[rep.issue_type];
+                  const isResolved = rep.status === 'RESOLVED';
+                  return (
+                    <div
+                      key={rep.id}
+                      className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${issueMeta.badgeClass}`}
+                          >
+                            {language === 'hi' ? issueMeta.hi : issueMeta.en}
+                          </span>
+                          <span className="font-mono text-xs font-semibold text-slate-900">
+                            {rep.pno_or_name}
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            · {formatTimestampIst(rep.created_at, language)}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600">{rep.details}</p>
+                      </div>
+
+                      <div className="shrink-0">
+                        {isResolved ? (
+                          <div className="text-right">
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                              <CheckCircle2 className="h-3 w-3" />
+                              <span>
+                                {language === 'hi' ? 'समाधान पूर्ण (RESOLVED)' : 'RESOLVED'}
+                              </span>
+                            </span>
+                            {rep.resolved_at && (
+                              <p className="mt-0.5 text-[10px] text-slate-400">
+                                {formatTimestampIst(rep.resolved_at, language)}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                            <Clock className="h-3 w-3" />
+                            <span>
+                              {language === 'hi' ? 'समीक्षाधीन (OPEN)' : 'OPEN'}
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* Report Discrepancy Modal */}
+      <Modal
+        open={isReportModalOpen}
+        onClose={() => !isSubmittingReport && setIsReportModalOpen(false)}
+        title={
+          language === 'hi'
+            ? 'स्मार्ट सेल को बल विसंगति रिपोर्ट करें'
+            : 'Report Force Discrepancy to Smart Cell'
+        }
+        subtitle={
+          selectedUnit
+            ? language === 'hi'
+              ? selectedUnit.name_hi
+              : selectedUnit.name_en
+            : undefined
+        }
+      >
+        <form onSubmit={handleSubmitDiscrepancy} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'विसंगति का प्रकार' : 'Issue Type'}{' '}
+              <span className="text-red-500">*</span>
+            </label>
+            <select
+              value={issueType}
+              onChange={(e) => setIssueType(e.target.value as DiscrepancyIssueType)}
+              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            >
+              {(Object.keys(ISSUE_TYPE_LABELS) as DiscrepancyIssueType[]).map((key) => (
+                <option key={key} value={key}>
+                  {language === 'hi'
+                    ? ISSUE_TYPE_LABELS[key].hi
+                    : ISSUE_TYPE_LABELS[key].en}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'पीएनओ नंबर / नाम' : 'PNO / Name'}{' '}
+              <span className="text-red-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={pnoOrName}
+              onChange={(e) => setPnoOrName(e.target.value)}
+              placeholder={
+                language === 'hi'
+                  ? 'उदा. 182045678 / का. रमेश कुमार'
+                  : 'e.g. 182045678 / Const. Ramesh Kumar'
+              }
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'विवरण' : 'Details'}{' '}
+              <span className="text-red-500">*</span>
+            </label>
+            <textarea
+              rows={3}
+              required
+              value={details}
+              onChange={(e) => setDetails(e.target.value)}
+              placeholder={
+                language === 'hi'
+                  ? 'स्थानान्तरण आदेश / रैंक त्रुटि / अनुपस्थिति का स्पष्ट विवरण लिखें...'
+                  : 'Provide transfer order, expected rank, or unit posting details...'
+              }
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isSubmittingReport}
+              onClick={() => setIsReportModalOpen(false)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmittingReport}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+            >
+              {isSubmittingReport && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>{language === 'hi' ? 'स्मार्ट सेल को भेजें' : 'Submit Report'}</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

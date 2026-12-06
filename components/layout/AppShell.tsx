@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -37,6 +37,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [pendingTransferForceCount, setPendingTransferForceCount] = useState(0);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -100,6 +101,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setIsUpdatingPassword(false);
     }
   }
+
+  useEffect(() => {
+    if (!profile?.is_active || profile.role !== 'SUPER_ADMIN') return;
+    let cancelled = false;
+
+    async function fetchAdminPendingCounts() {
+      const supabase = createClient();
+      const [transferRes, reportRes] = await Promise.all([
+        supabase
+          .from('unit_transfer_requests')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'PENDING'),
+        supabase
+          .from('force_discrepancy_reports')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'OPEN'),
+      ]);
+
+      if (cancelled) return;
+      const total = (transferRes.count ?? 0) + (reportRes.count ?? 0);
+      setPendingTransferForceCount(total);
+    }
+
+    fetchAdminPendingCounts().catch(() => undefined);
+
+    const handleRefresh = () => {
+      fetchAdminPendingCounts().catch(() => undefined);
+    };
+    window.addEventListener('ayodhya:refresh-admin-badges', handleRefresh);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('ayodhya:refresh-admin-badges', handleRefresh);
+    };
+  }, [profile?.id, profile?.role, profile?.is_active, pathname]);
 
   const navItems = profile
     ? getNavItemsForProfile(
@@ -220,7 +256,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   href={item.href}
                   onClick={() => setIsMobileMenuOpen(false)}
                   title={isCollapsed ? label : undefined}
-                  className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+                  className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
                     isCollapsed ? 'lg:justify-center lg:px-2' : ''
                   } ${
                     isActive
@@ -236,7 +272,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         : 'text-slate-500 group-hover:text-slate-800'
                     }`}
                   />
-                  {!isCollapsed && <span className="truncate">{label}</span>}
+                  {!isCollapsed && (
+                    <span className="min-w-0 flex-1 truncate">{label}</span>
+                  )}
+                  {item.id === 'admin-transfer-requests' &&
+                    pendingTransferForceCount > 0 &&
+                    (isCollapsed ? (
+                      <span
+                        className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-500"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <span
+                        className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                          isActive
+                            ? 'bg-amber-400 text-[#0F2744]'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {pendingTransferForceCount}
+                      </span>
+                    ))}
                 </Link>
               </React.Fragment>
             );

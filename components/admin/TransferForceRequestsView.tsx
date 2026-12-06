@@ -1,0 +1,1058 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  Loader2,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { useLanguage } from '@/components/providers/LanguageProvider';
+import { useToast } from '@/components/providers/ToastProvider';
+import { Modal } from '@/components/ui/Modal';
+import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
+import type {
+  DiscrepancyIssueType,
+  DiscrepancyReportStatus,
+  ForceDiscrepancyReport,
+  Profile,
+  Rank,
+  TransferRequestStatus,
+  Unit,
+  UnitTransferRequest,
+} from '@/types/database';
+
+type ActiveTab = 'TRANSFERS' | 'DISCREPANCIES';
+
+type PersonSnippet = Pick<
+  Profile,
+  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'seat_id'
+>;
+type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
+type UnitSnippet = Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'>;
+
+const ISSUE_TYPE_LABELS: Record<
+  DiscrepancyIssueType,
+  { en: string; hi: string; badgeClass: string }
+> = {
+  MISSING_STAFF: {
+    en: 'Missing Staff',
+    hi: 'अनुपस्थित कार्मिक',
+    badgeClass: 'border-amber-200 bg-amber-50 text-amber-800',
+  },
+  EXTRA_STAFF: {
+    en: 'Extra / Transferred Out',
+    hi: 'अतिरिक्त / स्थानान्तरित',
+    badgeClass: 'border-sky-200 bg-sky-50 text-sky-800',
+  },
+  WRONG_RANK: {
+    en: 'Wrong Rank / Profile',
+    hi: 'गलत रैंक / प्रोफ़ाइल',
+    badgeClass: 'border-indigo-200 bg-indigo-50 text-indigo-800',
+  },
+  OTHER: {
+    en: 'Other Discrepancy',
+    hi: 'अन्य विसंगति',
+    badgeClass: 'border-slate-200 bg-slate-100 text-slate-700',
+  },
+};
+
+function dispatchAdminBadgeRefresh() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('ayodhya:refresh-admin-badges'));
+  }
+}
+
+async function fetchTransferAndDiscrepancyData(): Promise<{
+  transfers: UnitTransferRequest[];
+  reports: ForceDiscrepancyReport[];
+  profilesById: Record<string, PersonSnippet>;
+  ranksById: Record<string, RankSnippet>;
+  unitsById: Record<string, UnitSnippet>;
+}> {
+  const supabase = createClient();
+
+  const [transfersRes, reportsRes, ranksRes, unitsRes] = await Promise.all([
+    supabase
+      .from('unit_transfer_requests')
+      .select('*')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('force_discrepancy_reports')
+      .select('*')
+      .order('created_at', { ascending: false }),
+    supabase.from('ranks').select('id, name_en, name_hi, code'),
+    supabase.from('units').select('id, name_en, name_hi, unit_type'),
+  ]);
+
+  if (transfersRes.error) throw transfersRes.error;
+  if (reportsRes.error) throw reportsRes.error;
+  if (ranksRes.error) throw ranksRes.error;
+  if (unitsRes.error) throw unitsRes.error;
+
+  const transfers = (transfersRes.data ?? []) as UnitTransferRequest[];
+  const reports = (reportsRes.data ?? []) as ForceDiscrepancyReport[];
+
+  const ranksById: Record<string, RankSnippet> = {};
+  ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
+    ranksById[r.id] = r;
+  });
+
+  const unitsById: Record<string, UnitSnippet> = {};
+  ((unitsRes.data ?? []) as UnitSnippet[]).forEach((u) => {
+    unitsById[u.id] = u;
+  });
+
+  const profileIds = Array.from(
+    new Set(
+      [
+        ...transfers.flatMap((t) => [t.personnel_id, t.requested_by, t.reviewed_by]),
+        ...reports.flatMap((r) => [r.reported_by, r.resolved_by]),
+      ].filter((id): id is string => Boolean(id))
+    )
+  );
+
+  const profilesById: Record<string, PersonSnippet> = {};
+  if (profileIds.length > 0) {
+    const { data: profilesData, error: profilesError } = await supabase
+      .from('profiles')
+      .select('id, pno_number, full_name, rank_id, seat_id')
+      .in('id', profileIds);
+
+    if (profilesError) throw profilesError;
+    ((profilesData ?? []) as PersonSnippet[]).forEach((p) => {
+      profilesById[p.id] = p;
+    });
+  }
+
+  return {
+    transfers,
+    reports,
+    profilesById,
+    ranksById,
+    unitsById,
+  };
+}
+
+export function TransferForceRequestsView() {
+  const { profile } = useAuth();
+  const { language } = useLanguage();
+  const toast = useToast();
+
+  const [transfers, setTransfers] = useState<UnitTransferRequest[]>([]);
+  const [reports, setReports] = useState<ForceDiscrepancyReport[]>([]);
+  const [profilesById, setProfilesById] = useState<Record<string, PersonSnippet>>({});
+  const [ranksById, setRanksById] = useState<Record<string, RankSnippet>>({});
+  const [unitsById, setUnitsById] = useState<Record<string, UnitSnippet>>({});
+
+  const [isLoading, setIsLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<ActiveTab>('TRANSFERS');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [transferStatusFilter, setTransferStatusFilter] = useState<
+    'ALL' | TransferRequestStatus
+  >('PENDING');
+  const [reportStatusFilter, setReportStatusFilter] = useState<
+    'ALL' | DiscrepancyReportStatus
+  >('OPEN');
+
+  const [processingTransferId, setProcessingTransferId] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<UnitTransferRequest | null>(null);
+  const [rejectionReason, setRejectionReason] = useState('');
+  const [isRejecting, setIsRejecting] = useState(false);
+
+  const [resolvingReportId, setResolvingReportId] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const res = await fetchTransferAndDiscrepancyData();
+      setTransfers(res.transfers);
+      setReports(res.reports);
+      setProfilesById(res.profilesById);
+      setRanksById(res.ranksById);
+      setUnitsById(res.unitsById);
+    } catch (err) {
+      toast.error(
+        language === 'hi'
+          ? 'अनुरोध लोड करने में त्रुटि'
+          : 'Failed to load transfer & force requests',
+        err instanceof Error ? err.message : undefined
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, [toast, language]);
+
+  useEffect(() => {
+    if (!profile || profile.role !== 'SUPER_ADMIN') return;
+    let cancelled = false;
+
+    fetchTransferAndDiscrepancyData()
+      .then((res) => {
+        if (cancelled) return;
+        setTransfers(res.transfers);
+        setReports(res.reports);
+        setProfilesById(res.profilesById);
+        setRanksById(res.ranksById);
+        setUnitsById(res.unitsById);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          toast.error(
+            language === 'hi'
+              ? 'अनुरोध लोड करने में त्रुटि'
+              : 'Failed to load transfer & force requests',
+            err instanceof Error ? err.message : undefined
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [profile, toast, language]);
+
+  const counts = useMemo(
+    () => ({
+      pendingTransfers: transfers.filter((t) => t.status === 'PENDING').length,
+      approvedTransfers: transfers.filter((t) => t.status === 'APPROVED').length,
+      openReports: reports.filter((r) => r.status === 'OPEN').length,
+      resolvedReports: reports.filter((r) => r.status === 'RESOLVED').length,
+    }),
+    [transfers, reports]
+  );
+
+  const filteredTransfers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return transfers.filter((t) => {
+      if (transferStatusFilter !== 'ALL' && t.status !== transferStatusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const person = profilesById[t.personnel_id];
+      const fromUnit = unitsById[t.from_unit_id];
+      const toUnit = unitsById[t.to_unit_id];
+      return (
+        (person?.full_name ?? '').toLowerCase().includes(q) ||
+        (person?.pno_number ?? '').toLowerCase().includes(q) ||
+        (fromUnit?.name_en ?? '').toLowerCase().includes(q) ||
+        (fromUnit?.name_hi ?? '').toLowerCase().includes(q) ||
+        (toUnit?.name_en ?? '').toLowerCase().includes(q) ||
+        (toUnit?.name_hi ?? '').toLowerCase().includes(q) ||
+        t.transfer_order_no.toLowerCase().includes(q) ||
+        t.ravanagi_gd_no.toLowerCase().includes(q)
+      );
+    });
+  }, [transfers, transferStatusFilter, searchQuery, profilesById, unitsById]);
+
+  const filteredReports = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return reports.filter((r) => {
+      if (reportStatusFilter !== 'ALL' && r.status !== reportStatusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const unit = unitsById[r.unit_id];
+      const reporter = profilesById[r.reported_by];
+      return (
+        r.pno_or_name.toLowerCase().includes(q) ||
+        r.details.toLowerCase().includes(q) ||
+        (unit?.name_en ?? '').toLowerCase().includes(q) ||
+        (unit?.name_hi ?? '').toLowerCase().includes(q) ||
+        (reporter?.full_name ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [reports, reportStatusFilter, searchQuery, unitsById, profilesById]);
+
+  async function handleApproveTransfer(req: UnitTransferRequest) {
+    setProcessingTransferId(req.id);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.rpc('process_unit_transfer_request', {
+        p_request_id: req.id,
+        p_action: 'APPROVE',
+      });
+
+      if (error) throw error;
+
+      const person = profilesById[req.personnel_id];
+      const toUnit = unitsById[req.to_unit_id];
+
+      toast.success(
+        language === 'hi'
+          ? 'स्थानान्तरण स्वीकृत एवं प्रोफ़ाइल अद्यतन'
+          : 'Transfer Approved & Profile Updated',
+        `${person?.full_name ?? 'Personnel'} (${person?.pno_number ?? ''}) → ${
+          toUnit ? (language === 'hi' ? toUnit.name_hi : toUnit.name_en) : 'New Unit'
+        }`
+      );
+      await loadData();
+      dispatchAdminBadgeRefresh();
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'स्वीकृति विफल' : 'Approval Failed',
+        err instanceof Error ? err.message : 'Unable to approve transfer request.'
+      );
+    } finally {
+      setProcessingTransferId(null);
+    }
+  }
+
+  async function handleConfirmReject(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!rejectTarget) return;
+    if (!rejectionReason.trim()) {
+      toast.error(
+        language === 'hi' ? 'कारण आवश्यक है' : 'Reason Required',
+        language === 'hi'
+          ? 'कृपया अस्वीकृति का संक्षिप्त कारण दर्ज करें।'
+          : 'Please enter a brief rejection reason.'
+      );
+      return;
+    }
+
+    setIsRejecting(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.rpc('process_unit_transfer_request', {
+        p_request_id: rejectTarget.id,
+        p_action: 'REJECT',
+        p_rejection_reason: rejectionReason.trim(),
+      });
+
+      if (error) throw error;
+
+      toast.success(
+        language === 'hi' ? 'स्थानान्तरण अनुरोध अस्वीकृत' : 'Transfer Request Rejected'
+      );
+      setRejectTarget(null);
+      setRejectionReason('');
+      await loadData();
+      dispatchAdminBadgeRefresh();
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'अस्वीकृति विफल' : 'Rejection Failed',
+        err instanceof Error ? err.message : 'Unable to reject transfer request.'
+      );
+    } finally {
+      setIsRejecting(false);
+    }
+  }
+
+  async function handleResolveReport(rep: ForceDiscrepancyReport) {
+    if (!profile) return;
+    setResolvingReportId(rep.id);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from('force_discrepancy_reports')
+        .update({
+          status: 'RESOLVED',
+          resolved_by: profile.id,
+          resolved_at: new Date().toISOString(),
+        })
+        .eq('id', rep.id);
+
+      if (error) throw error;
+
+      toast.success(
+        language === 'hi'
+          ? 'विसंगति रिपोर्ट समाधान चिह्नित'
+          : 'Discrepancy Report Marked Resolved',
+        rep.pno_or_name
+      );
+      await loadData();
+      dispatchAdminBadgeRefresh();
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'अद्यतन विफल' : 'Update Failed',
+        err instanceof Error ? err.message : 'Unable to mark report resolved.'
+      );
+    } finally {
+      setResolvingReportId(null);
+    }
+  }
+
+  if (!profile) return null;
+
+  if (profile.role !== 'SUPER_ADMIN') {
+    return (
+      <div className="mx-auto max-w-3xl rounded-2xl border border-amber-200 bg-white p-8 text-center">
+        <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
+        <p className="mt-3 text-sm font-semibold text-slate-900">
+          {language === 'hi' ? 'प्रवेश प्रतिबंधित' : 'Super Admin Access Only'}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6">
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
+            <ArrowLeftRight className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
+              {language === 'hi'
+                ? 'स्थानान्तरण एवं फोर्स अनुरोध'
+                : 'Transfer & Force Requests'}
+            </h1>
+            <p className="text-xs text-slate-500">
+              {language === 'hi'
+                ? 'मुंशी द्वारा भेजी गई स्थानान्तरण रवानगी व थानाध्यक्षों की बल विसंगति रिपोर्टें'
+                : 'Review Munshi Transfer Ravanagi requests and SHO unit force discrepancy reports'}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={loadData}
+          disabled={isLoading}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+          <span>{language === 'hi' ? 'रीफ़्रेश' : 'Refresh'}</span>
+        </button>
+      </div>
+
+      {/* Top KPI Summary Cards */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('TRANSFERS');
+            setTransferStatusFilter('PENDING');
+          }}
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            activeTab === 'TRANSFERS' && transferStatusFilter === 'PENDING'
+              ? 'border-amber-500 bg-amber-50/70 ring-2 ring-amber-500/20'
+              : 'border-slate-200 bg-white hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-800">
+              {language === 'hi' ? 'लंबित स्थानान्तरण' : 'Pending Transfers'}
+            </span>
+            <Clock className="h-4 w-4 text-amber-600" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-amber-700">
+            {counts.pendingTransfers}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {language === 'hi' ? 'मुंशी जीडी रवानगी से' : 'Submitted by Unit Munshi'}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('TRANSFERS');
+            setTransferStatusFilter('APPROVED');
+          }}
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            activeTab === 'TRANSFERS' && transferStatusFilter === 'APPROVED'
+              ? 'border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-500/20'
+              : 'border-slate-200 bg-white hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
+              {language === 'hi' ? 'स्वीकृत स्थानान्तरण' : 'Approved Transfers'}
+            </span>
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-emerald-700">
+            {counts.approvedTransfers}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {language === 'hi' ? 'यूनिट प्रोफ़ाइल अद्यतन' : 'Unit profiles updated'}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('DISCREPANCIES');
+            setReportStatusFilter('OPEN');
+          }}
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            activeTab === 'DISCREPANCIES' && reportStatusFilter === 'OPEN'
+              ? 'border-rose-500 bg-rose-50/70 ring-2 ring-rose-500/20'
+              : 'border-slate-200 bg-white hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-rose-700">
+              {language === 'hi' ? 'लंबित बल विसंगतियाँ' : 'Open Force Reports'}
+            </span>
+            <AlertTriangle className="h-4 w-4 text-rose-600" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-rose-700">{counts.openReports}</p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {language === 'hi' ? 'थानाध्यक्ष / प्रभारी से' : 'From SHO / Branch Incharge'}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('DISCREPANCIES');
+            setReportStatusFilter('RESOLVED');
+          }}
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            activeTab === 'DISCREPANCIES' && reportStatusFilter === 'RESOLVED'
+              ? 'border-[#0F2744] bg-slate-50 ring-2 ring-[#0F2744]/15'
+              : 'border-slate-200 bg-white hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              {language === 'hi' ? 'समाधान पूर्ण रिपोर्ट' : 'Resolved Reports'}
+            </span>
+            <Users className="h-4 w-4 text-[#0F2744]" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-slate-900">
+            {counts.resolvedReports}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {language === 'hi' ? 'स्मार्ट सेल द्वारा पूर्ण' : 'Closed by Smart Cell'}
+          </p>
+        </button>
+      </div>
+
+      {/* Tabs + Search + Filter Bar */}
+      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('TRANSFERS')}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+                activeTab === 'TRANSFERS'
+                  ? 'bg-[#0F2744] text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <span>
+                {language === 'hi'
+                  ? 'स्थानान्तरण रवानगी अनुरोध (मुंशी)'
+                  : 'Transfer Ravanagi Requests (GD Munshi)'}
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                  activeTab === 'TRANSFERS'
+                    ? 'bg-white/20 text-white'
+                    : counts.pendingTransfers > 0
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-white text-slate-600'
+                }`}
+              >
+                {counts.pendingTransfers}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('DISCREPANCIES')}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+                activeTab === 'DISCREPANCIES'
+                  ? 'bg-[#0F2744] text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <span>
+                {language === 'hi'
+                  ? 'इकाई बल विसंगति रिपोर्ट (थानाध्यक्ष)'
+                  : 'Unit Force Discrepancy Reports (SHO / Incharge)'}
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                  activeTab === 'DISCREPANCIES'
+                    ? 'bg-white/20 text-white'
+                    : counts.openReports > 0
+                      ? 'bg-rose-100 text-rose-800'
+                      : 'bg-white text-slate-600'
+                }`}
+              >
+                {counts.openReports}
+              </span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  language === 'hi'
+                    ? 'पीएनओ, नाम, यूनिट या आदेश खोजें...'
+                    : 'Search PNO, Name, Unit, Order...'
+                }
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            {activeTab === 'TRANSFERS' ? (
+              <select
+                aria-label="Filter transfer status"
+                value={transferStatusFilter}
+                onChange={(e) =>
+                  setTransferStatusFilter(e.target.value as 'ALL' | TransferRequestStatus)
+                }
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+              >
+                <option value="ALL">
+                  {language === 'hi' ? 'सभी स्थितियाँ' : 'All Statuses'}
+                </option>
+                <option value="PENDING">
+                  {language === 'hi' ? 'लंबित (PENDING)' : 'Pending'}
+                </option>
+                <option value="APPROVED">
+                  {language === 'hi' ? 'स्वीकृत (APPROVED)' : 'Approved'}
+                </option>
+                <option value="REJECTED">
+                  {language === 'hi' ? 'अस्वीकृत (REJECTED)' : 'Rejected'}
+                </option>
+              </select>
+            ) : (
+              <select
+                aria-label="Filter discrepancy status"
+                value={reportStatusFilter}
+                onChange={(e) =>
+                  setReportStatusFilter(e.target.value as 'ALL' | DiscrepancyReportStatus)
+                }
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+              >
+                <option value="ALL">
+                  {language === 'hi' ? 'सभी स्थितियाँ' : 'All Statuses'}
+                </option>
+                <option value="OPEN">
+                  {language === 'hi' ? 'लंबित (OPEN)' : 'Open'}
+                </option>
+                <option value="RESOLVED">
+                  {language === 'hi' ? 'समाधान पूर्ण (RESOLVED)' : 'Resolved'}
+                </option>
+              </select>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      {isLoading ? (
+        <TableSkeleton rows={6} columns={6} />
+      ) : activeTab === 'TRANSFERS' ? (
+        filteredTransfers.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
+            <ArrowLeftRight className="mx-auto h-8 w-8 text-slate-400" />
+            <p className="mt-3 text-sm font-semibold text-slate-900">
+              {language === 'hi'
+                ? 'कोई स्थानान्तरण रवानगी अनुरोध नहीं मिला'
+                : 'No Transfer Ravanagi Requests Found'}
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'कार्मिक' : 'Personnel'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'वर्तमान → गंतव्य इकाई' : 'From Unit → To Unit'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'स्थानान्तरण आदेश सं.' : 'Transfer Order No.'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'रवानगी जीडी एवं दिनांक' : 'Ravanagi GD & Date'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'अनुरोधकर्ता' : 'Requested By'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'स्थिति' : 'Status'}
+                    </th>
+                    <th className="px-4 py-3.5 text-right">
+                      {language === 'hi' ? 'कार्यवाही' : 'Actions'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredTransfers.map((req) => {
+                    const person = profilesById[req.personnel_id];
+                    const rank = person?.rank_id ? ranksById[person.rank_id] : null;
+                    const fromUnit = unitsById[req.from_unit_id];
+                    const toUnit = unitsById[req.to_unit_id];
+                    const requester = profilesById[req.requested_by];
+                    const isBusy = processingTransferId === req.id;
+
+                    return (
+                      <tr key={req.id} className="align-top hover:bg-slate-50/70">
+                        <td className="px-4 py-3.5">
+                          <p className="text-sm font-semibold text-slate-900">
+                            {person?.full_name ?? '—'}
+                          </p>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                              {person?.pno_number ?? '—'}
+                            </span>
+                            {rank && (
+                              <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700">
+                                {rank.code}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          <div className="flex flex-wrap items-center gap-1.5 font-medium text-slate-800">
+                            <span>
+                              {fromUnit
+                                ? language === 'hi'
+                                  ? fromUnit.name_hi
+                                  : fromUnit.name_en
+                                : '—'}
+                            </span>
+                            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#0F2744]" />
+                            <span className="font-semibold text-[#0F2744]">
+                              {toUnit
+                                ? language === 'hi'
+                                  ? toUnit.name_hi
+                                  : toUnit.name_en
+                                : '—'}
+                            </span>
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3.5 font-mono font-semibold text-slate-800">
+                          {req.transfer_order_no}
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          <p className="font-mono font-semibold text-slate-800">
+                            {req.ravanagi_gd_no}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            {formatDisplayDate(req.ravanagi_date, language)}
+                          </p>
+                          {req.remarks && (
+                            <p className="mt-1 max-w-xs text-[11px] text-slate-500">
+                              {req.remarks}
+                            </p>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-slate-600">
+                          <p className="font-medium text-slate-800">
+                            {requester?.full_name ?? '—'}
+                          </p>
+                          <p className="font-mono text-[11px] text-slate-400">
+                            {requester?.pno_number ?? ''}
+                          </p>
+                          <p className="mt-0.5 text-[10px] text-slate-400">
+                            {formatTimestampIst(req.created_at, language)}
+                          </p>
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          {req.status === 'PENDING' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                              <Clock className="h-3 w-3" />
+                              <span>PENDING</span>
+                            </span>
+                          ) : req.status === 'APPROVED' ? (
+                            <div>
+                              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                <CheckCircle2 className="h-3 w-3" />
+                                <span>APPROVED</span>
+                              </span>
+                              {req.reviewed_at && (
+                                <p className="mt-0.5 text-[10px] text-slate-400">
+                                  {formatTimestampIst(req.reviewed_at, language)}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <div>
+                              <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[11px] font-semibold text-red-700">
+                                <XCircle className="h-3 w-3" />
+                                <span>REJECTED</span>
+                              </span>
+                              {req.rejection_reason && (
+                                <p className="mt-1 max-w-xs text-[11px] text-red-600">
+                                  {req.rejection_reason}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right">
+                          {req.status === 'PENDING' ? (
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleApproveTransfer(req)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
+                              >
+                                {isBusy ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                )}
+                                <span>
+                                  {language === 'hi'
+                                    ? 'स्वीकृत व स्थानान्तरित करें'
+                                    : 'Approve & Transfer'}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  setRejectTarget(req);
+                                  setRejectionReason('');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-60"
+                              >
+                                <XCircle className="h-3.5 w-3.5" />
+                                <span>{language === 'hi' ? 'अस्वीकार' : 'Reject'}</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
+      ) : filteredReports.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
+          <AlertTriangle className="mx-auto h-8 w-8 text-slate-400" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'कोई बल विसंगति रिपोर्ट नहीं मिली'
+              : 'No Force Discrepancy Reports Found'}
+          </p>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+              <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-4 py-3.5">
+                    {language === 'hi' ? 'इकाई एवं रिपोर्टकर्ता' : 'Unit & Reported By'}
+                  </th>
+                  <th className="px-4 py-3.5">
+                    {language === 'hi' ? 'विसंगति प्रकार' : 'Issue Type'}
+                  </th>
+                  <th className="px-4 py-3.5">
+                    {language === 'hi' ? 'पीएनओ / नाम एवं विवरण' : 'PNO / Name & Details'}
+                  </th>
+                  <th className="px-4 py-3.5">
+                    {language === 'hi' ? 'स्थिति' : 'Status'}
+                  </th>
+                  <th className="px-4 py-3.5 text-right">
+                    {language === 'hi' ? 'कार्यवाही' : 'Actions'}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredReports.map((rep) => {
+                  const unit = unitsById[rep.unit_id];
+                  const reporter = profilesById[rep.reported_by];
+                  const issueMeta = ISSUE_TYPE_LABELS[rep.issue_type];
+                  const isResolving = resolvingReportId === rep.id;
+
+                  return (
+                    <tr key={rep.id} className="align-top hover:bg-slate-50/70">
+                      <td className="px-4 py-3.5">
+                        <p className="text-sm font-semibold text-slate-900">
+                          {unit
+                            ? language === 'hi'
+                              ? unit.name_hi
+                              : unit.name_en
+                            : '—'}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-600">
+                          {reporter?.full_name ?? '—'}{' '}
+                          {reporter?.pno_number ? `(${reporter.pno_number})` : ''}
+                        </p>
+                        <p className="mt-0.5 text-[10px] text-slate-400">
+                          {formatTimestampIst(rep.created_at, language)}
+                        </p>
+                      </td>
+
+                      <td className="px-4 py-3.5">
+                        <span
+                          className={`inline-flex rounded border px-2 py-0.5 text-[11px] font-semibold ${issueMeta.badgeClass}`}
+                        >
+                          {language === 'hi' ? issueMeta.hi : issueMeta.en}
+                        </span>
+                      </td>
+
+                      <td className="max-w-md px-4 py-3.5">
+                        <p className="font-mono font-semibold text-slate-900">
+                          {rep.pno_or_name}
+                        </p>
+                        <p className="mt-1 text-slate-600">{rep.details}</p>
+                      </td>
+
+                      <td className="px-4 py-3.5">
+                        {rep.status === 'OPEN' ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700">
+                            <Clock className="h-3 w-3" />
+                            <span>OPEN</span>
+                          </span>
+                        ) : (
+                          <div>
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                              <CheckCircle2 className="h-3 w-3" />
+                              <span>RESOLVED</span>
+                            </span>
+                            {rep.resolved_at && (
+                              <p className="mt-0.5 text-[10px] text-slate-400">
+                                {formatTimestampIst(rep.resolved_at, language)}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3.5 text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          <Link
+                            href="/admin/users"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5 text-[#0F2744]" />
+                            <span>
+                              {language === 'hi' ? 'यूज़र प्रबंधन' : 'Open User Mgmt'}
+                            </span>
+                          </Link>
+
+                          {rep.status === 'OPEN' && (
+                            <button
+                              type="button"
+                              disabled={isResolving}
+                              onClick={() => handleResolveReport(rep)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#16365C] disabled:opacity-60"
+                            >
+                              {isResolving ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                              )}
+                              <span>
+                                {language === 'hi'
+                                  ? 'समाधान चिह्नित करें'
+                                  : 'Mark Resolved'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Reject Transfer Modal */}
+      <Modal
+        open={Boolean(rejectTarget)}
+        onClose={() => !isRejecting && setRejectTarget(null)}
+        title={
+          language === 'hi'
+            ? 'स्थानान्तरण रवानगी अस्वीकार करें'
+            : 'Reject Transfer Ravanagi Request'
+        }
+        subtitle={
+          rejectTarget
+            ? `${profilesById[rejectTarget.personnel_id]?.full_name ?? ''} (${
+                profilesById[rejectTarget.personnel_id]?.pno_number ?? ''
+              })`
+            : undefined
+        }
+      >
+        <form onSubmit={handleConfirmReject} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'अस्वीकृति का कारण' : 'Rejection Reason'}{' '}
+              <span className="text-red-500">*</span>
+            </label>
+            <textarea
+              rows={3}
+              required
+              value={rejectionReason}
+              onChange={(e) => setRejectionReason(e.target.value)}
+              placeholder={
+                language === 'hi'
+                  ? 'उदा. स्थानान्तरण आदेश संख्या सत्यापित नहीं हो सकी / गलत गंतव्य थाना...'
+                  : 'e.g. Transfer order number mismatch or wrong destination unit...'
+              }
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isRejecting}
+              onClick={() => setRejectTarget(null)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              disabled={isRejecting}
+              className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+            >
+              {isRejecting && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>
+                {language === 'hi' ? 'अस्वीकृति पुष्टि करें' : 'Confirm Rejection'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

@@ -62,7 +62,6 @@ async function fetchActionHistory(
   const { data: seatsData } = await supabase
     .from('seats')
     .select('id, seat_code, title_en, title_hi')
-    .eq('is_active', true)
     .or(seatFilter);
 
   const heldSeats = (seatsData ?? []) as Pick<

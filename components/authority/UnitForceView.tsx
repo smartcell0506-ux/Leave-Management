@@ -16,8 +16,6 @@ import {
   Users,
   UsersRound,
 } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
-import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
@@ -35,7 +33,6 @@ import type {
   LeaveApplication,
   Profile,
   Rank,
-  Seat,
   Unit,
 } from '@/types/database';
 
@@ -100,117 +97,31 @@ function getRankBucket(rank?: RankSnippet | null): RankBucketKey {
   return 'OTHER';
 }
 
-async function resolveLevel1Units(
-  userId: string,
-  profileUnitId: string | null,
-  profileSeatId: string | null
-): Promise<UnitSnippet[]> {
-  const supabase = createClient();
-  const seatOr = [
-    profileSeatId ? `id.eq.${profileSeatId}` : null,
-    `user_id.eq.${userId}`,
-    `acting_user_id.eq.${userId}`,
-  ]
-    .filter(Boolean)
-    .join(',');
-
-  const { data: seatsData, error: seatsError } = await supabase
-    .from('seats')
-    .select('id, authority_level')
-    .eq('is_active', true)
-    .eq('authority_level', 1)
-    .or(seatOr);
-
-  if (seatsError) throw seatsError;
-
-  const level1SeatIds = ((seatsData ?? []) as Pick<Seat, 'id' | 'authority_level'>[]).map(
-    (s) => s.id
-  );
-
-  const unitIdSet = new Set<string>();
-  if (profileUnitId) unitIdSet.add(profileUnitId);
-
-  if (level1SeatIds.length > 0) {
-    const { data: routingRows, error: routingError } = await supabase
-      .from('routing_matrix')
-      .select('unit_id')
-      .in('level_1_seat_id', level1SeatIds);
-    if (routingError) throw routingError;
-    for (const row of routingRows ?? []) {
-      if (row.unit_id) unitIdSet.add(row.unit_id as string);
-    }
-  }
-
-  const unitIds = Array.from(unitIdSet);
-  if (unitIds.length === 0) return [];
-
-  const { data: unitsData, error: unitsError } = await supabase
-    .from('units')
-    .select('id, name_en, name_hi, unit_type')
-    .in('id', unitIds)
-    .eq('is_active', true)
-    .order('name_en', { ascending: true });
-
-  if (unitsError) throw unitsError;
-  return (unitsData ?? []) as UnitSnippet[];
-}
-
-async function fetchUnitForceDetails(unitId: string): Promise<{
+interface UnitForceApiResponse {
+  units: UnitSnippet[];
+  selectedUnitId: string;
   staff: StaffSnippet[];
   ranks: RankSnippet[];
   activeLeavesByApplicant: Record<string, ActiveLeaveSnippet>;
   reports: ForceDiscrepancyReport[];
-}> {
-  const supabase = createClient();
+  error?: string;
+}
 
-  // Non-blocking background sync so unit roster renders immediately
-  void supabase.rpc('flag_overstay_leaves');
-
-  const [staffRows, ranksRes, leavesRes, reportsRes] = await Promise.all([
-    fetchAllRange<StaffSnippet>((from, to) =>
-      supabase
-        .from('profiles')
-        .select('id, pno_number, full_name, rank_id, unit_id, role, mobile, cug_number')
-        .eq('unit_id', unitId)
-        .eq('is_active', true)
-        .order('full_name', { ascending: true })
-        .range(from, to)
-    ),
-    supabase
-      .from('ranks')
-      .select('id, name_en, name_hi, code')
-      .eq('is_active', true)
-      .order('name_en', { ascending: true }),
-    supabase
-      .from('leave_applications')
-      .select('id, applicant_id, status, leave_type, start_date, end_date')
-      .eq('unit_id', unitId)
-      .in('status', ['DEPARTED', 'OVERSTAY']),
-    supabase
-      .from('force_discrepancy_reports')
-      .select('*')
-      .eq('unit_id', unitId)
-      .order('created_at', { ascending: false }),
-  ]);
-
-  if (ranksRes.error) throw ranksRes.error;
-  if (leavesRes.error) throw leavesRes.error;
-  if (reportsRes.error) throw reportsRes.error;
-
-  const activeLeavesByApplicant: Record<string, ActiveLeaveSnippet> = {};
-  for (const row of (leavesRes.data ?? []) as ActiveLeaveSnippet[]) {
-    const existing = activeLeavesByApplicant[row.applicant_id];
-    if (!existing || row.status === 'OVERSTAY') {
-      activeLeavesByApplicant[row.applicant_id] = row;
-    }
+async function fetchUnitForceFromApi(
+  unitId?: string,
+  signal?: AbortSignal
+): Promise<UnitForceApiResponse> {
+  const qs = unitId ? `?unitId=${encodeURIComponent(unitId)}` : '';
+  const res = await fetch(`/api/authority/unit-force${qs}`, {
+    method: 'GET',
+    cache: 'no-store',
+    signal,
+  });
+  const json = (await res.json()) as UnitForceApiResponse;
+  if (!res.ok) {
+    throw new Error(json.error || 'Failed to load unit force directory.');
   }
-
-  return {
-    staff: staffRows,
-    ranks: (ranksRes.data ?? []) as RankSnippet[],
-    activeLeavesByApplicant,
-    reports: (reportsRes.data ?? []) as ForceDiscrepancyReport[],
-  };
+  return json;
 }
 
 export function UnitForceView() {
@@ -241,99 +152,83 @@ export function UnitForceView() {
   const [details, setDetails] = useState('');
   const [isSubmittingReport, setIsSubmittingReport] = useState(false);
   const languageRef = useRef(language);
+  const lastErrorToastRef = useRef<string | null>(null);
   const profileId = profile?.id ?? null;
-  const profileUnitId = profile?.unit_id ?? null;
-  const profileSeatId = profile?.seat_id ?? null;
 
   useEffect(() => {
     languageRef.current = language;
   }, [language]);
 
+  const applyPayload = useCallback((res: UnitForceApiResponse) => {
+    lastErrorToastRef.current = null;
+    setUnits(res.units);
+    setSelectedUnitId(res.selectedUnitId);
+    setStaff(res.staff);
+    setRanks(res.ranks);
+    setActiveLeavesByApplicant(res.activeLeavesByApplicant);
+    setReports(res.reports);
+  }, []);
+
+  const showDedupedError = useCallback(
+    (title: string, err: unknown) => {
+      const msg = err instanceof Error ? err.message : 'Please try again.';
+      const key = `${title}:${msg}`;
+      if (lastErrorToastRef.current === key) return;
+      lastErrorToastRef.current = key;
+      toast.error(title, msg);
+    },
+    [toast]
+  );
+
   useEffect(() => {
     if (!profileId) return;
-    let cancelled = false;
+    const controller = new AbortController();
 
-    resolveLevel1Units(profileId, profileUnitId, profileSeatId)
-      .then((list) => {
-        if (cancelled) return;
-        setUnits(list);
-        const preferred =
-          list.find((u) => u.id === profileUnitId)?.id ?? list[0]?.id ?? '';
-        setSelectedUnitId(preferred);
+    fetchUnitForceFromApi(undefined, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        applyPayload(res);
       })
       .catch((err) => {
-        if (!cancelled) {
-          toast.error(
-            languageRef.current === 'hi'
-              ? 'यूनिट विवरण लोड करने में त्रुटि'
-              : 'Failed to load assigned unit',
-            err instanceof Error ? err.message : undefined
-          );
-        }
+        if (controller.signal.aborted) return;
+        showDedupedError(
+          languageRef.current === 'hi'
+            ? 'यूनिट विवरण लोड करने में त्रुटि'
+            : 'Failed to load assigned unit',
+          err
+        );
       })
       .finally(() => {
-        if (!cancelled) setIsLoadingUnits(false);
+        if (!controller.signal.aborted) {
+          setIsLoadingUnits(false);
+        }
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [profileId, profileUnitId, profileSeatId, toast]);
+  }, [profileId, applyPayload, showDedupedError]);
 
   const loadUnitForce = useCallback(
     async (unitId: string) => {
       if (!unitId) return;
       setIsLoadingForce(true);
       try {
-        const res = await fetchUnitForceDetails(unitId);
-        setStaff(res.staff);
-        setRanks(res.ranks);
-        setActiveLeavesByApplicant(res.activeLeavesByApplicant);
-        setReports(res.reports);
+        const res = await fetchUnitForceFromApi(unitId);
+        applyPayload(res);
       } catch (err) {
-        toast.error(
+        showDedupedError(
           languageRef.current === 'hi'
             ? 'यूनिट फोर्स सूची लोड करने में त्रुटि'
             : 'Failed to load unit force directory',
-          err instanceof Error ? err.message : undefined
+          err
         );
       } finally {
         setIsLoadingForce(false);
       }
     },
-    [toast]
+    [applyPayload, showDedupedError]
   );
-
-  useEffect(() => {
-    if (!selectedUnitId) return;
-    let cancelled = false;
-
-    fetchUnitForceDetails(selectedUnitId)
-      .then((res) => {
-        if (cancelled) return;
-        setStaff(res.staff);
-        setRanks(res.ranks);
-        setActiveLeavesByApplicant(res.activeLeavesByApplicant);
-        setReports(res.reports);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          toast.error(
-            languageRef.current === 'hi'
-              ? 'यूनिट फोर्स सूची लोड करने में त्रुटि'
-              : 'Failed to load unit force directory',
-            err instanceof Error ? err.message : undefined
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingForce(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedUnitId, toast]);
 
   const ranksById = useMemo(() => {
     const map: Record<string, RankSnippet> = {};
@@ -414,16 +309,20 @@ export function UnitForceView() {
 
     setIsSubmittingReport(true);
     try {
-      const supabase = createClient();
-      const { error } = await supabase.from('force_discrepancy_reports').insert({
-        unit_id: selectedUnitId,
-        reported_by: profile.id,
-        issue_type: issueType,
-        pno_or_name: pnoOrName.trim(),
-        details: details.trim(),
+      const res = await fetch('/api/authority/unit-force', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          unit_id: selectedUnitId,
+          issue_type: issueType,
+          pno_or_name: pnoOrName.trim(),
+          details: details.trim(),
+        }),
       });
-
-      if (error) throw error;
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error || 'Unable to submit report.');
+      }
 
       toast.success(
         language === 'hi'
@@ -484,7 +383,11 @@ export function UnitForceView() {
             <select
               aria-label="Select Unit"
               value={selectedUnitId}
-              onChange={(e) => setSelectedUnitId(e.target.value)}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setSelectedUnitId(nextId);
+                void loadUnitForce(nextId);
+              }}
               className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-[#0F2744] focus:outline-none"
             >
               {units.map((u) => (
@@ -509,7 +412,7 @@ export function UnitForceView() {
                 'Leave Period',
               ];
               const rows = filteredStaff.map(({ member, rank, activeLeave, dutyStatus }) => [
-                member.pno_number,
+                member.pno_number || '—',
                 member.full_name,
                 member.role,
                 rank ? `${rank.name_en} (${rank.code})` : '',
@@ -769,7 +672,7 @@ export function UnitForceView() {
                     {filteredStaff.map(({ member, rank, activeLeave, dutyStatus }) => (
                       <tr key={member.id} className="hover:bg-slate-50/70">
                         <td className="px-4 py-3 font-mono font-semibold text-slate-800">
-                          {member.pno_number}
+                          {member.pno_number || '—'}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex flex-wrap items-center gap-2">

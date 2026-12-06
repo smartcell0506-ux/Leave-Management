@@ -6,7 +6,7 @@ import type { UserRole } from '@/types/database';
 interface CreateUserBody {
   email: string;
   password: string;
-  pno_number: string;
+  pno_number?: string | null;
   full_name: string;
   mobile?: string;
   cug_number?: string;
@@ -63,7 +63,8 @@ export async function POST(request: Request) {
     const body = (await request.json()) as Partial<CreateUserBody>;
     const email = (body.email ?? '').trim().toLowerCase();
     const password = body.password ?? '';
-    const pnoNumber = (body.pno_number ?? '').trim().toUpperCase();
+    const trimmedPno = (body.pno_number ?? '').trim().toUpperCase();
+    const pnoNumber = trimmedPno ? trimmedPno : null;
     const fullName = (body.full_name ?? '').trim();
     const mobileDigits = (body.mobile ?? '').replace(/\D/g, '');
     const normalizedMobile =
@@ -87,16 +88,9 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!pnoNumber || !fullName || !role || !VALID_ROLES.includes(role)) {
+    if (!fullName || !role || !VALID_ROLES.includes(role)) {
       return NextResponse.json(
-        { error: 'PNO Number, Full Name, and valid Role are required.' },
-        { status: 400 }
-      );
-    }
-
-    if ((body.mobile ?? '').trim() && !normalizedMobile) {
-      return NextResponse.json(
-        { error: 'Mobile number must contain 10 digits.' },
+        { error: 'Full Name and valid Role are required.' },
         { status: 400 }
       );
     }
@@ -107,6 +101,47 @@ export async function POST(request: Request) {
         persistSession: false,
       },
     });
+
+    let isGazettedRank = false;
+    if (body.rank_id) {
+      const { data: rankRow } = await adminClient
+        .from('ranks')
+        .select('code, name_en, is_gazetted')
+        .eq('id', body.rank_id)
+        .maybeSingle();
+
+      if (rankRow) {
+        const typedRank = rankRow as {
+          code?: string | null;
+          name_en?: string | null;
+          is_gazetted?: boolean | null;
+        };
+        isGazettedRank = Boolean(
+          typedRank.is_gazetted ||
+            ['SSP', 'ADDL_SP', 'ADDL. SP', 'ASP', 'CO', 'DYSP', 'DSP'].includes(
+              (typedRank.code ?? '').trim().toUpperCase()
+            ) ||
+            /^(SSP|ADDL\.?\s*SP|ASP|CO|DY\.?\s*SP|DSP)\b/i.test(
+              (typedRank.name_en ?? '').trim()
+            )
+        );
+      }
+    }
+
+    const isPnoOptional = role === 'AUTHORITY' || isGazettedRank;
+    if (!isPnoOptional && !pnoNumber) {
+      return NextResponse.json(
+        { error: 'PNO Number is required for non-gazetted staff.' },
+        { status: 400 }
+      );
+    }
+
+    if ((body.mobile ?? '').trim() && !normalizedMobile) {
+      return NextResponse.json(
+        { error: 'Mobile number must contain 10 digits.' },
+        { status: 400 }
+      );
+    }
 
     const { data: createdAuth, error: createAuthError } =
       await adminClient.auth.admin.createUser({

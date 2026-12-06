@@ -235,7 +235,7 @@ function LeavePassModalBody({
                     पीएनओ संख्या / PNO Number
                   </p>
                   <p className="mt-0.5 font-mono text-sm font-bold text-slate-900">
-                    {pass.pno_number}
+                    {pass.pno_number || 'Gazetted (No PNO)'}
                   </p>
                 </div>
 

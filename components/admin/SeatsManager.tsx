@@ -51,7 +51,7 @@ function normalizeOfficerRow(row: Record<string, unknown>): OfficerOption {
   const unitRaw = row.unit as OfficerOption['unit'] | OfficerOption['unit'][] | undefined;
   return {
     id: row.id as string,
-    pno_number: row.pno_number as string,
+    pno_number: (row.pno_number as string | null) ?? null,
     full_name: row.full_name as string,
     mobile: (row.mobile as string | null) ?? null,
     role: row.role as OfficerOption['role'],
@@ -317,7 +317,7 @@ function OfficerSearchCombobox({
             </p>
             <p className="truncate text-[11px] text-emerald-800">
               {selectedOfficer
-                ? `PNO: ${selectedOfficer.pno_number}${
+                ? `${selectedOfficer.pno_number ? `PNO: ${selectedOfficer.pno_number}` : 'Gazetted (No PNO)'}${
                     selectedOfficer.rank ? ` · ${selectedOfficer.rank.name_en}` : ''
                   }${selectedOfficer.unit ? ` · ${selectedOfficer.unit.name_en}` : ''}`
                 : `User ID linked (${selectedUserId.slice(0, 8)}...)`}
@@ -450,6 +450,16 @@ export function SeatsManager() {
   const [transferName, setTransferName] = useState('');
   const [transferMobile, setTransferMobile] = useState('');
   const [isTransferring, setIsTransferring] = useState(false);
+
+  // Gazetted Officers Provisioning state
+  const [isProvisioningGazetted, setIsProvisioningGazetted] = useState(false);
+  const [gazettedProvisionResult, setGazettedProvisionResult] = useState<{
+    createdCount: number;
+    updatedCount: number;
+    linkedSeatsCount: number;
+    defaultPassword: string;
+    failed: Array<{ seat_code: string; error: string }>;
+  } | null>(null);
 
   const handlePersonnelSearchError = useCallback(
     (message: string) => {
@@ -906,6 +916,57 @@ export function SeatsManager() {
     }
   }
 
+  async function handleProvisionGazettedOfficers() {
+    setIsProvisioningGazetted(true);
+    try {
+      const res = await fetch('/api/admin/seed-gazetted-officers', {
+        method: 'POST',
+      });
+      const data = (await res.json()) as {
+        createdCount?: number;
+        updatedCount?: number;
+        linkedSeatsCount?: number;
+        defaultPassword?: string;
+        failed?: Array<{ seat_code: string; error: string }>;
+        error?: string;
+      };
+
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to provision Gazetted Officers.');
+      }
+
+      const summary = {
+        createdCount: data.createdCount ?? 0,
+        updatedCount: data.updatedCount ?? 0,
+        linkedSeatsCount: data.linkedSeatsCount ?? 0,
+        defaultPassword: data.defaultPassword ?? 'Ayodhya@2026',
+        failed: Array.isArray(data.failed) ? data.failed : [],
+      };
+      setGazettedProvisionResult(summary);
+
+      if (summary.failed.length === 0) {
+        toast.success(
+          'Gazetted Officers Provisioned',
+          `Created ${summary.createdCount}, updated ${summary.updatedCount}, linked ${summary.linkedSeatsCount} seat(s).`
+        );
+      } else {
+        toast.error(
+          'Completed with some errors',
+          `Linked ${summary.linkedSeatsCount} seat(s), ${summary.failed.length} failed.`
+        );
+      }
+
+      await loadData();
+    } catch (err) {
+      toast.error(
+        'Provisioning failed',
+        err instanceof Error ? err.message : 'Unable to provision officers.'
+      );
+    } finally {
+      setIsProvisioningGazetted(false);
+    }
+  }
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       {/* Page Header */}
@@ -926,14 +987,34 @@ export function SeatsManager() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={openAddModal}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
-        >
-          <Plus className="h-4 w-4" />
-          <span>{language === 'hi' ? 'नई सीट जोड़ें' : 'Add Seat'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={isProvisioningGazetted}
+            onClick={handleProvisionGazettedOfficers}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs font-semibold text-indigo-800 shadow-2xs transition-colors hover:bg-indigo-100 disabled:opacity-60 sm:text-sm"
+          >
+            {isProvisioningGazetted ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <UserCheck className="h-4 w-4" />
+            )}
+            <span>
+              {language === 'hi'
+                ? 'राजपत्रित अधिकारी खाते बनाएँ (Addl. SP / CO)'
+                : 'Provision Gazetted Officers (Addl. SP / CO)'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{language === 'hi' ? 'नई सीट जोड़ें' : 'Add Seat'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Filters Bar */}
@@ -1052,7 +1133,9 @@ export function SeatsManager() {
                             {linkedOfficer && (
                               <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
                                 <UserCheck className="h-3 w-3" />
-                                PNO: {linkedOfficer.pno_number}
+                                {linkedOfficer.pno_number
+                                  ? `PNO: ${linkedOfficer.pno_number}`
+                                  : `Seat Login: ${seat.seat_code}`}
                               </span>
                             )}
                           </div>
@@ -1451,6 +1534,79 @@ export function SeatsManager() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Gazetted Officers Provisioning Summary Modal */}
+      <Modal
+        open={Boolean(gazettedProvisionResult)}
+        onClose={() => setGazettedProvisionResult(null)}
+        title="Gazetted Officers (Addl. SP / CO) Provisioning Summary"
+        subtitle="Idempotent Auth + Profile + Seat Link Results"
+        maxWidthClass="max-w-lg"
+      >
+        {gazettedProvisionResult && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-center">
+                <p className="text-lg font-bold text-emerald-800">
+                  {gazettedProvisionResult.createdCount}
+                </p>
+                <p className="font-semibold text-emerald-700">Created</p>
+              </div>
+              <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-center">
+                <p className="text-lg font-bold text-sky-800">
+                  {gazettedProvisionResult.updatedCount}
+                </p>
+                <p className="font-semibold text-sky-700">Updated</p>
+              </div>
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-center">
+                <p className="text-lg font-bold text-indigo-800">
+                  {gazettedProvisionResult.linkedSeatsCount}
+                </p>
+                <p className="font-semibold text-indigo-700">Seats Linked</p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-slate-700">
+              <p className="font-semibold text-slate-900">
+                Login Credentials Summary
+              </p>
+              <p className="mt-1">
+                Officers can sign in with their <strong>Seat Code</strong> (e.g.{' '}
+                <code className="font-mono">CO_CITY</code>,{' '}
+                <code className="font-mono">ASP_CITY</code>) or their{' '}
+                <strong>10-digit Official CUG Number</strong>.
+              </p>
+              <p className="mt-1">
+                Default temp password for newly created accounts:{' '}
+                <code className="rounded bg-white px-1.5 py-0.5 font-mono font-bold text-[#0F2744] ring-1 ring-slate-200">
+                  {gazettedProvisionResult.defaultPassword}
+                </code>
+              </p>
+            </div>
+
+            {gazettedProvisionResult.failed.length > 0 && (
+              <div className="max-h-40 space-y-1 overflow-y-auto rounded-xl border border-red-200 bg-red-50 p-3 text-red-800">
+                <p className="font-semibold">Failed Items:</p>
+                {gazettedProvisionResult.failed.map((item) => (
+                  <p key={item.seat_code} className="font-mono text-[11px]">
+                    {item.seat_code}: {item.error}
+                  </p>
+                ))}
+              </div>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setGazettedProvisionResult(null)}
+                className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C]"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

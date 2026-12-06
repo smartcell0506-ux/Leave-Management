@@ -86,7 +86,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setIsUpdatingPassword(true);
     try {
       const supabase = createClient();
-      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      const { error } = await supabase.auth.updateUser({
+        password: newPassword,
+        data: { force_password_change: false },
+      });
       if (error) throw error;
 
       setNewPassword('');
@@ -543,7 +546,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         title={language === 'hi' ? 'अपना पासवर्ड बदलें' : 'Change Your Password'}
         subtitle={
           profile
-            ? `${profile.full_name} (PNO: ${profile.pno_number})`
+            ? profile.pno_number
+              ? `${profile.full_name} (PNO: ${profile.pno_number})`
+              : profile.full_name
             : undefined
         }
         maxWidthClass="max-w-md"

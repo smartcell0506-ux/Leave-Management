@@ -39,13 +39,21 @@ function resolveDeterministicAuthEmail(identifier: string): string | null {
     return `${digitsOnly}@pno.ayodhyapolice.in`;
   }
 
-  // Alphanumeric Office Seat Code (e.g. smartcell, dcrb, igrs, procell, peshi)
+  // Alphanumeric Seat / Office Code (e.g. CO_CITY, ASP_CITY, smartcell)
   const code = clean.toLowerCase().replace(/[^a-z0-9_-]/g, '');
   if (code) {
     return `${code}@office.ayodhyapolice.in`;
   }
 
   return null;
+}
+
+function resolveSeatDomainFallbackEmail(identifier: string): string | null {
+  const clean = identifier.trim();
+  if (!clean) return null;
+  const code = clean.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  if (!code || /^\d+$/.test(code)) return null;
+  return `${code}@seat.ayodhyapolice.in`;
 }
 
 export function LoginForm() {
@@ -187,20 +195,36 @@ export function LoginForm() {
             password,
           });
 
-          if (signInError && authPhone) {
-            const { error: phoneError } = await supabase.auth.signInWithPassword({
-              phone: authPhone.startsWith('+') ? authPhone : `+${authPhone}`,
-              password,
-            });
-            if (phoneError) {
+          if (signInError) {
+            const seatFallbackEmail = resolveSeatDomainFallbackEmail(trimmedIdentifier);
+            let signedInWithFallback = false;
+
+            if (seatFallbackEmail && seatFallbackEmail !== deterministicEmail) {
+              const { error: seatSignInErr } =
+                await supabase.auth.signInWithPassword({
+                  email: seatFallbackEmail,
+                  password,
+                });
+              if (!seatSignInErr) {
+                signedInWithFallback = true;
+              }
+            }
+
+            if (!signedInWithFallback && authPhone) {
+              const { error: phoneError } = await supabase.auth.signInWithPassword({
+                phone: authPhone.startsWith('+') ? authPhone : `+${authPhone}`,
+                password,
+              });
+              if (!phoneError) {
+                signedInWithFallback = true;
+              }
+            }
+
+            if (!signedInWithFallback) {
               setErrorMessage(t.login.invalidCredentials);
               setIsSubmitting(false);
               return;
             }
-          } else if (signInError) {
-            setErrorMessage(t.login.invalidCredentials);
-            setIsSubmitting(false);
-            return;
           }
         } else if (authPhone) {
           const { error: signInError } = await supabase.auth.signInWithPassword({

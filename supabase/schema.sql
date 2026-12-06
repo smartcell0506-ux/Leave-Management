@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS public.leave_rules (
 -- 1.6 User Profiles (Linked 1:1 with auth.users)
 CREATE TABLE IF NOT EXISTS public.profiles (
   id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-  pno_number text NOT NULL UNIQUE,
+  pno_number text UNIQUE,
   full_name text NOT NULL,
   rank_id uuid REFERENCES public.ranks(id) ON DELETE RESTRICT,
   unit_id uuid REFERENCES public.units(id) ON DELETE RESTRICT,
@@ -673,7 +673,7 @@ $$;
 REVOKE ALL ON FUNCTION public.get_login_email_by_pno(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_login_email_by_pno(text) TO anon, authenticated;
 
--- Resolve auth credentials (email/phone) from Mobile Number or PNO during login
+-- Resolve auth credentials (email/phone) from Seat Code, Mobile/CUG Number, or PNO during login
 CREATE OR REPLACE FUNCTION public.get_login_by_identifier(p_identifier text)
 RETURNS TABLE(auth_email text, auth_phone text)
 LANGUAGE plpgsql
@@ -694,18 +694,27 @@ BEGIN
   SELECT u.email::text, u.phone::text
   FROM public.profiles p
   JOIN auth.users u ON u.id = p.id
+  LEFT JOIN public.seats s
+    ON (s.id = p.seat_id OR s.user_id = p.id)
   WHERE p.is_active = true
     AND (
-      upper(trim(p.pno_number)) = upper(v_clean)
+      (p.pno_number IS NOT NULL AND upper(trim(p.pno_number)) = upper(v_clean))
+      OR (s.seat_code IS NOT NULL AND upper(trim(s.seat_code)) = upper(v_clean))
       OR (
         v_mobile_10 IS NOT NULL
         AND (
           right(regexp_replace(coalesce(p.mobile, ''), '[^0-9]', '', 'g'), 10) = v_mobile_10
           OR right(regexp_replace(coalesce(p.cug_number, ''), '[^0-9]', '', 'g'), 10) = v_mobile_10
+          OR right(regexp_replace(coalesce(s.cug_number, ''), '[^0-9]', '', 'g'), 10) = v_mobile_10
+          OR right(regexp_replace(coalesce(s.current_officer_mobile, ''), '[^0-9]', '', 'g'), 10) = v_mobile_10
           OR right(regexp_replace(coalesce(u.phone, ''), '[^0-9]', '', 'g'), 10) = v_mobile_10
         )
       )
     )
+  ORDER BY
+    CASE WHEN s.seat_code IS NOT NULL AND upper(trim(s.seat_code)) = upper(v_clean) AND s.user_id = p.id THEN 0 ELSE 1 END,
+    CASE WHEN s.user_id = p.id THEN 0 ELSE 1 END,
+    p.created_at DESC
   LIMIT 1;
 END;
 $$;

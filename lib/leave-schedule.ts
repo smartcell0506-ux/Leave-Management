@@ -247,7 +247,7 @@ export function normalizeIndianPhone10(raw?: string | null): string | null {
 export function buildWhatsAppPassShareUrl(params: {
   mobile?: string | null;
   applicantName: string;
-  pnoNumber: string;
+  pnoNumber?: string | null;
   leaveType: LeaveType;
   startDate: string;
   endDate: string;
@@ -256,9 +256,10 @@ export function buildWhatsAppPassShareUrl(params: {
   verifyUrl: string;
 }): string {
   const phone10 = normalizeIndianPhone10(params.mobile);
+  const pnoSuffix = params.pnoNumber ? ` (PNO: ${params.pnoNumber})` : '';
   const lines = [
     `*अयोध्या पुलिस — आधिकारिक अवकाश पास (Ayodhya Police Leave Pass)*`,
-    `नाम / Name: ${params.applicantName} (PNO: ${params.pnoNumber})`,
+    `नाम / Name: ${params.applicantName}${pnoSuffix}`,
     `अवकाश / Leave: ${params.leaveType} — ${params.approvedDays} दिन (${formatDisplayDate(params.startDate, 'en')} से ${formatDisplayDate(params.endDate, 'en')})`,
     params.approvedByTitle ? `स्वीकृतकर्ता / Approved By: ${params.approvedByTitle}` : null,
     `ई-सत्यापन लिंक / Verify QR Pass: ${params.verifyUrl}`,

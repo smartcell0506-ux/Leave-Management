@@ -391,7 +391,7 @@ export function UnitForceView() {
       if (!q) return true;
       return (
         member.full_name.toLowerCase().includes(q) ||
-        member.pno_number.toLowerCase().includes(q) ||
+        (member.pno_number ?? '').toLowerCase().includes(q) ||
         (member.mobile ?? '').toLowerCase().includes(q) ||
         (member.cug_number ?? '').toLowerCase().includes(q)
       );

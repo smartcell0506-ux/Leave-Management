@@ -369,10 +369,11 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
       if (unitFilter !== 'ALL' && p.unit_id !== unitFilter) return false;
       if (!q) return true;
       return (
-        p.pno_number.toLowerCase().includes(q) ||
+        (p.pno_number ?? '').toLowerCase().includes(q) ||
         p.full_name.toLowerCase().includes(q) ||
         (p.mobile ?? '').toLowerCase().includes(q) ||
-        (p.cug_number ?? '').toLowerCase().includes(q)
+        (p.cug_number ?? '').toLowerCase().includes(q) ||
+        (p.seat?.seat_code ?? '').toLowerCase().includes(q)
       );
     });
   }, [profiles, searchQuery, unitFilter, roleFilter]);
@@ -396,7 +397,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
 
   function openEditModal(profile: ProfileWithDetails) {
     setEditingProfile(profile);
-    setPnoNumber(profile.pno_number);
+    setPnoNumber(profile.pno_number ?? '');
     setFullName(profile.full_name);
     setMobile(profile.mobile ?? '');
     setRankId(profile.rank_id ?? '');
@@ -411,16 +412,37 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
     setIsModalOpen(true);
   }
 
+  const selectedRankObj = activeRanks.find((r) => r.id === rankId) ?? null;
+  const isGazettedRank = Boolean(
+    selectedRankObj?.is_gazetted ||
+      ['SSP', 'ADDL_SP', 'ADDL. SP', 'ASP', 'CO', 'DYSP', 'DSP'].includes(
+        (selectedRankObj?.code ?? '').trim().toUpperCase()
+      ) ||
+      /^(SSP|ADDL\.?\s*SP|ASP|CO|DY\.?\s*SP|DSP)\b/i.test(
+        (selectedRankObj?.name_en ?? '').trim()
+      )
+  );
+  const isPnoOptional = role === 'AUTHORITY' || isGazettedRank;
+
   async function handleSave(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const trimmedPno = pnoNumber.trim().toUpperCase();
+    const trimmedPnoRaw = pnoNumber.trim().toUpperCase();
+    const normalizedPno = trimmedPnoRaw ? trimmedPnoRaw : null;
     const trimmedName = fullName.trim();
     const mobileDigits = mobile.replace(/\D/g, '');
     const normalizedMobile =
       mobileDigits.length >= 10 ? mobileDigits.slice(-10) : '';
 
-    if (!trimmedPno || !trimmedName) {
-      toast.error('Validation error', 'PNO Number and Full Name are required.');
+    if (!trimmedName) {
+      toast.error('Validation error', 'Full Name is required.');
+      return;
+    }
+
+    if (!isPnoOptional && !normalizedPno) {
+      toast.error(
+        'Validation error',
+        'PNO Number is required for non-gazetted staff.'
+      );
       return;
     }
 
@@ -453,7 +475,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
         const { error } = await supabase
           .from('profiles')
           .update({
-            pno_number: trimmedPno,
+            pno_number: normalizedPno,
             full_name: trimmedName,
             mobile: normalizedMobile || null,
             rank_id: rankId || null,
@@ -475,7 +497,10 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           normalizedMobile || null
         );
 
-        toast.success('Personnel updated', `${trimmedName} (${trimmedPno}) saved.`);
+        toast.success(
+          'Personnel updated',
+          normalizedPno ? `${trimmedName} (${normalizedPno}) saved.` : `${trimmedName} saved.`
+        );
       } else {
         const rawLoginId = email.trim();
         let resolvedAuthEmail = '';
@@ -494,7 +519,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           resolvedCugNumber = cugDigits;
           resolvedAuthEmail = `${cugDigits}@cug.ayodhyapolice.in`;
         } else if (loginIdType === 'PNO') {
-          const pnoSlug = (rawLoginId || trimmedPno)
+          const pnoSlug = (rawLoginId || normalizedPno || '')
             .toLowerCase()
             .replace(/[^a-z0-9_-]/g, '');
           if (!pnoSlug) {
@@ -509,13 +534,16 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
             .replace(/[^a-z0-9_-]/g, '');
           if (!officeSlug) {
             toast.error(
-              'Office Seat Code required',
-              'Enter an alphanumeric code (e.g. smartcell, dcrb, igrs).'
+              'Seat / Office Code required',
+              'Enter a Seat or Office code (e.g. CO_CITY, ASP_CITY, smartcell).'
             );
             setIsSaving(false);
             return;
           }
-          resolvedAuthEmail = `${officeSlug}@office.ayodhyapolice.in`;
+          resolvedAuthEmail =
+            role === 'AUTHORITY'
+              ? `${officeSlug}@seat.ayodhyapolice.in`
+              : `${officeSlug}@office.ayodhyapolice.in`;
         } else {
           const lowerEmail = rawLoginId.toLowerCase();
           if (!lowerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lowerEmail)) {
@@ -544,7 +572,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           body: JSON.stringify({
             email: resolvedAuthEmail,
             password,
-            pno_number: trimmedPno,
+            pno_number: normalizedPno,
             full_name: trimmedName,
             mobile: normalizedMobile || undefined,
             cug_number: resolvedCugNumber,
@@ -1239,7 +1267,13 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                           title="View Personnel Leave Profile"
                           className="rounded px-1 py-0.5 text-left text-[#0F2744] underline-offset-2 hover:bg-slate-100 hover:underline"
                         >
-                          {p.pno_number}
+                          {p.pno_number ? (
+                            p.pno_number
+                          ) : (
+                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">
+                              {p.seat?.seat_code ? `SEAT: ${p.seat.seat_code}` : 'Gazetted (No PNO)'}
+                            </span>
+                          )}
                         </button>
                       </td>
                       <td className="px-4 py-3.5 font-medium text-slate-900">
@@ -1457,7 +1491,9 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
         }
         subtitle={
           editingProfile
-            ? `Updating PNO ${editingProfile.pno_number}`
+            ? editingProfile.pno_number
+              ? `Updating PNO ${editingProfile.pno_number}`
+              : `Updating ${editingProfile.full_name} (Gazetted / No-PNO Officer)`
             : 'Create a verified login account and assign role, unit, and authority seat.'
         }
         maxWidthClass="max-w-xl"
@@ -1505,7 +1541,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
                       }`}
                     >
-                      {opt.label}
+                      {opt.key === 'OFFICE' ? 'Seat / Office Code' : opt.label}
                     </button>
                   ))}
                 </div>
@@ -1519,7 +1555,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                       : loginIdType === 'PNO'
                         ? 'PNO Login ID'
                         : loginIdType === 'OFFICE'
-                          ? 'Office Seat Code'
+                          ? 'Seat / Office Code'
                           : 'Email (Login ID)'}{' '}
                     <span className="text-red-500">*</span>
                   </label>
@@ -1540,7 +1576,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                         : loginIdType === 'PNO'
                           ? 'e.g. 182045678'
                           : loginIdType === 'OFFICE'
-                            ? 'e.g. smartcell, dcrb, igrs'
+                            ? 'e.g. CO_CITY, ASP_CITY, smartcell'
                             : 'e.g. co.city@ayodhyapolice.in'
                     }
                     className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
@@ -1552,7 +1588,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                       : loginIdType === 'PNO'
                         ? `${(email.trim() || pnoNumber.trim() || 'pno').toLowerCase().replace(/[^a-z0-9_-]/g, '')}@pno.ayodhyapolice.in`
                         : loginIdType === 'OFFICE'
-                          ? `${(email.trim() || 'code').toLowerCase().replace(/[^a-z0-9_-]/g, '')}@office.ayodhyapolice.in`
+                          ? `${(email.trim() || 'code').toLowerCase().replace(/[^a-z0-9_-]/g, '')}@${role === 'AUTHORITY' ? 'seat' : 'office'}.ayodhyapolice.in`
                           : email.trim().toLowerCase() || 'name@ayodhyapolice.in'}
                   </p>
                 </div>
@@ -1591,16 +1627,30 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                PNO Number <span className="text-red-500">*</span>
+                PNO Number{' '}
+                {isPnoOptional ? (
+                  <span className="font-normal normal-case text-slate-500">(Optional)</span>
+                ) : (
+                  <span className="text-red-500">*</span>
+                )}
               </label>
               <input
                 type="text"
-                required
+                required={!isPnoOptional}
                 value={pnoNumber}
                 onChange={(e) => setPnoNumber(e.target.value.toUpperCase())}
-                placeholder="e.g. 192340567"
+                placeholder={
+                  isPnoOptional
+                    ? 'Optional for Gazetted Officers'
+                    : 'e.g. 192340567'
+                }
                 className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               />
+              {isPnoOptional && (
+                <p className="mt-1 text-[11px] font-medium text-indigo-700">
+                  Gazetted Officers don&apos;t need a PNO — they log in via Seat Code or 10-digit CUG Number.
+                </p>
+              )}
             </div>
 
             <div>

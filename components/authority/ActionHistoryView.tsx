@@ -259,7 +259,7 @@ export function ActionHistoryView() {
       if (actionFilter !== 'ALL' && row.log.action !== actionFilter) return false;
       if (!q) return true;
       const name = row.applicant?.full_name.toLowerCase() ?? '';
-      const pno = row.applicant?.pno_number.toLowerCase() ?? '';
+      const pno = (row.applicant?.pno_number ?? '').toLowerCase();
       const remarks = (row.log.remarks ?? '').toLowerCase();
       return name.includes(q) || pno.includes(q) || remarks.includes(q);
     });

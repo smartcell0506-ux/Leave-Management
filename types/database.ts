@@ -89,7 +89,7 @@ export interface LeaveRule {
 
 export interface Profile {
   id: string;
-  pno_number: string;
+  pno_number: string | null;
   full_name: string;
   rank_id: string | null;
   unit_id: string | null;
@@ -167,7 +167,7 @@ export interface PublicLeavePass {
   leave_address?: string | null;
   contact_mobile?: string | null;
   applicant_name: string;
-  pno_number: string;
+  pno_number: string | null;
   rank_en: string | null;
   rank_hi: string | null;
   rank_code: string | null;

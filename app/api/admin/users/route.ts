@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 import type { UserRole } from '@/types/database';
 
 interface CreatePersonnelBody {
-  pno_number: string;
+  pno_number?: string | null;
   full_name: string;
   mobile: string;
   email?: string;
@@ -59,7 +59,8 @@ export async function POST(request: Request) {
     }
 
     const body = (await request.json()) as Partial<CreatePersonnelBody>;
-    const pnoNumber = (body.pno_number ?? '').trim().toUpperCase();
+    const trimmedPno = (body.pno_number ?? '').trim().toUpperCase();
+    const pnoNumber = trimmedPno ? trimmedPno : null;
     const fullName = (body.full_name ?? '').trim();
     const mobileDigits = (body.mobile ?? '').replace(/\D/g, '');
     const normalizedMobile =
@@ -67,9 +68,16 @@ export async function POST(request: Request) {
     const password = body.password ?? '';
     const role = body.role;
 
-    if (!pnoNumber || !fullName || !normalizedMobile || !password || !role) {
+    if (!fullName || !normalizedMobile || !password || !role) {
       return NextResponse.json(
-        { error: 'PNO Number, Full Name, 10-digit Mobile, Role, and Password are required.' },
+        { error: 'Full Name, 10-digit Mobile, Role, and Password are required.' },
+        { status: 400 }
+      );
+    }
+
+    if (role !== 'AUTHORITY' && !pnoNumber) {
+      return NextResponse.json(
+        { error: 'PNO Number is required for non-gazetted staff.' },
         { status: 400 }
       );
     }
@@ -85,7 +93,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const cleanSlug = pnoNumber.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const cleanSlug = (pnoNumber ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
     const emailToUse =
       (body.email ?? '').trim() ||
       `${cleanSlug || normalizedMobile}@leave.ayodhyapolice.in`;

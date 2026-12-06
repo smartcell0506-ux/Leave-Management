@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -73,6 +73,17 @@ function dispatchAdminBadgeRefresh() {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('ayodhya:refresh-admin-badges'));
   }
+}
+
+function getSupabaseErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (err && typeof err === 'object' && 'message' in err) {
+    const e = err as { message?: unknown; code?: unknown };
+    const msg = typeof e.message === 'string' ? e.message : '';
+    const code = typeof e.code === 'string' ? ` (${e.code})` : '';
+    return `${msg}${code}`.trim() || 'Unexpected database error.';
+  }
+  return 'Unexpected error.';
 }
 
 async function fetchTransferAndDiscrepancyData(): Promise<{
@@ -173,27 +184,44 @@ export function TransferForceRequestsView() {
   const [isRejecting, setIsRejecting] = useState(false);
 
   const [resolvingReportId, setResolvingReportId] = useState<string | null>(null);
+  const lastLoadErrorRef = useRef<{ key: string; at: number } | null>(null);
+
+  const reportLoadErrorOnce = useCallback(
+    (err: unknown) => {
+      const detail = getSupabaseErrorMessage(err);
+      console.error('[TransferForceRequestsView] Supabase load error:', err);
+      const now = Date.now();
+      const prev = lastLoadErrorRef.current;
+      if (prev && prev.key === detail && now - prev.at < 3000) {
+        return;
+      }
+      lastLoadErrorRef.current = { key: detail, at: now };
+      toast.error(
+        language === 'hi'
+          ? 'अनुरोध लोड करने में त्रुटि'
+          : 'Failed to load transfer & force requests',
+        detail
+      );
+    },
+    [toast, language]
+  );
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
       const res = await fetchTransferAndDiscrepancyData();
+      lastLoadErrorRef.current = null;
       setTransfers(res.transfers);
       setReports(res.reports);
       setProfilesById(res.profilesById);
       setRanksById(res.ranksById);
       setUnitsById(res.unitsById);
     } catch (err) {
-      toast.error(
-        language === 'hi'
-          ? 'अनुरोध लोड करने में त्रुटि'
-          : 'Failed to load transfer & force requests',
-        err instanceof Error ? err.message : undefined
-      );
+      reportLoadErrorOnce(err);
     } finally {
       setIsLoading(false);
     }
-  }, [toast, language]);
+  }, [reportLoadErrorOnce]);
 
   useEffect(() => {
     if (!profile || profile.role !== 'SUPER_ADMIN') return;
@@ -202,6 +230,7 @@ export function TransferForceRequestsView() {
     fetchTransferAndDiscrepancyData()
       .then((res) => {
         if (cancelled) return;
+        lastLoadErrorRef.current = null;
         setTransfers(res.transfers);
         setReports(res.reports);
         setProfilesById(res.profilesById);
@@ -210,12 +239,7 @@ export function TransferForceRequestsView() {
       })
       .catch((err) => {
         if (!cancelled) {
-          toast.error(
-            language === 'hi'
-              ? 'अनुरोध लोड करने में त्रुटि'
-              : 'Failed to load transfer & force requests',
-            err instanceof Error ? err.message : undefined
-          );
+          reportLoadErrorOnce(err);
         }
       })
       .finally(() => {
@@ -225,7 +249,7 @@ export function TransferForceRequestsView() {
     return () => {
       cancelled = true;
     };
-  }, [profile, toast, language]);
+  }, [profile, reportLoadErrorOnce]);
 
   const counts = useMemo(
     () => ({
@@ -304,9 +328,10 @@ export function TransferForceRequestsView() {
       await loadData();
       dispatchAdminBadgeRefresh();
     } catch (err) {
+      console.error('[TransferForceRequestsView] Approve transfer error:', err);
       toast.error(
         language === 'hi' ? 'स्वीकृति विफल' : 'Approval Failed',
-        err instanceof Error ? err.message : 'Unable to approve transfer request.'
+        getSupabaseErrorMessage(err)
       );
     } finally {
       setProcessingTransferId(null);
@@ -345,9 +370,10 @@ export function TransferForceRequestsView() {
       await loadData();
       dispatchAdminBadgeRefresh();
     } catch (err) {
+      console.error('[TransferForceRequestsView] Reject transfer error:', err);
       toast.error(
         language === 'hi' ? 'अस्वीकृति विफल' : 'Rejection Failed',
-        err instanceof Error ? err.message : 'Unable to reject transfer request.'
+        getSupabaseErrorMessage(err)
       );
     } finally {
       setIsRejecting(false);
@@ -379,9 +405,10 @@ export function TransferForceRequestsView() {
       await loadData();
       dispatchAdminBadgeRefresh();
     } catch (err) {
+      console.error('[TransferForceRequestsView] Resolve report error:', err);
       toast.error(
         language === 'hi' ? 'अद्यतन विफल' : 'Update Failed',
-        err instanceof Error ? err.message : 'Unable to mark report resolved.'
+        getSupabaseErrorMessage(err)
       );
     } finally {
       setResolvingReportId(null);

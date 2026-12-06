@@ -319,3 +319,11 @@ CREATE POLICY profiles_select_munshi_transferred ON public.profiles
 
 REVOKE ALL ON FUNCTION public.can_munshi_view_transferred_profile(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.can_munshi_view_transferred_profile(uuid) TO authenticated;
+
+-- 8. Explicit table privileges for authenticated & service_role + schema cache reload
+GRANT SELECT, INSERT, UPDATE ON public.unit_transfer_requests TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.force_discrepancy_reports TO authenticated;
+GRANT ALL PRIVILEGES ON public.unit_transfer_requests TO service_role;
+GRANT ALL PRIVILEGES ON public.force_discrepancy_reports TO service_role;
+
+NOTIFY pgrst, 'reload schema';

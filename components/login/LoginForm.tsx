@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   CheckCircle2,
@@ -17,6 +16,8 @@ import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 import { Modal } from '@/components/ui/Modal';
+import { ROLE_DEFAULT_ROUTES } from '@/lib/navigation';
+import type { UserRole } from '@/types/database';
 
 function resolveDeterministicAuthEmail(identifier: string): string | null {
   const clean = identifier.trim();
@@ -48,7 +49,6 @@ function resolveDeterministicAuthEmail(identifier: string): string | null {
 }
 
 export function LoginForm() {
-  const router = useRouter();
   const { language, t, toggleLanguage } = useLanguage();
 
   const [identifier, setIdentifier] = useState('');
@@ -220,8 +220,25 @@ export function LoginForm() {
         }
       }
 
-      router.replace('/');
-      router.refresh();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      let targetRoute = '/';
+      if (user) {
+        const { data: profileRow } = await supabase
+          .from('profiles')
+          .select('role, is_active')
+          .eq('id', user.id)
+          .maybeSingle();
+
+        const typed = profileRow as { role?: UserRole; is_active?: boolean } | null;
+        if (typed?.is_active && typed.role && ROLE_DEFAULT_ROUTES[typed.role]) {
+          targetRoute = ROLE_DEFAULT_ROUTES[typed.role];
+        }
+      }
+
+      window.location.replace(targetRoute);
     } catch {
       setErrorMessage(t.login.unexpectedError);
       setIsSubmitting(false);

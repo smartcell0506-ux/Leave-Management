@@ -528,7 +528,7 @@ export function ApplyLeaveForm() {
           : `Forwarded to ${seatLabel}.`
       );
 
-      router.push('/applicant/history');
+      router.push('/applicant/dashboard');
       router.refresh();
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : '';

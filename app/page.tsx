@@ -4,6 +4,8 @@ import { ROLE_DEFAULT_ROUTES } from '@/lib/navigation';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { AppShell } from '@/components/layout/AppShell';
 
+export const dynamic = 'force-dynamic';
+
 export default async function HomePage() {
   const { userId, email, profile } = await getServerAuthContext();
 

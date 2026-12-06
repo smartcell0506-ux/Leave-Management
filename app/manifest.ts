@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: 'Ayodhya Leave',
     description:
       'Official Leave Management, GD Desk, and Force Tracking Portal for Ayodhya Police.',
-    start_url: '/login',
+    start_url: '/',
     display: 'standalone',
     background_color: '#F8FAFC',
     theme_color: '#0F2744',

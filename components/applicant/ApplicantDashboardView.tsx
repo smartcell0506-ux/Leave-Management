@@ -18,12 +18,13 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import { ActiveLeaveTrackerCard } from '@/components/applicant/ActiveLeaveTrackerCard';
 import { ApplicantLeaveModals } from '@/components/applicant/ApplicantLeaveModals';
 import {
   cancelApprovedApplication,
   canWithdrawApplication,
   computeAnnualQuotaMetrics,
-  fetchApplicantDashboardData,
+  fetchApplicantHistoryData,
   getApplicantSeatLabel,
   type SeatSummary,
   STATUS_BADGE_STYLES,
@@ -85,7 +86,7 @@ export function ApplicantDashboardView() {
     if (!profileId) return;
     let cancelled = false;
 
-    fetchApplicantDashboardData(profileId, profileRankId)
+    fetchApplicantHistoryData(profileId, profileRankId)
       .then((res) => {
         if (cancelled) return;
         setApplications(res.applications);
@@ -120,6 +121,14 @@ export function ApplicantDashboardView() {
 
   const recentApplications = useMemo(
     () => applications.slice(0, 15),
+    [applications]
+  );
+
+  const activeApplication = useMemo(
+    () =>
+      applications.find((a) =>
+        ['PENDING', 'APPROVED', 'DEPARTED', 'OVERSTAY'].includes(a.status)
+      ) ?? null,
     [applications]
   );
 
@@ -305,6 +314,25 @@ export function ApplicantDashboardView() {
           </span>
         </Link>
       </header>
+
+      {/* Active Leave Live Tracker Card */}
+      {!isLoading && activeApplication && (
+        <ActiveLeaveTrackerCard
+          application={activeApplication}
+          logs={logsByApp[activeApplication.id] ?? []}
+          seatsById={seatsById}
+          routing={routingByUnitId[activeApplication.unit_id] ?? null}
+          rules={rules}
+          nowMs={nowMs}
+          language={language}
+          onOpenPass={(id) => setPassAppId(id)}
+          onRequestWithdraw={(app) => setWithdrawTarget(app)}
+          onRequestCancel={(app) => {
+            setCancelTarget(app);
+            setCancelReason('');
+          }}
+        />
+      )}
 
       {/* User Details & Leave Quota Strip */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
@@ -556,7 +584,9 @@ export function ApplicantDashboardView() {
                             >
                               <Eye className="h-3.5 w-3.5" />
                               <span>
-                                {language === 'hi' ? 'प्रगति देखें' : 'View Journey'}
+                                {language === 'hi'
+                                  ? 'ट्रैक / विवरण'
+                                  : 'Track / Details'}
                               </span>
                             </button>
 
@@ -640,6 +670,7 @@ export function ApplicantDashboardView() {
         seatsById={seatsById}
         routingByUnitId={routingByUnitId}
         logsByApp={logsByApp}
+        rules={rules}
         trackingApp={trackingApp}
         onCloseTracking={() => setTrackingApp(null)}
         withdrawTarget={withdrawTarget}

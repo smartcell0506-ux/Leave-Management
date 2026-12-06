@@ -1,0 +1,395 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  PlaneTakeoff,
+  Printer,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
+import { AttachmentViewButton } from '@/components/ui/AttachmentViewButton';
+import {
+  ApprovalLogsTimeline,
+  LeaveLiveStepper,
+} from '@/components/applicant/LeaveLiveStepper';
+import {
+  buildLiveProgressSteps,
+  canWithdrawApplication,
+  formatPendingSinceLabel,
+  getApplicantSeatLabel,
+  type SeatSummary,
+} from '@/components/applicant/applicant-leave-utils';
+import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
+import type { Language } from '@/lib/i18n/translations';
+import type {
+  ApprovalLog,
+  LeaveApplication,
+  LeaveRule,
+  RoutingMatrix,
+} from '@/types/database';
+
+interface ActiveLeaveTrackerCardProps {
+  application: LeaveApplication;
+  logs: ApprovalLog[];
+  seatsById: Record<string, SeatSummary>;
+  routing?: RoutingMatrix | null;
+  rules: LeaveRule[];
+  nowMs: number;
+  language: Language;
+  onOpenPass: (applicationId: string) => void;
+  onRequestWithdraw: (application: LeaveApplication) => void;
+  onRequestCancel: (application: LeaveApplication) => void;
+}
+
+const LIVE_STATUS_LABELS: Record<
+  'PENDING' | 'APPROVED' | 'DEPARTED' | 'OVERSTAY',
+  {
+    en: string;
+    hi: string;
+    pillClass: string;
+    cardBorderClass: string;
+  }
+> = {
+  PENDING: {
+    en: 'Pending',
+    hi: 'विचाराधीन (Pending)',
+    pillClass: 'border-amber-300 bg-amber-50 text-amber-800',
+    cardBorderClass: 'border-amber-300',
+  },
+  APPROVED: {
+    en: 'Approved',
+    hi: 'स्वीकृत (Approved)',
+    pillClass: 'border-emerald-300 bg-emerald-50 text-emerald-700',
+    cardBorderClass: 'border-emerald-300',
+  },
+  DEPARTED: {
+    en: 'On Leave',
+    hi: 'अवकाश पर (On Leave)',
+    pillClass: 'border-sky-300 bg-sky-50 text-sky-700',
+    cardBorderClass: 'border-sky-300',
+  },
+  OVERSTAY: {
+    en: 'Overstay',
+    hi: 'ओवरस्टे (Overstay)',
+    pillClass: 'border-rose-400 bg-rose-50 text-rose-800',
+    cardBorderClass: 'border-rose-400',
+  },
+};
+
+export function ActiveLeaveTrackerCard({
+  application,
+  logs,
+  seatsById,
+  routing,
+  rules,
+  nowMs,
+  language,
+  onOpenPass,
+  onRequestWithdraw,
+  onRequestCancel,
+}: ActiveLeaveTrackerCardProps) {
+  const [isTimelineExpanded, setIsTimelineExpanded] = useState(false);
+
+  const steps = useMemo(
+    () =>
+      buildLiveProgressSteps({
+        app: application,
+        routing,
+        logs,
+        seatsById,
+        rules,
+        language,
+      }),
+    [application, routing, logs, seatsById, rules, language]
+  );
+
+  const statusMeta =
+    LIVE_STATUS_LABELS[
+      application.status as 'PENDING' | 'APPROVED' | 'DEPARTED' | 'OVERSTAY'
+    ] ?? LIVE_STATUS_LABELS.PENDING;
+
+  const daysCount = application.current_recommended_days || application.applied_days;
+  const seatTitle = getApplicantSeatLabel(
+    seatsById,
+    application.current_seat_id,
+    language
+  );
+  const pendingSince = formatPendingSinceLabel(
+    application.stage_received_at,
+    nowMs,
+    language
+  );
+  const returnDeadlineLabel = application.return_deadline_at
+    ? formatTimestampIst(application.return_deadline_at, language)
+    : formatDisplayDate(application.end_date, language);
+
+  const canPrintPass = ['APPROVED', 'DEPARTED', 'OVERSTAY'].includes(
+    application.status
+  );
+  const withdrawable = canWithdrawApplication(application, {
+    [application.id]: logs,
+  });
+  const cancellableApproved =
+    application.status === 'APPROVED' && !application.departed_at;
+  const showCancelButton =
+    application.status === 'PENDING' || application.status === 'APPROVED';
+
+  return (
+    <section
+      aria-label={
+        language === 'hi'
+          ? 'सक्रिय अवकाश लाइव स्थिति ट्रैकर'
+          : 'Active Leave Live Status Tracker'
+      }
+      className={`rounded-2xl border-2 bg-white p-5 shadow-sm sm:p-6 ${statusMeta.cardBorderClass}`}
+    >
+      {/* Card Header */}
+      <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="inline-flex items-center rounded-lg border border-[#0F2744]/20 bg-[#0F2744]/5 px-2.5 py-1 text-xs font-bold text-[#0F2744]">
+            {application.leave_type} · {daysCount}{' '}
+            {language === 'hi' ? 'दिन' : daysCount === 1 ? 'Day' : 'Days'}
+          </span>
+
+          <span className="text-sm font-semibold text-slate-900">
+            {formatDisplayDate(application.start_date, language)}
+            <span className="mx-1.5 text-slate-400">–</span>
+            {formatDisplayDate(application.end_date, language)}
+          </span>
+
+          <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
+            #{application.id.slice(0, 8).toUpperCase()}
+          </span>
+        </div>
+
+        <span
+          className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${statusMeta.pillClass}`}
+        >
+          <span className="h-2 w-2 rounded-full bg-current" />
+          <span>{language === 'hi' ? statusMeta.hi : statusMeta.en}</span>
+        </span>
+      </div>
+
+      {/* Live "Currently At" Banner */}
+      <div className="mt-4">
+        {application.status === 'PENDING' && (
+          <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs font-medium text-amber-950 sm:items-center">
+            <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 sm:mt-0" />
+            <span>
+              {language === 'hi'
+                ? `वर्तमान स्थिति: ${seatTitle} के पास विचाराधीन · ${pendingSince} से`
+                : `Currently At: Pending with ${seatTitle} · For ${pendingSince}`}
+            </span>
+          </div>
+        )}
+
+        {application.status === 'APPROVED' && (
+          <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 text-xs font-medium text-emerald-950 sm:items-center">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 sm:mt-0" />
+            <span>
+              {language === 'hi'
+                ? 'स्वीकृत — रवानगी के लिए मुंशी जीडी डेस्क पर संपर्क करें'
+                : 'Approved — Visit your Unit Munshi GD Desk for Ravanagi (Departure)'}
+            </span>
+          </div>
+        )}
+
+        {application.status === 'DEPARTED' && (
+          <div className="flex items-start gap-2.5 rounded-xl border border-sky-200 bg-sky-50/90 px-4 py-3 text-xs font-medium text-sky-950 sm:items-center">
+            <PlaneTakeoff className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 sm:mt-0" />
+            <span>
+              {language === 'hi'
+                ? `अवकाश पर (रवानगी दर्ज) — आमद की अंतिम समय-सीमा: ${returnDeadlineLabel}`
+                : `On Leave (Departed) — Return Deadline: ${returnDeadlineLabel}`}
+            </span>
+          </div>
+        )}
+
+        {application.status === 'OVERSTAY' && (
+          <div className="flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-900 sm:items-center">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 sm:mt-0" />
+            <span>
+              {language === 'hi'
+                ? `ओवरस्टे अलर्ट — आमद समय-सीमा (${returnDeadlineLabel}) पार हो चुकी है। तुरंत मुंशी जीडी डेस्क पर आमद दर्ज कराएं।`
+                : `Overstay Alert — Past Return Deadline (${returnDeadlineLabel}). Report to Munshi GD Desk immediately.`}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Horizontal (Desktop) / Vertical (Mobile) Step-by-Step Progress Bar */}
+      <div className="mt-5 rounded-xl border border-slate-100 bg-slate-50/60 p-4 sm:p-5">
+        <LeaveLiveStepper steps={steps} />
+      </div>
+
+      {/* Action Buttons */}
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setIsTimelineExpanded((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+          >
+            {isTimelineExpanded ? (
+              <ChevronUp className="h-4 w-4 text-slate-500" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-slate-500" />
+            )}
+            <span>
+              {language === 'hi'
+                ? isTimelineExpanded
+                  ? 'विवरण छुपाएं'
+                  : 'पूरा टाइमलाइन विवरण देखें'
+                : isTimelineExpanded
+                  ? 'Hide Timeline'
+                  : 'View Full Timeline'}
+            </span>
+            {logs.length > 0 && (
+              <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                {logs.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={!canPrintPass}
+            title={
+              !canPrintPass
+                ? language === 'hi'
+                  ? 'स्वीकृति के बाद अवकाश पास सक्रिय होगा'
+                  : 'Leave Pass activates once approved'
+                : undefined
+            }
+            onClick={() => canPrintPass && onOpenPass(application.id)}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+              canPrintPass
+                ? 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                : 'cursor-not-allowed border border-slate-200 bg-slate-50 text-slate-400'
+            }`}
+          >
+            <Printer className="h-4 w-4" />
+            <span>
+              {language === 'hi'
+                ? 'अवकाश पास प्रिंट / डाउनलोड (QR PDF)'
+                : 'Print / Download Leave Pass (QR PDF)'}
+            </span>
+          </button>
+        </div>
+
+        {showCancelButton && (
+          <div>
+            {withdrawable ? (
+              <button
+                type="button"
+                onClick={() => onRequestWithdraw(application)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 py-2 text-xs font-semibold text-red-600 transition-colors hover:bg-red-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>
+                  {language === 'hi' ? 'अवकाश रद्द करें' : 'Cancel Leave'}
+                </span>
+              </button>
+            ) : cancellableApproved ? (
+              <button
+                type="button"
+                onClick={() => onRequestCancel(application)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100"
+              >
+                <XCircle className="h-3.5 w-3.5" />
+                <span>
+                  {language === 'hi' ? 'अवकाश निरस्त करें' : 'Cancel Leave'}
+                </span>
+              </button>
+            ) : (
+              <span
+                title={
+                  language === 'hi'
+                    ? 'अधिकारी द्वारा कार्यवाही दर्ज होने के बाद लंबित आवेदन वापस नहीं लिया जा सकता।'
+                    : 'Cannot withdraw once an authority has logged an action.'
+                }
+                className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-medium text-slate-400"
+              >
+                <XCircle className="h-3.5 w-3.5" />
+                <span>
+                  {language === 'hi'
+                    ? 'समीक्षा में (निरस्त लॉक)'
+                    : 'Cancel Locked (In Review)'}
+                </span>
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Expandable Full Timeline Panel */}
+      {isTimelineExpanded && (
+        <div className="mt-5 space-y-4 border-t border-slate-100 pt-4">
+          {(application.departure_eligible_at ||
+            application.return_deadline_at ||
+            application.attachment_path) && (
+            <div className="grid gap-3 sm:grid-cols-3">
+              {application.departure_eligible_at && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs">
+                  <p className="font-semibold text-slate-500">
+                    {language === 'hi'
+                      ? 'रवानगी पात्रता (IST)'
+                      : 'Departure Eligible (IST)'}
+                  </p>
+                  <p className="mt-0.5 font-medium text-emerald-700">
+                    {formatTimestampIst(application.departure_eligible_at, language)}
+                  </p>
+                </div>
+              )}
+
+              {application.return_deadline_at && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs">
+                  <p className="font-semibold text-slate-500">
+                    {language === 'hi'
+                      ? 'आमद समय-सीमा (IST)'
+                      : 'Return Deadline (IST)'}
+                  </p>
+                  <p className="mt-0.5 font-medium text-amber-700">
+                    {formatTimestampIst(application.return_deadline_at, language)}
+                  </p>
+                </div>
+              )}
+
+              {application.attachment_path && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/50 px-3.5 py-2.5 text-xs">
+                  <span className="truncate font-medium text-indigo-900">
+                    {application.attachment_name || 'Document'}
+                  </span>
+                  <AttachmentViewButton
+                    attachmentPath={application.attachment_path}
+                    attachmentName={application.attachment_name}
+                    compact
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          <div>
+            <h3 className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+              {language === 'hi'
+                ? 'अधिकारी कार्यवाही एवं टिप्पणी लॉग (IST)'
+                : 'Approval & Officer Action Timeline (IST)'}
+            </h3>
+            <ApprovalLogsTimeline
+              application={application}
+              logs={logs}
+              seatsById={seatsById}
+              language={language}
+            />
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/client';
+import { formatTimestampIst } from '@/lib/leave-schedule';
 import type { Language } from '@/lib/i18n/translations';
 import type {
   ApplicationStatus,
@@ -39,29 +40,46 @@ export const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   RECALL: 'border-rose-200 bg-rose-50 text-rose-700',
 };
 
-export async function fetchApplicantHistoryData(applicantId: string): Promise<{
+export async function fetchApplicantHistoryData(
+  applicantId: string,
+  rankId?: string | null
+): Promise<{
   applications: LeaveApplication[];
   logsByApp: Record<string, ApprovalLog[]>;
   seatsById: Record<string, SeatSummary>;
   routingByUnitId: Record<string, RoutingMatrix>;
+  rules: LeaveRule[];
 }> {
   const supabase = createClient();
 
-  const { data: appsData, error: appsError } = await supabase
-    .from('leave_applications')
-    .select('*')
-    .eq('applicant_id', applicantId)
-    .order('created_at', { ascending: false });
+  const [appsRes, rulesRes] = await Promise.all([
+    supabase
+      .from('leave_applications')
+      .select('*')
+      .eq('applicant_id', applicantId)
+      .order('created_at', { ascending: false }),
+    rankId
+      ? supabase
+          .from('leave_rules')
+          .select('*')
+          .eq('rank_id', rankId)
+          .eq('is_active', true)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
 
-  if (appsError) throw appsError;
+  if (appsRes.error) throw appsRes.error;
+  if (rulesRes.error) throw rulesRes.error;
 
-  const applications = (appsData ?? []) as LeaveApplication[];
+  const applications = (appsRes.data ?? []) as LeaveApplication[];
+  const rules = (rulesRes.data ?? []) as LeaveRule[];
+
   if (applications.length === 0) {
     return {
       applications: [],
       logsByApp: {},
       seatsById: {},
       routingByUnitId: {},
+      rules,
     };
   }
 
@@ -102,38 +120,7 @@ export async function fetchApplicantHistoryData(applicantId: string): Promise<{
     routingByUnitId[row.unit_id] = row;
   });
 
-  return { applications, logsByApp, seatsById, routingByUnitId };
-}
-
-export async function fetchApplicantDashboardData(
-  applicantId: string,
-  rankId: string | null
-): Promise<{
-  applications: LeaveApplication[];
-  logsByApp: Record<string, ApprovalLog[]>;
-  seatsById: Record<string, SeatSummary>;
-  routingByUnitId: Record<string, RoutingMatrix>;
-  rules: LeaveRule[];
-}> {
-  const supabase = createClient();
-
-  const [historyData, rulesRes] = await Promise.all([
-    fetchApplicantHistoryData(applicantId),
-    rankId
-      ? supabase
-          .from('leave_rules')
-          .select('*')
-          .eq('rank_id', rankId)
-          .eq('is_active', true)
-      : Promise.resolve({ data: [], error: null }),
-  ]);
-
-  if (rulesRes.error) throw rulesRes.error;
-
-  return {
-    ...historyData,
-    rules: (rulesRes.data ?? []) as LeaveRule[],
-  };
+  return { applications, logsByApp, seatsById, routingByUnitId, rules };
 }
 
 export function getApplicantSeatLabel(
@@ -288,4 +275,287 @@ export async function cancelApprovedApplication(
     ...fallbackTarget,
     status: 'CANCELLED',
   }) as LeaveApplication;
+}
+
+export type LiveStepStatus =
+  | 'completed'
+  | 'current'
+  | 'rejected'
+  | 'warning'
+  | 'pending'
+  | 'skipped';
+
+export interface LiveProgressStep {
+  key: string;
+  label: string;
+  sublabel: string;
+  status: LiveStepStatus;
+  badgeText?: string;
+}
+
+export function formatPendingSinceLabel(
+  receivedIso: string,
+  nowMs: number,
+  language: Language
+): string {
+  const receivedMs = new Date(receivedIso).getTime();
+  if (Number.isNaN(receivedMs)) {
+    return language === 'hi' ? '0 मिनट' : '0m';
+  }
+  const diffMs = Math.max(0, nowMs - receivedMs);
+  const totalMinutes = Math.floor(diffMs / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+
+  if (language === 'hi') {
+    if (hours === 0) return `${minutes} मिनट`;
+    if (minutes === 0) return `${hours} घंटे`;
+    return `${hours} घंटे ${minutes} मि`;
+  }
+  if (hours === 0) return `${minutes}m`;
+  return `${hours}h ${minutes}m`;
+}
+
+function getStageLimitForRule(rule: LeaveRule, stage: AuthorityLevel): number {
+  switch (stage) {
+    case 1:
+      return rule.level_1_max_days;
+    case 2:
+      return rule.level_2_max_days;
+    case 3:
+      return rule.level_3_max_days;
+    case 4:
+      return rule.level_4_max_days;
+  }
+}
+
+function formatStageStepLabel(
+  stage: AuthorityLevel,
+  seat: SeatSummary | undefined,
+  language: Language
+): string {
+  if (stage === 1) {
+    const short =
+      seat?.seat_code?.startsWith('SHO_')
+        ? 'SHO'
+        : language === 'hi'
+          ? seat?.title_hi || 'प्रभारी'
+          : seat?.title_en || 'Incharge';
+    return language === 'hi' ? `स्तर 1 (${short})` : `Level 1 (${short})`;
+  }
+  if (stage === 2) {
+    return language === 'hi' ? 'स्तर 2 (CO)' : 'Level 2 (CO)';
+  }
+  if (stage === 3) {
+    return language === 'hi' ? 'स्तर 3 (Addl. SP)' : 'Level 3 (Addl. SP)';
+  }
+  return language === 'hi' ? 'स्तर 4 (SSP)' : 'Level 4 (SSP)';
+}
+
+export function buildLiveProgressSteps(params: {
+  app: LeaveApplication;
+  routing?: RoutingMatrix | null;
+  logs: ApprovalLog[];
+  seatsById: Record<string, SeatSummary>;
+  rules: LeaveRule[];
+  language: Language;
+}): LiveProgressStep[] {
+  const { app, routing, logs, seatsById, rules, language } = params;
+
+  const steps: LiveProgressStep[] = [
+    {
+      key: 'applied',
+      label:
+        language === 'hi'
+          ? 'आवेदन दर्ज (Applied)'
+          : 'Applied (आवेदन दर्ज)',
+      sublabel: formatTimestampIst(app.created_at, language),
+      status: 'completed',
+    },
+  ];
+
+  const configuredCandidates: { stage: AuthorityLevel; seatId: string }[] = [];
+  if (routing) {
+    const raw: { stage: AuthorityLevel; seatId: string | null }[] = [
+      { stage: 1, seatId: routing.level_1_seat_id },
+      { stage: 2, seatId: routing.level_2_seat_id },
+      { stage: 3, seatId: routing.level_3_seat_id },
+      { stage: 4, seatId: routing.level_4_seat_id },
+    ];
+    for (const item of raw) {
+      if (item.seatId) {
+        configuredCandidates.push({ stage: item.stage, seatId: item.seatId });
+      }
+    }
+  } else if (app.current_seat_id) {
+    configuredCandidates.push({
+      stage: app.current_stage,
+      seatId: app.current_seat_id,
+    });
+  }
+
+  // Determine entry stage (dual-mode authority skips lower stages) & end stage
+  const seatIdToStage = new Map<string, AuthorityLevel>();
+  configuredCandidates.forEach((c) => seatIdToStage.set(c.seatId, c.stage));
+
+  const touchedStages: AuthorityLevel[] = [app.current_stage];
+  for (const log of logs) {
+    if (log.actor_seat_id) {
+      const stage = seatIdToStage.get(log.actor_seat_id);
+      if (stage) touchedStages.push(stage);
+    }
+  }
+
+  const minStage: AuthorityLevel = Math.min(...touchedStages) as AuthorityLevel;
+  const maxTouchedStage: AuthorityLevel = Math.max(
+    ...touchedStages
+  ) as AuthorityLevel;
+
+  let maxVisibleStage: AuthorityLevel = maxTouchedStage;
+
+  if (app.status === 'PENDING') {
+    const daysNeeded = app.current_recommended_days || app.applied_days;
+    const rule = rules.find((r) => r.leave_type === app.leave_type) ?? null;
+
+    if (rule) {
+      const sanctionStageCandidate = configuredCandidates.find(
+        (c) =>
+          c.stage >= app.current_stage &&
+          getStageLimitForRule(rule, c.stage) >= daysNeeded
+      );
+      if (sanctionStageCandidate) {
+        maxVisibleStage = Math.max(
+          maxTouchedStage,
+          sanctionStageCandidate.stage
+        ) as AuthorityLevel;
+      } else if (configuredCandidates.length > 0) {
+        maxVisibleStage =
+          configuredCandidates[configuredCandidates.length - 1].stage;
+      }
+    } else if (configuredCandidates.length > 0) {
+      maxVisibleStage =
+        configuredCandidates[configuredCandidates.length - 1].stage;
+    }
+  }
+
+  const relevantCandidates = configuredCandidates.filter(
+    (c) => c.stage >= minStage && c.stage <= maxVisibleStage
+  );
+
+  for (const candidate of relevantCandidates) {
+    const seat = seatsById[candidate.seatId];
+    const matchingLog = [...logs]
+      .reverse()
+      .find((l) => l.actor_seat_id === candidate.seatId);
+
+    const isCurrent =
+      app.status === 'PENDING' && app.current_seat_id === candidate.seatId;
+    const isRejectedHere =
+      app.status === 'REJECTED' &&
+      (matchingLog?.action === 'REJECT' ||
+        app.current_seat_id === candidate.seatId);
+
+    let status: LiveStepStatus = 'pending';
+    let sublabel = seat
+      ? language === 'hi'
+        ? seat.title_hi
+        : seat.title_en
+      : `Level ${candidate.stage}`;
+    let badgeText: string | undefined;
+
+    if (isRejectedHere) {
+      status = 'rejected';
+      sublabel = matchingLog
+        ? `${matchingLog.actor_name} · ${formatTimestampIst(matchingLog.created_at, language)}`
+        : language === 'hi'
+          ? 'अस्वीकृत'
+          : 'Rejected';
+    } else if (isCurrent) {
+      status = 'current';
+      sublabel =
+        language === 'hi'
+          ? `${seat?.title_hi ?? 'अधिकारी'} के पास विचाराधीन`
+          : `With ${seat?.title_en ?? 'Authority'}`;
+    } else if (matchingLog) {
+      status = 'completed';
+      if (matchingLog.action === 'NOT_RECOMMEND') {
+        badgeText = language === 'hi' ? 'असंस्तुत / अग्रेषित' : 'Not Rec.';
+      } else if (matchingLog.action === 'RECOMMEND') {
+        badgeText = `${matchingLog.days_recommended ?? app.current_recommended_days}d Rec.`;
+      } else if (matchingLog.action === 'APPROVE') {
+        badgeText = `${matchingLog.days_recommended ?? app.current_recommended_days}d Approved`;
+      }
+      sublabel = `${matchingLog.actor_name} · ${formatTimestampIst(matchingLog.created_at, language)}`;
+    } else if (
+      (app.status !== 'PENDING' &&
+        app.status !== 'REJECTED' &&
+        candidate.stage <= app.current_stage) ||
+      (app.status === 'PENDING' && candidate.stage < app.current_stage)
+    ) {
+      status = 'completed';
+      sublabel =
+        language === 'hi' ? 'अग्रेषित / पूर्ण' : 'Forwarded / Completed';
+    }
+
+    steps.push({
+      key: `stage-${candidate.stage}-${candidate.seatId}`,
+      label: formatStageStepLabel(candidate.stage, seat, language),
+      sublabel,
+      status,
+      badgeText,
+    });
+  }
+
+  // Final Step: GD Ravanagi / Return (Munshi)
+  let gdStatus: LiveStepStatus = 'pending';
+  let gdSublabel =
+    language === 'hi' ? 'स्वीकृति के बाद जीडी प्रविष्टि' : 'After approval at Unit GD';
+
+  if (app.status === 'DEPARTED') {
+    gdStatus = 'completed';
+    gdSublabel = app.departed_at
+      ? `${language === 'hi' ? 'रवानगी' : 'Departed'}: ${formatTimestampIst(app.departed_at, language)}`
+      : language === 'hi'
+        ? 'रवानगी दर्ज'
+        : 'Departed';
+  } else if (app.status === 'RETURNED') {
+    gdStatus = 'completed';
+    gdSublabel = app.returned_at
+      ? `${language === 'hi' ? 'आमद पूर्ण' : 'Returned'}: ${formatTimestampIst(app.returned_at, language)}`
+      : language === 'hi'
+        ? 'आमद दर्ज'
+        : 'Returned';
+  } else if (app.status === 'OVERSTAY') {
+    gdStatus = 'warning';
+    gdSublabel =
+      language === 'hi'
+        ? 'आमद समय-सीमा पार — तुरंत रिपोर्ट करें'
+        : 'Overstay — report to Munshi immediately';
+  } else if (app.status === 'APPROVED') {
+    gdStatus = 'current';
+    gdSublabel =
+      language === 'hi'
+        ? 'मुंशी जीडी डेस्क पर रवानगी हेतु तैयार'
+        : 'Ready at Munshi GD Desk';
+  } else if (
+    app.status === 'REJECTED' ||
+    app.status === 'CANCELLED' ||
+    app.status === 'EXPIRED'
+  ) {
+    gdStatus = 'skipped';
+    gdSublabel =
+      language === 'hi' ? 'आवेदन बंद / लागू नहीं' : 'Not applicable';
+  }
+
+  steps.push({
+    key: 'gd-munshi',
+    label:
+      language === 'hi'
+        ? 'GD रवानगी / आमद (मुंशी)'
+        : 'GD Ravanagi / Return (Munshi)',
+    sublabel: gdSublabel,
+    status: gdStatus,
+  });
+
+  return steps;
 }

@@ -32,6 +32,7 @@ import {
 import type {
   ApprovalLog,
   LeaveApplication,
+  LeaveRule,
   RoutingMatrix,
 } from '@/types/database';
 
@@ -44,6 +45,7 @@ export function LeaveHistoryView() {
   const [logsByApp, setLogsByApp] = useState<Record<string, ApprovalLog[]>>({});
   const [seatsById, setSeatsById] = useState<Record<string, SeatSummary>>({});
   const [routingByUnitId, setRoutingByUnitId] = useState<Record<string, RoutingMatrix>>({});
+  const [rules, setRules] = useState<LeaveRule[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -56,6 +58,7 @@ export function LeaveHistoryView() {
   const [passAppId, setPassAppId] = useState<string | null>(null);
   const languageRef = useRef(language);
   const profileId = profile?.id ?? null;
+  const profileRankId = profile?.rank_id ?? null;
 
   useEffect(() => {
     languageRef.current = language;
@@ -72,13 +75,14 @@ export function LeaveHistoryView() {
     if (!profileId) return;
     let cancelled = false;
 
-    fetchApplicantHistoryData(profileId)
+    fetchApplicantHistoryData(profileId, profileRankId)
       .then((res) => {
         if (cancelled) return;
         setApplications(res.applications);
         setLogsByApp(res.logsByApp);
         setSeatsById(res.seatsById);
         setRoutingByUnitId(res.routingByUnitId);
+        setRules(res.rules);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -97,7 +101,7 @@ export function LeaveHistoryView() {
     return () => {
       cancelled = true;
     };
-  }, [profileId, toast]);
+  }, [profileId, profileRankId, toast]);
 
   const summary = useMemo(() => {
     const total = applications.length;
@@ -369,7 +373,9 @@ export function LeaveHistoryView() {
                           >
                             <Eye className="h-3.5 w-3.5" />
                             <span>
-                              {language === 'hi' ? 'फ़ाइल ट्रैक करें' : 'Track File'}
+                              {language === 'hi'
+                                ? 'ट्रैक / विवरण'
+                                : 'Track / Details'}
                             </span>
                           </button>
 
@@ -435,6 +441,7 @@ export function LeaveHistoryView() {
         seatsById={seatsById}
         routingByUnitId={routingByUnitId}
         logsByApp={logsByApp}
+        rules={rules}
         trackingApp={trackingApp}
         onCloseTracking={() => setTrackingApp(null)}
         withdrawTarget={withdrawTarget}

@@ -1,25 +1,38 @@
 'use client';
 
-import React, { useMemo } from 'react';
-import { AlertCircle, CheckCircle2, Clock, Loader2, XCircle } from 'lucide-react';
+import React, { useEffect, useMemo } from 'react';
+import {
+  AlertCircle,
+  Clock,
+  Loader2,
+  X,
+} from 'lucide-react';
 import { AttachmentViewButton } from '@/components/ui/AttachmentViewButton';
 import { Modal } from '@/components/ui/Modal';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import {
-  formatDisplayDate,
-  formatTimestampIst,
-  getPendingDuration,
-  LEAVE_TYPE_NAMES,
-} from '@/lib/leave-schedule';
-import type { Language } from '@/lib/i18n/translations';
-import type { ApprovalLog, LeaveApplication, RoutingMatrix } from '@/types/database';
+  ApprovalLogsTimeline,
+  LeaveLiveStepper,
+} from '@/components/applicant/LeaveLiveStepper';
 import {
-  ACTION_BADGE_STYLES,
-  buildApplicantTrackingSteps,
+  buildLiveProgressSteps,
+  formatPendingSinceLabel,
   getApplicantSeatLabel,
   type SeatSummary,
   STATUS_BADGE_STYLES,
 } from '@/components/applicant/applicant-leave-utils';
+import {
+  formatDisplayDate,
+  formatTimestampIst,
+  LEAVE_TYPE_NAMES,
+} from '@/lib/leave-schedule';
+import type { Language } from '@/lib/i18n/translations';
+import type {
+  ApprovalLog,
+  LeaveApplication,
+  LeaveRule,
+  RoutingMatrix,
+} from '@/types/database';
 
 interface ApplicantLeaveModalsProps {
   language: Language;
@@ -27,6 +40,7 @@ interface ApplicantLeaveModalsProps {
   seatsById: Record<string, SeatSummary>;
   routingByUnitId: Record<string, RoutingMatrix>;
   logsByApp: Record<string, ApprovalLog[]>;
+  rules?: LeaveRule[];
   trackingApp: LeaveApplication | null;
   onCloseTracking: () => void;
   withdrawTarget: LeaveApplication | null;
@@ -49,6 +63,7 @@ export function ApplicantLeaveModals({
   seatsById,
   routingByUnitId,
   logsByApp,
+  rules = [],
   trackingApp,
   onCloseTracking,
   withdrawTarget,
@@ -64,321 +79,251 @@ export function ApplicantLeaveModals({
   passAppId,
   onClosePass,
 }: ApplicantLeaveModalsProps) {
-  const trackingSteps = useMemo(
-    () =>
-      buildApplicantTrackingSteps(
-        trackingApp,
-        routingByUnitId,
-        logsByApp,
-        seatsById
-      ),
-    [trackingApp, routingByUnitId, logsByApp, seatsById]
-  );
+  useEffect(() => {
+    if (!trackingApp) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') onCloseTracking();
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [trackingApp, onCloseTracking]);
+
+  const progressSteps = useMemo(() => {
+    if (!trackingApp) return [];
+    return buildLiveProgressSteps({
+      app: trackingApp,
+      routing: routingByUnitId[trackingApp.unit_id] ?? null,
+      logs: logsByApp[trackingApp.id] ?? [],
+      seatsById,
+      rules,
+      language,
+    });
+  }, [trackingApp, routingByUnitId, logsByApp, seatsById, rules, language]);
 
   return (
     <>
-      {/* Track File / View Journey Modal */}
-      <Modal
-        open={Boolean(trackingApp)}
-        onClose={onCloseTracking}
-        title={
-          trackingApp
-            ? `${language === 'hi' ? 'फ़ाइल ट्रैकिंग' : 'Track Application'} #${trackingApp.id
-                .slice(0, 8)
-                .toUpperCase()}`
-            : ''
-        }
-        subtitle={
-          trackingApp
-            ? `${LEAVE_TYPE_NAMES[trackingApp.leave_type][language]} · ${formatDisplayDate(
-                trackingApp.start_date,
-                language
-              )} – ${formatDisplayDate(trackingApp.end_date, language)}`
-            : undefined
-        }
-        maxWidthClass="max-w-2xl"
-      >
-        {trackingApp && (
-          <div className="space-y-6">
-            {/* Application Overview Banner */}
-            <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-4">
+      {/* Track / Details Slide-Over Drawer */}
+      {trackingApp && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            language === 'hi'
+              ? 'अवकाश लाइव ट्रैकिंग विवरण'
+              : 'Leave Live Tracking Details'
+          }
+          onClick={onCloseTracking}
+        >
+          <div
+            className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Drawer Header */}
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 bg-slate-50/70 px-5 py-4 sm:px-6">
               <div>
-                <p className="text-slate-500">
-                  {language === 'hi' ? 'स्थिति' : 'Status'}
-                </p>
-                <span
-                  className={`mt-1 inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-                    STATUS_BADGE_STYLES[trackingApp.status]
-                  }`}
-                >
-                  {trackingApp.status}
-                </span>
-              </div>
-              <div>
-                <p className="text-slate-500">
-                  {language === 'hi' ? 'आवेदित दिन' : 'Applied Days'}
-                </p>
-                <p className="mt-1 font-semibold text-slate-900">
-                  {trackingApp.applied_days}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500">
-                  {language === 'hi' ? 'अनुशंसित दिन' : 'Recommended'}
-                </p>
-                <p className="mt-1 font-semibold text-slate-900">
-                  {trackingApp.current_recommended_days}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs font-bold text-[#0F2744]">
+                    #{trackingApp.id.slice(0, 8).toUpperCase()}
+                  </span>
+                  <span
+                    className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                      STATUS_BADGE_STYLES[trackingApp.status]
+                    }`}
+                  >
+                    {trackingApp.status}
+                  </span>
+                </div>
+                <h2 className="mt-1 text-base font-semibold text-slate-900 sm:text-lg">
+                  {LEAVE_TYPE_NAMES[trackingApp.leave_type][language]}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {formatDisplayDate(trackingApp.start_date, language)} –{' '}
+                  {formatDisplayDate(trackingApp.end_date, language)} ·{' '}
+                  {trackingApp.current_recommended_days}{' '}
+                  {language === 'hi'
+                    ? 'दिन'
+                    : trackingApp.current_recommended_days === 1
+                      ? 'day'
+                      : 'days'}
                 </p>
               </div>
-              <div>
-                <p className="text-slate-500">
-                  {language === 'hi' ? 'वर्तमान स्तर' : 'Stage'}
-                </p>
-                <p className="mt-1 font-semibold text-slate-900">
-                  Level {trackingApp.current_stage}
-                </p>
-              </div>
+
+              <button
+                type="button"
+                onClick={onCloseTracking}
+                aria-label="Close drawer"
+                className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
-            {trackingApp.attachment_path && (
-              <div className="flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50/50 px-3.5 py-2.5 text-xs">
-                <span className="truncate font-medium text-indigo-900">
-                  {trackingApp.attachment_name || 'Supporting Document'}
-                </span>
-                <AttachmentViewButton
-                  attachmentPath={trackingApp.attachment_path}
-                  attachmentName={trackingApp.attachment_name}
-                  compact
-                />
-              </div>
-            )}
-
-            {/* Schedule Timestamps */}
-            {(trackingApp.departure_eligible_at ||
-              trackingApp.return_deadline_at) && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {trackingApp.departure_eligible_at && (
-                  <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs">
-                    <p className="font-semibold text-slate-500">
-                      रवानगी पात्रता / Departure Eligible
-                    </p>
-                    <p className="mt-0.5 font-medium text-emerald-700">
-                      {formatTimestampIst(
-                        trackingApp.departure_eligible_at,
-                        language
-                      )}
-                    </p>
-                  </div>
-                )}
-                {trackingApp.return_deadline_at && (
-                  <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs">
-                    <p className="font-semibold text-slate-500">
-                      आमद अंतिम समय-सीमा / Return Deadline
-                    </p>
-                    <p className="mt-0.5 font-medium text-amber-700">
-                      {formatTimestampIst(trackingApp.return_deadline_at, language)}
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Visual Vertical Routing Stepper */}
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                {language === 'hi'
-                  ? 'अधिकारी अनुमोदन श्रृंखला (Routing Stepper)'
-                  : 'Authority Routing Chain'}
-              </h3>
-
-              {trackingSteps.length === 0 ? (
-                <p className="mt-2 text-xs text-slate-500">
-                  {language === 'hi'
-                    ? 'रूटिंग विवरण उपलब्ध नहीं है।'
-                    : 'Routing details unavailable for this unit.'}
-                </p>
-              ) : (
-                <ol className="mt-3 space-y-3">
-                  {trackingSteps.map((step, index) => {
-                    const seatTitle = step.seat
-                      ? language === 'hi'
-                        ? step.seat.title_hi
-                        : step.seat.title_en
-                      : getApplicantSeatLabel(seatsById, step.seatId, language);
-
-                    const durationInfo = step.isCurrent
-                      ? getPendingDuration(
+            {/* Drawer Body */}
+            <div className="flex-1 space-y-6 overflow-y-auto p-5 sm:p-6">
+              {/* Live Current Position Strip */}
+              {trackingApp.status === 'PENDING' && (
+                <div className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
+                  <Clock className="h-4 w-4 shrink-0 text-amber-600" />
+                  <span>
+                    {language === 'hi'
+                      ? `वर्तमान स्थिति: ${getApplicantSeatLabel(
+                          seatsById,
+                          trackingApp.current_seat_id,
+                          language
+                        )} के पास विचाराधीन · ${formatPendingSinceLabel(
                           trackingApp.stage_received_at,
                           nowMs,
                           language
-                        )
-                      : null;
-
-                    const isRejectedHere =
-                      trackingApp.status === 'REJECTED' &&
-                      (step.matchingLog?.action === 'REJECT' ||
-                        trackingApp.current_seat_id === step.seatId);
-
-                    return (
-                      <li key={step.seatId} className="relative flex gap-3.5">
-                        {index < trackingSteps.length - 1 && (
-                          <span
-                            className="absolute top-7 left-3.5 -bottom-3 w-px bg-slate-200"
-                            aria-hidden="true"
-                          />
-                        )}
-
-                        <div
-                          className={`relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${
-                            isRejectedHere
-                              ? 'border-red-300 bg-red-50 text-red-700'
-                              : step.isCurrent
-                                ? 'border-[#0F2744] bg-[#0F2744] text-white ring-4 ring-[#0F2744]/10'
-                                : step.isPassed
-                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                                  : 'border-slate-200 bg-white text-slate-400'
-                          }`}
-                        >
-                          {isRejectedHere ? (
-                            <XCircle className="h-4 w-4" />
-                          ) : step.isPassed && !step.isCurrent ? (
-                            <CheckCircle2 className="h-4 w-4" />
-                          ) : (
-                            step.stage
-                          )}
-                        </div>
-
-                        <div
-                          className={`flex-1 rounded-xl border px-3.5 py-2.5 text-xs ${
-                            step.isCurrent
-                              ? 'border-[#0F2744]/30 bg-[#0F2744]/[0.03]'
-                              : 'border-slate-200 bg-white'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                              <span className="font-semibold text-slate-900">
-                                {seatTitle}
-                              </span>{' '}
-                              {step.seat && (
-                                <span className="font-mono text-[11px] text-slate-400">
-                                  ({step.seat.seat_code})
-                                </span>
-                              )}
-                            </div>
-
-                            {step.isCurrent && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                                <Clock className="h-3 w-3" />
-                                {language === 'hi' ? 'फ़ाइल यहाँ लंबित' : 'Holding File'}
-                              </span>
-                            )}
-                          </div>
-
-                          {durationInfo && (
-                            <p
-                              className={`mt-1 text-[11px] ${
-                                durationInfo.isOver24h
-                                  ? 'font-semibold text-amber-700'
-                                  : 'text-slate-600'
-                              }`}
-                            >
-                              {durationInfo.label} (
-                              {formatTimestampIst(
-                                trackingApp.stage_received_at,
-                                language
-                              )}
-                              )
-                            </p>
-                          )}
-
-                          {step.matchingLog && (
-                            <p className="mt-1 text-[11px] text-slate-500">
-                              {step.matchingLog.actor_name} ·{' '}
-                              <span className="font-semibold">
-                                {step.matchingLog.action}
-                              </span>{' '}
-                              ({formatTimestampIst(step.matchingLog.created_at, language)})
-                            </p>
-                          )}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
+                        )} से`
+                      : `Currently with ${getApplicantSeatLabel(
+                          seatsById,
+                          trackingApp.current_seat_id,
+                          language
+                        )} · Pending for ${formatPendingSinceLabel(
+                          trackingApp.stage_received_at,
+                          nowMs,
+                          language
+                        )}`}
+                  </span>
+                </div>
               )}
-            </div>
 
-            {/* Full Approval Audit Trail */}
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                {language === 'hi'
-                  ? 'कार्यवाही विवरण (Approval Logs)'
-                  : 'Approval Audit Trail'}
-              </h3>
+              {/* Overview Banner */}
+              <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-4">
+                <div>
+                  <p className="text-slate-500">
+                    {language === 'hi' ? 'स्थिति' : 'Status'}
+                  </p>
+                  <span
+                    className={`mt-1 inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                      STATUS_BADGE_STYLES[trackingApp.status]
+                    }`}
+                  >
+                    {trackingApp.status}
+                  </span>
+                </div>
+                <div>
+                  <p className="text-slate-500">
+                    {language === 'hi' ? 'आवेदित दिन' : 'Applied Days'}
+                  </p>
+                  <p className="mt-1 font-semibold text-slate-900">
+                    {trackingApp.applied_days}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-500">
+                    {language === 'hi' ? 'अनुशंसित दिन' : 'Sanctioned / Rec.'}
+                  </p>
+                  <p
+                    className={`mt-1 font-semibold ${
+                      trackingApp.current_recommended_days <
+                      trackingApp.applied_days
+                        ? 'text-amber-700'
+                        : 'text-emerald-700'
+                    }`}
+                  >
+                    {trackingApp.current_recommended_days}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-500">
+                    {language === 'hi' ? 'वर्तमान स्तर' : 'Stage'}
+                  </p>
+                  <p className="mt-1 font-semibold text-slate-900">
+                    Level {trackingApp.current_stage}
+                  </p>
+                </div>
+              </div>
 
-              {(logsByApp[trackingApp.id] ?? []).length === 0 ? (
-                <div className="mt-2 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-4 text-center text-xs text-slate-500">
+              {/* Reason Box */}
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-700">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  {language === 'hi' ? 'अवकाश कारण' : 'Reason'}
+                </p>
+                <p className="mt-1 leading-relaxed">{trackingApp.reason}</p>
+              </div>
+
+              {/* Step-by-Step Progress Bar */}
+              <div>
+                <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   {language === 'hi'
-                    ? 'अभी तक किसी अधिकारी द्वारा कोई कार्यवाही दर्ज नहीं हुई है।'
-                    : 'No officer actions recorded yet. Awaiting initial review.'}
+                    ? 'लाइव चरण-दर-चरण प्रगति (Progress Tracker)'
+                    : 'Live Step-by-Step Progress'}
+                </h3>
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                  <LeaveLiveStepper steps={progressSteps} />
                 </div>
-              ) : (
-                <div className="mt-2.5 space-y-2.5">
-                  {(logsByApp[trackingApp.id] ?? []).map((log) => (
-                    <div
-                      key={log.id}
-                      className="rounded-xl border border-slate-200 bg-white p-3 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-slate-900">
-                            {log.actor_name}
-                          </span>
-                          <span className="text-slate-400">·</span>
-                          <span className="text-slate-600">
-                            {getApplicantSeatLabel(
-                              seatsById,
-                              log.actor_seat_id,
-                              language
-                            )}
-                          </span>
-                        </div>
-                        <span
-                          className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
-                            ACTION_BADGE_STYLES[log.action]
-                          }`}
-                        >
-                          {log.action}
-                        </span>
-                      </div>
+              </div>
 
-                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                        <span>
-                          {log.days_recommended !== null
-                            ? `${
-                                language === 'hi'
-                                  ? 'अनुशंसित दिन:'
-                                  : 'Days recommended:'
-                              } ${log.days_recommended}`
-                            : ''}
-                        </span>
-                        <span>{formatTimestampIst(log.created_at, language)}</span>
-                      </div>
-
-                      {log.remarks && (
-                        <p className="mt-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-slate-700">
-                          {log.remarks}
-                        </p>
-                      )}
+              {/* Schedule Timestamps & Attachment */}
+              {(trackingApp.departure_eligible_at ||
+                trackingApp.return_deadline_at ||
+                trackingApp.attachment_path) && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {trackingApp.departure_eligible_at && (
+                    <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs">
+                      <p className="font-semibold text-slate-500">
+                        {language === 'hi'
+                          ? 'रवानगी पात्रता (IST)'
+                          : 'Departure Eligible (IST)'}
+                      </p>
+                      <p className="mt-0.5 font-medium text-emerald-700">
+                        {formatTimestampIst(
+                          trackingApp.departure_eligible_at,
+                          language
+                        )}
+                      </p>
                     </div>
-                  ))}
+                  )}
+                  {trackingApp.return_deadline_at && (
+                    <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs">
+                      <p className="font-semibold text-slate-500">
+                        {language === 'hi'
+                          ? 'आमद अंतिम समय-सीमा (IST)'
+                          : 'Return Deadline (IST)'}
+                      </p>
+                      <p className="mt-0.5 font-medium text-amber-700">
+                        {formatTimestampIst(
+                          trackingApp.return_deadline_at,
+                          language
+                        )}
+                      </p>
+                    </div>
+                  )}
+                  {trackingApp.attachment_path && (
+                    <div className="flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50/50 px-3.5 py-2.5 text-xs sm:col-span-2">
+                      <span className="truncate font-medium text-indigo-900">
+                        {trackingApp.attachment_name || 'Supporting Document'}
+                      </span>
+                      <AttachmentViewButton
+                        attachmentPath={trackingApp.attachment_path}
+                        attachmentName={trackingApp.attachment_name}
+                        compact
+                      />
+                    </div>
+                  )}
                 </div>
               )}
+
+              {/* Complete Approval Audit Trail */}
+              <div>
+                <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  {language === 'hi'
+                    ? 'अधिकारी कार्यवाही एवं टिप्पणी विवरण (Approval Logs)'
+                    : 'Complete Approval & Action Timeline'}
+                </h3>
+                <ApprovalLogsTimeline
+                  application={trackingApp}
+                  logs={logsByApp[trackingApp.id] ?? []}
+                  seatsById={seatsById}
+                  language={language}
+                />
+              </div>
             </div>
           </div>
-        )}
-      </Modal>
+        </div>
+      )}
 
       {/* Withdraw Confirmation Modal */}
       <Modal

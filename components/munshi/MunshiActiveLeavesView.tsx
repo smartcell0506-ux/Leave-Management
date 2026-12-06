@@ -21,6 +21,10 @@ import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { UnitLeaveCalendar } from '@/components/ui/UnitLeaveCalendar';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
+import {
+  resolveMunshiCoveredUnits,
+  type CoveredUnitSnippet,
+} from '@/lib/munshi/covered-units';
 import type { LeaveApplication, Profile, Rank } from '@/types/database';
 
 type ApplicantSnippet = Pick<
@@ -29,7 +33,11 @@ type ApplicantSnippet = Pick<
 >;
 type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
 
-async function fetchActiveLeavesForUnit(unitId: string): Promise<{
+async function fetchActiveLeavesForUnit(
+  userId: string,
+  profileUnitId: string | null
+): Promise<{
+  coveredUnits: CoveredUnitSnippet[];
   applications: LeaveApplication[];
   applicantsById: Record<string, ApplicantSnippet>;
   ranksById: Record<string, RankSnippet>;
@@ -37,11 +45,25 @@ async function fetchActiveLeavesForUnit(unitId: string): Promise<{
   const supabase = createClient();
   void supabase.rpc('flag_overstay_leaves');
 
+  const { coveredUnits, coveredUnitIds } = await resolveMunshiCoveredUnits(
+    userId,
+    profileUnitId
+  );
+
+  if (coveredUnitIds.length === 0) {
+    return {
+      coveredUnits: [],
+      applications: [],
+      applicantsById: {},
+      ranksById: {},
+    };
+  }
+
   const [appsRes, ranksRes] = await Promise.all([
     supabase
       .from('leave_applications')
       .select('*')
-      .eq('unit_id', unitId)
+      .in('unit_id', coveredUnitIds)
       .in('status', ['DEPARTED', 'OVERSTAY'])
       .order('return_deadline_at', { ascending: true }),
     supabase.from('ranks').select('id, name_en, name_hi, code'),
@@ -70,7 +92,7 @@ async function fetchActiveLeavesForUnit(unitId: string): Promise<{
     });
   }
 
-  return { applications, applicantsById, ranksById };
+  return { coveredUnits, applications, applicantsById, ranksById };
 }
 
 export function MunshiActiveLeavesView() {
@@ -78,6 +100,8 @@ export function MunshiActiveLeavesView() {
   const { language } = useLanguage();
   const toast = useToast();
 
+  const [coveredUnits, setCoveredUnits] = useState<CoveredUnitSnippet[]>([]);
+  const [unitFilter, setUnitFilter] = useState('ALL');
   const [applications, setApplications] = useState<LeaveApplication[]>([]);
   const [applicantsById, setApplicantsById] = useState<
     Record<string, ApplicantSnippet>
@@ -130,13 +154,17 @@ export function MunshiActiveLeavesView() {
     }
   }
 
+  const profileId = profile?.id ?? null;
+  const profileUnitId = profile?.unit_id ?? null;
+
   useEffect(() => {
-    if (!profile?.unit_id) return;
+    if (!profileId) return;
     let cancelled = false;
 
-    fetchActiveLeavesForUnit(profile.unit_id)
+    fetchActiveLeavesForUnit(profileId, profileUnitId)
       .then((res) => {
         if (cancelled) return;
+        setCoveredUnits(res.coveredUnits);
         setApplications(res.applications);
         setApplicantsById(res.applicantsById);
         setRanksById(res.ranksById);
@@ -156,11 +184,27 @@ export function MunshiActiveLeavesView() {
     return () => {
       cancelled = true;
     };
-  }, [profile?.unit_id, toast]);
+  }, [profileId, profileUnitId, toast]);
+
+  const unitsById = useMemo(() => {
+    const map: Record<string, CoveredUnitSnippet> = {};
+    coveredUnits.forEach((u) => {
+      map[u.id] = u;
+    });
+    return map;
+  }, [coveredUnits]);
+
+  const filteredApplications = useMemo(
+    () =>
+      unitFilter === 'ALL'
+        ? applications
+        : applications.filter((a) => a.unit_id === unitFilter),
+    [applications, unitFilter]
+  );
 
   const overstayCount = useMemo(
-    () => applications.filter((a) => a.status === 'OVERSTAY').length,
-    [applications]
+    () => filteredApplications.filter((a) => a.status === 'OVERSTAY').length,
+    [filteredApplications]
   );
 
   if (!profile) return null;
@@ -183,6 +227,25 @@ export function MunshiActiveLeavesView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {coveredUnits.length > 1 && (
+            <select
+              aria-label="Filter by Unit"
+              value={unitFilter}
+              onChange={(e) => setUnitFilter(e.target.value)}
+              className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:border-[#0F2744] focus:outline-none"
+            >
+              <option value="ALL">
+                {language === 'hi'
+                  ? `सभी इकाइयाँ (${coveredUnits.length})`
+                  : `All Units (${coveredUnits.length})`}
+              </option>
+              {coveredUnits.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {language === 'hi' ? u.name_hi : u.name_en}
+                </option>
+              ))}
+            </select>
+          )}
           <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs">
             <button
               type="button"
@@ -229,7 +292,7 @@ export function MunshiActiveLeavesView() {
         </div>
       )}
 
-      {!profile.unit_id ? (
+      {!isLoading && coveredUnits.length === 0 && !profile.unit_id ? (
         <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
           <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
@@ -238,7 +301,7 @@ export function MunshiActiveLeavesView() {
         </div>
       ) : isLoading ? (
         <TableSkeleton rows={5} columns={5} />
-      ) : applications.length === 0 ? (
+      ) : filteredApplications.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <CalendarCheck className="mx-auto h-8 w-8 text-slate-400" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
@@ -247,7 +310,7 @@ export function MunshiActiveLeavesView() {
         </div>
       ) : viewMode === 'CALENDAR' ? (
         <UnitLeaveCalendar
-          entries={applications.map((app) => {
+          entries={filteredApplications.map((app) => {
             const applicant = applicantsById[app.applicant_id] ?? null;
             const rank = applicant?.rank_id
               ? ranksById[applicant.rank_id] ?? null
@@ -270,7 +333,7 @@ export function MunshiActiveLeavesView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {applications.map((app) => {
+                {filteredApplications.map((app) => {
                   const applicant = applicantsById[app.applicant_id];
                   const rank = applicant?.rank_id
                     ? ranksById[applicant.rank_id]
@@ -290,6 +353,13 @@ export function MunshiActiveLeavesView() {
                           {applicant?.pno_number ?? '—'}
                           {rank ? ` · ${rank.code}` : ''}
                         </p>
+                        {coveredUnits.length > 1 && unitsById[app.unit_id] && (
+                          <span className="mt-1 inline-flex rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">
+                            {language === 'hi'
+                              ? unitsById[app.unit_id].name_hi
+                              : unitsById[app.unit_id].name_en}
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-700">
                         <span className="font-semibold">{app.leave_type}</span> (

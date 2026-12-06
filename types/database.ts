@@ -42,6 +42,8 @@ export interface Unit {
   name_en: string;
   name_hi: string;
   unit_type: UnitType;
+  gd_unit_id?: string | null;
+  munshi_user_id?: string | null;
   is_active: boolean;
   created_at: string;
 }

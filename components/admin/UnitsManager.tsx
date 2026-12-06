@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  BookOpenCheck,
   Building2,
   CheckCircle2,
   Edit2,
@@ -29,6 +30,7 @@ import type { RoutingMatrix, Seat, Unit, UnitType } from '@/types/database';
 
 type FilterCategory =
   | 'ALL'
+  | 'GD_DESKS'
   | 'THANA'
   | 'SSP_OFFICE'
   | 'MAJOR_WING'
@@ -163,13 +165,13 @@ async function fetchUnitsAuthorityData(): Promise<{
   if (seatsRes.error) throw seatsRes.error;
   if (routingRes.error) throw routingRes.error;
 
+  const units = (unitsRes.data ?? []) as Unit[];
   const seats = (seatsRes.data ?? []) as Seat[];
   const linkedUserIds = Array.from(
-    new Set(
-      seats
-        .flatMap((s) => [s.user_id, s.acting_user_id ?? null])
-        .filter((id): id is string => Boolean(id))
-    )
+    new Set([
+      ...seats.flatMap((s) => [s.user_id, s.acting_user_id ?? null]),
+      ...units.map((u) => u.munshi_user_id ?? null),
+    ].filter((id): id is string => Boolean(id)))
   );
 
   const officersById: Record<string, OfficerOption> = {};
@@ -204,7 +206,7 @@ async function fetchUnitsAuthorityData(): Promise<{
   }
 
   return {
-    units: (unitsRes.data ?? []) as Unit[],
+    units,
     seats,
     routingRows: (routingRes.data ?? []) as RoutingMatrix[],
     officersById,
@@ -253,6 +255,14 @@ export function UnitsManager() {
   const [bulkLevel3Id, setBulkLevel3Id] = useState('');
   const [bulkLevel4Id, setBulkLevel4Id] = useState('');
   const [isRunningBulkSsp, setIsRunningBulkSsp] = useState(false);
+
+  // Manage GD Desk / Appoint Munshi Modal
+  const [gdUnit, setGdUnit] = useState<Unit | null>(null);
+  const [gdMode, setGdMode] = useState<'OWN' | 'SHARED'>('OWN');
+  const [sharedGdUnitId, setSharedGdUnitId] = useState('');
+  const [munshiUserId, setMunshiUserId] = useState('');
+  const [munshiOfficer, setMunshiOfficer] = useState<OfficerOption | null>(null);
+  const [isSavingGd, setIsSavingGd] = useState(false);
 
   const handlePersonnelSearchError = useCallback(
     (message: string) => {
@@ -352,15 +362,40 @@ export function UnitsManager() {
     });
   }, [seats]);
 
+  const unitsById = useMemo(() => {
+    const map = new Map<string, Unit>();
+    units.forEach((u) => map.set(u.id, u));
+    return map;
+  }, [units]);
+
+  const ownGdUnits = useMemo(
+    () => units.filter((u) => u.is_active && !u.gd_unit_id),
+    [units]
+  );
+
+  const linkedCountByGdUnit = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const u of units) {
+      if (u.gd_unit_id) {
+        counts.set(u.gd_unit_id, (counts.get(u.gd_unit_id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [units]);
+
   const categoryCounts = useMemo(() => {
     const counts: Record<FilterCategory, number> = {
       ALL: units.length,
+      GD_DESKS: 0,
       THANA: 0,
       SSP_OFFICE: 0,
       MAJOR_WING: 0,
       SENIOR_CO_OFFICE: 0,
     };
     for (const u of units) {
+      if (u.is_active && !u.gd_unit_id) {
+        counts.GD_DESKS += 1;
+      }
       counts[getUnitCategory(u)] += 1;
     }
     return counts;
@@ -377,7 +412,12 @@ export function UnitsManager() {
   const filteredUnits = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return units.filter((unit) => {
-      if (categoryFilter !== 'ALL' && getUnitCategory(unit) !== categoryFilter) {
+      if (categoryFilter === 'GD_DESKS') {
+        if (!unit.is_active || unit.gd_unit_id) return false;
+      } else if (
+        categoryFilter !== 'ALL' &&
+        getUnitCategory(unit) !== categoryFilter
+      ) {
         return false;
       }
       if (!q) return true;
@@ -388,12 +428,17 @@ export function UnitsManager() {
       const officerName = l1Seat?.user_id
         ? officersById[l1Seat.user_id]?.full_name ?? l1Seat.current_officer_name ?? ''
         : l1Seat?.current_officer_name ?? '';
+      const munshi = unit.munshi_user_id
+        ? officersById[unit.munshi_user_id]
+        : undefined;
       return (
         unit.name_en.toLowerCase().includes(q) ||
         unit.name_hi.toLowerCase().includes(q) ||
         (l1Seat?.title_en ?? '').toLowerCase().includes(q) ||
         (l1Seat?.seat_code ?? '').toLowerCase().includes(q) ||
-        officerName.toLowerCase().includes(q)
+        officerName.toLowerCase().includes(q) ||
+        (munshi?.full_name ?? '').toLowerCase().includes(q) ||
+        (munshi?.pno_number ?? '').toLowerCase().includes(q)
       );
     });
   }, [units, searchQuery, categoryFilter, routingByUnitId, seatsById, officersById]);
@@ -474,6 +519,115 @@ export function UnitsManager() {
     setChainLevel2Id(route ? route.level_2_seat_id ?? '' : suggestions.level2Id);
     setChainLevel3Id(route ? route.level_3_seat_id ?? '' : suggestions.level3Id);
     setChainLevel4Id(route?.level_4_seat_id || suggestions.level4Id);
+  }
+
+  function openGdMunshiModal(unit: Unit) {
+    const policeLines =
+      ownGdUnits.find((u) => u.name_en.toLowerCase().includes('police lines')) ??
+      ownGdUnits.find((u) => u.id !== unit.id) ??
+      null;
+
+    const isShared = Boolean(unit.gd_unit_id);
+    setGdUnit(unit);
+    setGdMode(isShared ? 'SHARED' : 'OWN');
+    setSharedGdUnitId(unit.gd_unit_id ?? policeLines?.id ?? '');
+    const mId = !isShared ? unit.munshi_user_id ?? '' : '';
+    setMunshiUserId(mId);
+    setMunshiOfficer(mId ? officersById[mId] ?? null : null);
+  }
+
+  async function handleSaveGdMapping(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!gdUnit) return;
+
+    if (gdMode === 'SHARED' && (!sharedGdUnitId || sharedGdUnitId === gdUnit.id)) {
+      toast.error(
+        'Invalid GD Desk',
+        'Please select another Own-GD unit (such as Reserve Police Lines).'
+      );
+      return;
+    }
+
+    setIsSavingGd(true);
+    try {
+      const supabase = createClient();
+      const previousMunshiId = gdUnit.munshi_user_id ?? null;
+      const nextGdUnitId = gdMode === 'SHARED' ? sharedGdUnitId : null;
+      const nextMunshiId = gdMode === 'OWN' ? munshiUserId || null : null;
+
+      const { error: unitErr } = await supabase
+        .from('units')
+        .update({
+          gd_unit_id: nextGdUnitId,
+          munshi_user_id: nextMunshiId,
+        })
+        .eq('id', gdUnit.id);
+      if (unitErr) throw unitErr;
+
+      // If previous Munshi was removed/replaced, revert to APPLICANT if they hold no other GD desk
+      if (previousMunshiId && previousMunshiId !== nextMunshiId) {
+        const [{ data: prevProfile }, { data: otherGdUnits }] = await Promise.all([
+          supabase
+            .from('profiles')
+            .select('role')
+            .eq('id', previousMunshiId)
+            .maybeSingle(),
+          supabase
+            .from('units')
+            .select('id')
+            .eq('munshi_user_id', previousMunshiId)
+            .neq('id', gdUnit.id)
+            .limit(1),
+        ]);
+
+        if (
+          (!otherGdUnits || otherGdUnits.length === 0) &&
+          prevProfile?.role === 'MUNSHI'
+        ) {
+          await supabase
+            .from('profiles')
+            .update({ role: 'APPLICANT' })
+            .eq('id', previousMunshiId);
+        }
+      }
+
+      // Set newly appointed officer's role to MUNSHI (if currently APPLICANT)
+      if (nextMunshiId) {
+        const { data: nextProfile } = await supabase
+          .from('profiles')
+          .select('role, unit_id')
+          .eq('id', nextMunshiId)
+          .maybeSingle();
+
+        if (nextProfile && nextProfile.role === 'APPLICANT') {
+          await supabase
+            .from('profiles')
+            .update({
+              role: 'MUNSHI',
+              unit_id: nextProfile.unit_id ?? gdUnit.id,
+            })
+            .eq('id', nextMunshiId);
+        }
+      }
+
+      toast.success(
+        language === 'hi' ? 'जीडी डेस्क व मुंशी अपडेट हुआ' : 'GD Desk & Munshi Updated',
+        gdMode === 'OWN'
+          ? nextMunshiId
+            ? `${gdUnit.name_en} linked to Own GD & Munshi appointed.`
+            : `${gdUnit.name_en} set to Own Independent GD.`
+          : `${gdUnit.name_en} mapped to ${unitsById.get(sharedGdUnitId)?.name_en ?? 'Shared'} GD.`
+      );
+      setGdUnit(null);
+      await loadUnits();
+    } catch (err) {
+      toast.error(
+        'Failed to save GD desk mapping',
+        getReadableError(err, 'Please verify permissions and try again.')
+      );
+    } finally {
+      setIsSavingGd(false);
+    }
   }
 
   function openBulkSspModal() {
@@ -818,6 +972,7 @@ export function UnitsManager() {
           {(
             [
               { key: 'ALL', en: 'All Units', hi: 'सभी इकाइयाँ' },
+              { key: 'GD_DESKS', en: 'GD Desks & Munshis', hi: 'जीडी डेस्क व मुंशी' },
               { key: 'THANA', en: 'Thanas', hi: 'थाने' },
               { key: 'SSP_OFFICE', en: 'SSP Office & Cells', hi: 'एसएसपी कार्यालय व सेल' },
               { key: 'MAJOR_WING', en: 'Major Wings', hi: 'प्रमुख विंग' },
@@ -901,6 +1056,13 @@ export function UnitsManager() {
                 route?.level_3_seat_id ? { lvl: 'L3', seat: seatsById.get(route.level_3_seat_id) } : null,
                 route?.level_4_seat_id ? { lvl: 'L4', seat: seatsById.get(route.level_4_seat_id) } : null,
               ].filter((x): x is { lvl: string; seat: Seat } => Boolean(x?.seat));
+              const sharedGdUnit = unit.gd_unit_id
+                ? unitsById.get(unit.gd_unit_id) ?? null
+                : null;
+              const appointedMunshi = unit.munshi_user_id
+                ? officersById[unit.munshi_user_id] ?? null
+                : null;
+              const linkedBranchCount = linkedCountByGdUnit.get(unit.id) ?? 0;
 
               return (
                 <div
@@ -973,6 +1135,38 @@ export function UnitsManager() {
                         </span>
                       )}
                     </div>
+
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        {language === 'hi' ? 'जीडी डेस्क व मुंशी' : 'GD Desk & Munshi'}
+                      </p>
+                      {unit.gd_unit_id ? (
+                        <span className="mt-1 inline-flex items-center rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                          {language === 'hi'
+                            ? `उपयोग: ${sharedGdUnit?.name_hi ?? 'साझा'} जीडी`
+                            : `Uses: ${sharedGdUnit?.name_en ?? 'Shared'} GD`}
+                        </span>
+                      ) : (
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                            {language === 'hi' ? 'स्वतंत्र जीडी' : 'Own GD'}
+                            {linkedBranchCount > 0 ? ` (+${linkedBranchCount})` : ''}
+                          </span>
+                          {appointedMunshi ? (
+                            <span className="text-[11px] font-semibold text-slate-800">
+                              {appointedMunshi.full_name}
+                              {appointedMunshi.pno_number
+                                ? ` (${appointedMunshi.pno_number})`
+                                : ''}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                              {language === 'hi' ? 'मुंशी अनियुक्त' : 'No Munshi'}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   <div className="mt-3 flex flex-col gap-2 sm:flex-row">
@@ -984,6 +1178,22 @@ export function UnitsManager() {
                       <ShieldCheck className="h-4 w-4" />
                       <span>
                         {language === 'hi' ? 'अधिकार तय करें' : 'Set Authority'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openGdMunshiModal(unit)}
+                      className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                    >
+                      <BookOpenCheck className="h-4 w-4" />
+                      <span>
+                        {unit.gd_unit_id
+                          ? language === 'hi'
+                            ? 'जीडी बदलें'
+                            : 'Change GD'
+                          : language === 'hi'
+                            ? 'जीडी / मुंशी'
+                            : 'Manage GD / Munshi'}
                       </span>
                     </button>
                     <button
@@ -1018,6 +1228,9 @@ export function UnitsManager() {
                       {language === 'hi' ? 'स्वीकृति श्रृंखला' : 'Approval Chain'}
                     </th>
                     <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'जीडी डेस्क व मुंशी' : 'GD Desk & Munshi'}
+                    </th>
+                    <th className="px-4 py-3.5">
                       {language === 'hi' ? 'स्थिति' : 'Status'}
                     </th>
                     <th className="px-5 py-3.5 text-right">
@@ -1047,6 +1260,13 @@ export function UnitsManager() {
                         ? { lvl: 'L4', seat: seatsById.get(route.level_4_seat_id) }
                         : null,
                     ].filter((x): x is { lvl: string; seat: Seat } => Boolean(x?.seat));
+                    const sharedGdUnit = unit.gd_unit_id
+                      ? unitsById.get(unit.gd_unit_id) ?? null
+                      : null;
+                    const appointedMunshi = unit.munshi_user_id
+                      ? officersById[unit.munshi_user_id] ?? null
+                      : null;
+                    const linkedBranchCount = linkedCountByGdUnit.get(unit.id) ?? 0;
 
                     return (
                       <tr key={unit.id} className="transition-colors hover:bg-slate-50/70">
@@ -1119,6 +1339,53 @@ export function UnitsManager() {
                           )}
                         </td>
 
+                        <td className="px-4 py-3.5 text-xs">
+                          {unit.gd_unit_id ? (
+                            <div className="space-y-1">
+                              <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                                {language === 'hi'
+                                  ? `उपयोग: ${sharedGdUnit?.name_hi ?? 'साझा'} जीडी`
+                                  : `Uses: ${sharedGdUnit?.name_en ?? 'Shared'} GD`}
+                              </span>
+                              <div>
+                                <button
+                                  type="button"
+                                  onClick={() => openGdMunshiModal(unit)}
+                                  className="text-[11px] font-semibold text-[#0F2744] hover:underline"
+                                >
+                                  {language === 'hi' ? 'जीडी बदलें' : 'Change GD'}
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                  {language === 'hi' ? 'स्वतंत्र जीडी' : 'Own GD'}
+                                </span>
+                                {linkedBranchCount > 0 && (
+                                  <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                    +{linkedBranchCount}{' '}
+                                    {language === 'hi' ? 'संबद्ध' : 'linked'}
+                                  </span>
+                                )}
+                              </div>
+                              {appointedMunshi ? (
+                                <p className="text-[11px] font-semibold text-slate-800">
+                                  {appointedMunshi.full_name}
+                                  {appointedMunshi.pno_number
+                                    ? ` · ${appointedMunshi.pno_number}`
+                                    : ''}
+                                </p>
+                              ) : (
+                                <span className="inline-flex items-center rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                  {language === 'hi' ? 'मुंशी अनियुक्त' : 'No Munshi'}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+
                         <td className="px-4 py-3.5">
                           <button
                             type="button"
@@ -1148,15 +1415,31 @@ export function UnitsManager() {
                         </td>
 
                         <td className="px-5 py-3.5 text-right">
-                          <div className="inline-flex items-center gap-2">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                             <button
                               type="button"
                               onClick={() => openSetAuthorityModal(unit)}
-                              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F2744] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#16365C]"
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F2744] px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#16365C]"
                             >
                               <ShieldCheck className="h-3.5 w-3.5" />
                               <span>
                                 {language === 'hi' ? 'अधिकार तय करें' : 'Set Authority'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openGdMunshiModal(unit)}
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100"
+                            >
+                              <BookOpenCheck className="h-3.5 w-3.5" />
+                              <span>
+                                {unit.gd_unit_id
+                                  ? language === 'hi'
+                                    ? 'जीडी बदलें'
+                                    : 'Change GD'
+                                  : language === 'hi'
+                                    ? 'जीडी / मुंशी'
+                                    : 'Manage GD / Munshi'}
                               </span>
                             </button>
                             <button
@@ -1637,6 +1920,149 @@ export function UnitsManager() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Manage GD Desk & Appoint Munshi Modal */}
+      <Modal
+        open={Boolean(gdUnit)}
+        onClose={() => !isSavingGd && setGdUnit(null)}
+        title={
+          language === 'hi'
+            ? 'जीडी डेस्क मैपिंग एवं मुंशी नियुक्ति'
+            : 'Manage GD Desk & Appoint Munshi'
+        }
+        subtitle={
+          gdUnit ? `${gdUnit.name_en} (${gdUnit.name_hi})` : undefined
+        }
+        maxWidthClass="max-w-xl"
+      >
+        {gdUnit && (
+          <form onSubmit={handleSaveGdMapping} className="space-y-4">
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setGdMode('OWN')}
+                className={`rounded-xl border p-3.5 text-left transition-all ${
+                  gdMode === 'OWN'
+                    ? 'border-[#0F2744] bg-white ring-2 ring-[#0F2744]/15'
+                    : 'border-slate-200 bg-slate-50/70 hover:bg-white'
+                }`}
+              >
+                <p className="text-xs font-bold text-slate-900">
+                  {language === 'hi'
+                    ? 'स्वतंत्र जीडी (Own Independent GD)'
+                    : 'Own Independent GD'}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {language === 'hi'
+                    ? 'इस इकाई के लिए अलग जीडी मुंशी नियुक्त करें'
+                    : 'Unit maintains its own GD register and appointed Munshi.'}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setGdMode('SHARED')}
+                className={`rounded-xl border p-3.5 text-left transition-all ${
+                  gdMode === 'SHARED'
+                    ? 'border-[#0F2744] bg-white ring-2 ring-[#0F2744]/15'
+                    : 'border-slate-200 bg-slate-50/70 hover:bg-white'
+                }`}
+              >
+                <p className="text-xs font-bold text-slate-900">
+                  {language === 'hi'
+                    ? 'अन्य इकाई की जीडी उपयोग करें'
+                    : "Use Another Unit's GD"}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {language === 'hi'
+                    ? 'रवानगी व आमद रिजर्व पुलिस लाइन आदि साझा जीडी पर दर्ज होगी'
+                    : 'Departure & return GD entries handled by a shared GD unit (e.g. Reserve Police Lines).'}
+                </p>
+              </button>
+            </div>
+
+            {gdMode === 'OWN' ? (
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+                <OfficerSearchCombobox
+                  key={`gd-munshi-${gdUnit.id}`}
+                  active={Boolean(gdUnit) && gdMode === 'OWN'}
+                  authorityLevel={1}
+                  label={
+                    language === 'hi'
+                      ? 'जीडी मुंशी नियुक्त करें (PNO / नाम / मोबाइल से खोजें)'
+                      : 'Appoint GD Munshi (Search by PNO, Name, Mobile)'
+                  }
+                  selectedUserId={munshiUserId}
+                  selectedOfficer={munshiOfficer}
+                  fallbackName={
+                    gdUnit.munshi_user_id
+                      ? officersById[gdUnit.munshi_user_id]?.full_name
+                      : undefined
+                  }
+                  unlinkLabel={language === 'hi' ? 'मुंशी हटाएं' : 'Unassign Munshi'}
+                  defaultDropdownOpen={false}
+                  helperText={
+                    language === 'hi'
+                      ? 'नियुक्त करने पर कर्मचारी की भूमिका MUNSHI हो जाएगी; हटाए गए मुंशी (यदि अन्य जीडी न हो) वापस APPLICANT हो जाएंगे।'
+                      : 'Appointing updates APPLICANT role to MUNSHI; an unassigned Munshi with no other GD desk reverts to APPLICANT.'
+                  }
+                  onSelect={(off) => {
+                    setMunshiUserId(off.id);
+                    setMunshiOfficer(off);
+                  }}
+                  onClear={() => {
+                    setMunshiUserId('');
+                    setMunshiOfficer(null);
+                  }}
+                  onSearchError={handlePersonnelSearchError}
+                />
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                  {language === 'hi' ? 'साझा जीडी इकाई चुनें' : 'Select Shared GD Unit'}
+                </label>
+                <select
+                  required
+                  value={sharedGdUnitId}
+                  onChange={(e) => setSharedGdUnitId(e.target.value)}
+                  className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                >
+                  <option value="">Select Own-GD Unit...</option>
+                  {ownGdUnits
+                    .filter((u) => u.id !== gdUnit.id)
+                    .map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name_en} ({u.name_hi})
+                      </option>
+                    ))}
+                </select>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2 pt-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                disabled={isSavingGd}
+                onClick={() => setGdUnit(null)}
+                className="min-h-[42px] rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingGd}
+                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-5 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-70"
+              >
+                {isSavingGd && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>
+                  {language === 'hi' ? 'जीडी / मुंशी सहेजें' : 'Save GD / Munshi'}
+                </span>
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

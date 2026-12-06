@@ -27,6 +27,10 @@ import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import {
+  resolveMunshiCoveredUnits,
+  type CoveredUnitSnippet,
+} from '@/lib/munshi/covered-units';
+import {
   addDaysToYmd,
   formatDisplayDate,
   formatShortDate,
@@ -38,7 +42,6 @@ import type {
   LeaveApplication,
   Profile,
   Rank,
-  Unit,
   UnitTransferRequest,
 } from '@/types/database';
 
@@ -79,10 +82,10 @@ type ApplicantSnippet = Pick<
 >;
 type UnitStaffSnippet = Pick<
   Profile,
-  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'role'
+  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'role' | 'unit_id'
 >;
 type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
-type UnitSnippet = Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'>;
+type UnitSnippet = CoveredUnitSnippet;
 
 function getNowIstDateTimeLocal(): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -114,12 +117,17 @@ function formatLateDuration(diffMs: number): string {
   return `${minutes} minutes`;
 }
 
-async function fetchMunshiDeskData(unitId: string): Promise<{
+async function fetchMunshiDeskData(
+  userId: string,
+  profileUnitId: string | null
+): Promise<{
   applications: LeaveApplication[];
   applicantsById: Record<string, ApplicantSnippet>;
   ranksById: Record<string, RankSnippet>;
   unitStaff: UnitStaffSnippet[];
   units: UnitSnippet[];
+  gdUnits: UnitSnippet[];
+  coveredUnits: UnitSnippet[];
   transferRequests: UnitTransferRequest[];
 }> {
   const supabase = createClient();
@@ -130,39 +138,54 @@ async function fetchMunshiDeskData(unitId: string): Promise<{
     supabase.rpc('expire_unactioned_leaves'),
   ]);
 
-  const [appsRes, ranksRes, unitStaff, unitsRes, transfersRes] = await Promise.all([
+  const { allUnits, gdUnits, coveredUnits, coveredUnitIds } =
+    await resolveMunshiCoveredUnits(userId, profileUnitId);
+
+  if (coveredUnitIds.length === 0) {
+    return {
+      applications: [],
+      applicantsById: {},
+      ranksById: {},
+      unitStaff: [],
+      units: allUnits,
+      gdUnits,
+      coveredUnits,
+      transferRequests: [],
+    };
+  }
+
+  const transferOrFilter = [
+    ...coveredUnitIds.map((id) => `from_unit_id.eq.${id}`),
+    ...coveredUnitIds.map((id) => `and(to_unit_id.eq.${id},status.eq.APPROVED)`),
+  ].join(',');
+
+  const [appsRes, ranksRes, unitStaff, transfersRes] = await Promise.all([
     supabase
       .from('leave_applications')
       .select('*')
-      .eq('unit_id', unitId)
+      .in('unit_id', coveredUnitIds)
       .in('status', ['APPROVED', 'DEPARTED', 'OVERSTAY', 'RETURNED'])
       .order('start_date', { ascending: true }),
     supabase.from('ranks').select('id, name_en, name_hi, code'),
     fetchAllRange<UnitStaffSnippet>((from, to) =>
       supabase
         .from('profiles')
-        .select('id, pno_number, full_name, rank_id, role')
-        .eq('unit_id', unitId)
+        .select('id, pno_number, full_name, rank_id, role, unit_id')
+        .in('unit_id', coveredUnitIds)
         .eq('is_active', true)
         .neq('role', 'SUPER_ADMIN')
         .order('full_name', { ascending: true })
         .range(from, to)
     ),
     supabase
-      .from('units')
-      .select('id, name_en, name_hi, unit_type')
-      .eq('is_active', true)
-      .order('name_en', { ascending: true }),
-    supabase
       .from('unit_transfer_requests')
       .select('*')
-      .or(`from_unit_id.eq.${unitId},and(to_unit_id.eq.${unitId},status.eq.APPROVED)`)
+      .or(transferOrFilter)
       .order('created_at', { ascending: false }),
   ]);
 
   if (appsRes.error) throw appsRes.error;
   if (ranksRes.error) throw ranksRes.error;
-  if (unitsRes.error) throw unitsRes.error;
   if (transfersRes.error) throw transfersRes.error;
 
   const applications = (appsRes.data ?? []) as LeaveApplication[];
@@ -197,7 +220,9 @@ async function fetchMunshiDeskData(unitId: string): Promise<{
     applicantsById,
     ranksById,
     unitStaff,
-    units: (unitsRes.data ?? []) as UnitSnippet[],
+    units: allUnits,
+    gdUnits,
+    coveredUnits,
     transferRequests,
   };
 }
@@ -214,6 +239,9 @@ export function MunshiGdDeskView() {
   const [ranksById, setRanksById] = useState<Record<string, RankSnippet>>({});
   const [unitStaff, setUnitStaff] = useState<UnitStaffSnippet[]>([]);
   const [units, setUnits] = useState<UnitSnippet[]>([]);
+  const [gdUnits, setGdUnits] = useState<UnitSnippet[]>([]);
+  const [coveredUnits, setCoveredUnits] = useState<UnitSnippet[]>([]);
+  const [unitFilter, setUnitFilter] = useState<string>('ALL');
   const [transferRequests, setTransferRequests] = useState<UnitTransferRequest[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<DeskTab>('APPROVED');
@@ -259,6 +287,7 @@ export function MunshiGdDeskView() {
   // Printable Pass Modal
   const [passAppId, setPassAppId] = useState<string | null>(null);
   const languageRef = useRef(language);
+  const profileId = profile?.id ?? null;
   const profileUnitId = profile?.unit_id ?? null;
 
   useEffect(() => {
@@ -266,14 +295,16 @@ export function MunshiGdDeskView() {
   }, [language]);
 
   const reloadDesk = useCallback(async () => {
-    if (!profileUnitId) return;
+    if (!profileId) return;
     try {
-      const res = await fetchMunshiDeskData(profileUnitId);
+      const res = await fetchMunshiDeskData(profileId, profileUnitId);
       setApplications(res.applications);
       setApplicantsById(res.applicantsById);
       setRanksById(res.ranksById);
       setUnitStaff(res.unitStaff);
       setUnits(res.units);
+      setGdUnits(res.gdUnits);
+      setCoveredUnits(res.coveredUnits);
       setTransferRequests(res.transferRequests);
     } catch (err) {
       toast.error(
@@ -285,13 +316,13 @@ export function MunshiGdDeskView() {
     } finally {
       setIsLoading(false);
     }
-  }, [profileUnitId, toast]);
+  }, [profileId, profileUnitId, toast]);
 
   useEffect(() => {
-    if (!profileUnitId) return;
+    if (!profileId) return;
     let cancelled = false;
 
-    fetchMunshiDeskData(profileUnitId)
+    fetchMunshiDeskData(profileId, profileUnitId)
       .then((res) => {
         if (cancelled) return;
         setApplications(res.applications);
@@ -299,6 +330,8 @@ export function MunshiGdDeskView() {
         setRanksById(res.ranksById);
         setUnitStaff(res.unitStaff);
         setUnits(res.units);
+        setGdUnits(res.gdUnits);
+        setCoveredUnits(res.coveredUnits);
         setTransferRequests(res.transferRequests);
       })
       .catch((err) => {
@@ -318,26 +351,48 @@ export function MunshiGdDeskView() {
     return () => {
       cancelled = true;
     };
-  }, [profileUnitId, toast]);
+  }, [profileId, profileUnitId, toast]);
+
+  const coveredUnitIdSet = useMemo(() => {
+    const ids = coveredUnits.map((u) => u.id);
+    if (ids.length === 0 && profileUnitId) ids.push(profileUnitId);
+    return new Set(ids);
+  }, [coveredUnits, profileUnitId]);
+
+  const unitScopedApps = useMemo(
+    () =>
+      unitFilter === 'ALL'
+        ? applications
+        : applications.filter((a) => a.unit_id === unitFilter),
+    [applications, unitFilter]
+  );
 
   const outgoingTransfers = useMemo(
-    () => transferRequests.filter((t) => t.from_unit_id === profile?.unit_id),
-    [transferRequests, profile?.unit_id]
+    () =>
+      transferRequests.filter(
+        (t) =>
+          coveredUnitIdSet.has(t.from_unit_id) &&
+          (unitFilter === 'ALL' || t.from_unit_id === unitFilter)
+      ),
+    [transferRequests, coveredUnitIdSet, unitFilter]
   );
 
   const incomingTransfers = useMemo(
     () =>
       transferRequests.filter(
-        (t) => t.to_unit_id === profile?.unit_id && t.status === 'APPROVED'
+        (t) =>
+          coveredUnitIdSet.has(t.to_unit_id) &&
+          t.status === 'APPROVED' &&
+          (unitFilter === 'ALL' || t.to_unit_id === unitFilter)
       ),
-    [transferRequests, profile?.unit_id]
+    [transferRequests, coveredUnitIdSet, unitFilter]
   );
 
   const todayYmd = getTodayIstYmd();
 
   const todayPriority = useMemo(() => {
     const departingTodaySet = new Set(
-      applications
+      unitScopedApps
         .filter(
           (a) =>
             a.status === 'APPROVED' && addDaysToYmd(a.start_date, -1) <= todayYmd
@@ -345,27 +400,27 @@ export function MunshiGdDeskView() {
         .map((a) => a.id)
     );
     const returningTodaySet = new Set(
-      applications
+      unitScopedApps
         .filter(
           (a) => a.status === 'DEPARTED' && addDaysToYmd(a.end_date, 1) === todayYmd
         )
         .map((a) => a.id)
     );
     return { departingTodaySet, returningTodaySet };
-  }, [applications, todayYmd]);
+  }, [unitScopedApps, todayYmd]);
 
   const counts = useMemo(
     () => ({
-      APPROVED: applications.filter((a) => a.status === 'APPROVED').length,
-      DEPARTED: applications.filter((a) => a.status === 'DEPARTED').length,
-      OVERSTAY: applications.filter((a) => a.status === 'OVERSTAY').length,
-      RETURNED: applications.filter((a) => a.status === 'RETURNED').length,
+      APPROVED: unitScopedApps.filter((a) => a.status === 'APPROVED').length,
+      DEPARTED: unitScopedApps.filter((a) => a.status === 'DEPARTED').length,
+      OVERSTAY: unitScopedApps.filter((a) => a.status === 'OVERSTAY').length,
+      RETURNED: unitScopedApps.filter((a) => a.status === 'RETURNED').length,
       TRANSFER_RAVANAGI:
         outgoingTransfers.filter((t) => t.status === 'PENDING').length +
         incomingTransfers.filter((t) => !t.joined_at).length,
       awaitingIncomingJoining: incomingTransfers.filter((t) => !t.joined_at).length,
     }),
-    [applications, outgoingTransfers, incomingTransfers]
+    [unitScopedApps, outgoingTransfers, incomingTransfers]
   );
 
   const unitsById = useMemo(() => {
@@ -376,31 +431,49 @@ export function MunshiGdDeskView() {
     return map;
   }, [units]);
 
+  const unitStaffById = useMemo(() => {
+    const map: Record<string, UnitStaffSnippet> = {};
+    unitStaff.forEach((m) => {
+      map[m.id] = m;
+    });
+    return map;
+  }, [unitStaff]);
+
   const personnelOptions = useMemo(
     () =>
       unitStaff.map((member) => {
         const rank = member.rank_id ? ranksById[member.rank_id] : null;
+        const memberUnit = member.unit_id ? unitsById[member.unit_id] : null;
         return {
           value: member.id,
-          label: `${member.full_name} (${member.pno_number})`,
-          sublabel: rank
-            ? `${language === 'hi' ? rank.name_hi : rank.name_en} (${rank.code}) · ${member.role}`
-            : member.role,
+          label: `${member.full_name} (${member.pno_number || 'No PNO'})`,
+          sublabel: [
+            rank ? `${language === 'hi' ? rank.name_hi : rank.name_en} (${rank.code})` : null,
+            memberUnit ? (language === 'hi' ? memberUnit.name_hi : memberUnit.name_en) : null,
+            member.role,
+          ]
+            .filter(Boolean)
+            .join(' · '),
         };
       }),
-    [unitStaff, ranksById, language]
+    [unitStaff, ranksById, unitsById, language]
   );
+
+  const selectedTransferSourceUnitId =
+    (transferPersonnelId ? unitStaffById[transferPersonnelId]?.unit_id : null) ??
+    profile?.unit_id ??
+    null;
 
   const destinationUnitOptions = useMemo(
     () =>
       units
-        .filter((u) => u.id !== profile?.unit_id)
+        .filter((u) => u.id !== selectedTransferSourceUnitId)
         .map((u) => ({
           value: u.id,
           label: language === 'hi' ? u.name_hi : u.name_en,
           sublabel: `${language === 'hi' ? u.name_en : u.name_hi} · ${u.unit_type}`,
         })),
-    [units, profile?.unit_id, language]
+    [units, selectedTransferSourceUnitId, language]
   );
 
   const filteredTransferRequests = useMemo(() => {
@@ -433,7 +506,7 @@ export function MunshiGdDeskView() {
 
   const filteredApps = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return applications.filter((app) => {
+    return unitScopedApps.filter((app) => {
       if (app.status !== activeTab) return false;
       if (
         prioritySlice === 'DEPARTING_TODAY' &&
@@ -449,16 +522,19 @@ export function MunshiGdDeskView() {
       }
       if (!q) return true;
       const applicant = applicantsById[app.applicant_id];
+      const unitObj = unitsById[app.unit_id];
       return (
         (applicant?.full_name ?? '').toLowerCase().includes(q) ||
         (applicant?.pno_number ?? '').toLowerCase().includes(q) ||
         (app.gd_departure_no ?? '').toLowerCase().includes(q) ||
-        (app.gd_return_no ?? '').toLowerCase().includes(q)
+        (app.gd_return_no ?? '').toLowerCase().includes(q) ||
+        (unitObj?.name_en ?? '').toLowerCase().includes(q)
       );
     });
   }, [
-    applications,
+    unitScopedApps,
     applicantsById,
+    unitsById,
     activeTab,
     prioritySlice,
     todayPriority,
@@ -514,7 +590,7 @@ export function MunshiGdDeskView() {
     e: React.FormEvent<HTMLFormElement>
   ) {
     e.preventDefault();
-    if (!profile?.unit_id) return;
+    if (!profile) return;
 
     if (!transferPersonnelId) {
       toast.error(
@@ -526,7 +602,16 @@ export function MunshiGdDeskView() {
       return;
     }
 
-    if (!transferToUnitId || transferToUnitId === profile.unit_id) {
+    const fromUnitId = unitStaffById[transferPersonnelId]?.unit_id ?? profile.unit_id;
+    if (!fromUnitId) {
+      toast.error(
+        'Unit Required',
+        'Could not resolve personnel current unit for transfer.'
+      );
+      return;
+    }
+
+    if (!transferToUnitId || transferToUnitId === fromUnitId) {
       toast.error(
         language === 'hi' ? 'गंतव्य इकाई आवश्यक है' : 'Destination Unit Required',
         language === 'hi'
@@ -564,7 +649,7 @@ export function MunshiGdDeskView() {
       const supabase = createClient();
       const { error } = await supabase.from('unit_transfer_requests').insert({
         personnel_id: transferPersonnelId,
-        from_unit_id: profile.unit_id,
+        from_unit_id: fromUnitId,
         to_unit_id: transferToUnitId,
         transfer_order_no: transferOrderNo.trim(),
         ravanagi_gd_no: ravanagiGdNo.trim(),
@@ -852,19 +937,27 @@ export function MunshiGdDeskView() {
                 : 'GD Departure / Return Desk'}
             </h1>
             <p className="text-xs text-slate-500">
-              {unitName
-                ? `${unitName} · General Diary Leave Movement Register`
-                : 'General Diary Leave Movement Register'}
+              {gdUnits.length > 0
+                ? `${gdUnits.map((u) => (language === 'hi' ? u.name_hi : u.name_en)).join(' + ')} · ${
+                    coveredUnits.length > 1
+                      ? language === 'hi'
+                        ? `${coveredUnits.length} संबद्ध इकाइयाँ / शाखाएँ`
+                        : `Covering ${coveredUnits.length} linked units & offices`
+                      : 'General Diary Leave Movement Register'
+                  }`
+                : unitName
+                  ? `${unitName} · General Diary Leave Movement Register`
+                  : 'General Diary Leave Movement Register'}
             </p>
           </div>
         </div>
 
-        {profile.unit_id && (
+        {(coveredUnitIdSet.size > 0 || profile.unit_id) && (
           <button
             type="button"
             disabled={isLoading}
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-50"
           >
             <Printer className="h-3.5 w-3.5" />
             <span>
@@ -876,7 +969,7 @@ export function MunshiGdDeskView() {
         )}
       </div>
 
-      {!profile.unit_id ? (
+      {!isLoading && coveredUnitIdSet.size === 0 ? (
         <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
           <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
@@ -999,22 +1092,44 @@ export function MunshiGdDeskView() {
               })}
             </div>
 
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="relative w-full sm:max-w-sm">
-                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={
-                    activeTab === 'TRANSFER_RAVANAGI'
-                      ? language === 'hi'
-                        ? 'नाम, पीएनओ, आदेश सं., जीडी सं. या गंतव्य इकाई खोजें...'
-                        : 'Search Name, PNO, Order No., GD No., or Unit...'
-                      : 'Search Name, PNO, or GD Number...'
-                  }
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-                />
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+              <div className="flex flex-1 flex-col gap-2.5 sm:flex-row sm:items-center">
+                <div className="relative w-full sm:max-w-xs">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={
+                      activeTab === 'TRANSFER_RAVANAGI'
+                        ? language === 'hi'
+                          ? 'नाम, पीएनओ, आदेश सं., जीडी सं. या इकाई खोजें...'
+                          : 'Search Name, PNO, Order No., GD No., or Unit...'
+                        : 'Search Name, PNO, Unit, or GD Number...'
+                    }
+                    className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                {coveredUnits.length > 1 && (
+                  <select
+                    aria-label="Filter by Covered Unit"
+                    value={unitFilter}
+                    onChange={(e) => setUnitFilter(e.target.value)}
+                    className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:w-64"
+                  >
+                    <option value="ALL">
+                      {language === 'hi'
+                        ? `सभी संबद्ध इकाइयाँ / शाखाएँ (${coveredUnits.length})`
+                        : `All Linked Offices (${coveredUnits.length})`}
+                    </option>
+                    {coveredUnits.map((cu) => (
+                      <option key={cu.id} value={cu.id}>
+                        {language === 'hi' ? cu.name_hi : cu.name_en}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               {activeTab === 'TRANSFER_RAVANAGI' && (
@@ -1422,6 +1537,13 @@ export function MunshiGdDeskView() {
                             {applicant?.pno_number ?? '—'}
                             {rank ? ` · ${rank.code}` : ''}
                           </p>
+                          {coveredUnits.length > 1 && unitsById[app.unit_id] && (
+                            <span className="mt-1 inline-flex rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-800">
+                              {language === 'hi'
+                                ? unitsById[app.unit_id].name_hi
+                                : unitsById[app.unit_id].name_en}
+                            </span>
+                          )}
                         </div>
                         <span
                           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -1540,6 +1662,13 @@ export function MunshiGdDeskView() {
                               {applicant?.pno_number ?? '—'}
                               {rank ? ` · ${rank.code}` : ''}
                             </p>
+                            {coveredUnits.length > 1 && unitsById[app.unit_id] && (
+                              <span className="mt-1 inline-flex rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">
+                                {language === 'hi'
+                                  ? unitsById[app.unit_id].name_hi
+                                  : unitsById[app.unit_id].name_en}
+                              </span>
+                            )}
                           </td>
                           <td className="px-4 py-3.5 text-xs">
                             <span className="inline-flex rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-semibold text-slate-800">

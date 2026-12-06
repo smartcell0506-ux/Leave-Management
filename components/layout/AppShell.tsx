@@ -1,0 +1,311 @@
+'use client';
+
+import React, { useState } from 'react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Languages,
+  Loader2,
+  LogOut,
+  Menu,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { useLanguage } from '@/components/providers/LanguageProvider';
+import {
+  getNavItemsForProfile,
+  isRouteAllowedForProfile,
+  ROLE_DEFAULT_ROUTES,
+} from '@/lib/navigation';
+import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
+import { NavIcon } from '@/components/layout/NavIcon';
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const { profile, email, isSigningOut, signOut } = useAuth();
+  const { language, toggleLanguage, t } = useLanguage();
+
+  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  const navItems = profile
+    ? getNavItemsForProfile(profile.role, profile.seat?.authority_level)
+    : [];
+
+  const seatOrRankBadge = profile
+    ? profile.seat
+      ? language === 'hi'
+        ? profile.seat.title_hi
+        : profile.seat.title_en
+      : profile.rank
+        ? language === 'hi'
+          ? profile.rank.name_hi
+          : profile.rank.name_en
+        : t.roles[profile.role]
+    : '';
+
+  const secondaryUnitLabel = profile?.unit
+    ? language === 'hi'
+      ? profile.unit.name_hi
+      : profile.unit.name_en
+    : null;
+
+  const hasValidProfile = Boolean(profile && profile.is_active);
+  const hasRouteAccess =
+    hasValidProfile && profile
+      ? isRouteAllowedForProfile(
+          pathname,
+          profile.role,
+          profile.seat?.authority_level
+        )
+      : true;
+
+  return (
+    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+      {/* Mobile Drawer Backdrop */}
+      {isMobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px] lg:hidden"
+          onClick={() => setIsMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r border-slate-200 bg-white transition-all duration-200 lg:static ${
+          isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        } ${isCollapsed ? 'lg:w-[72px]' : 'w-64'}`}
+      >
+        {/* Brand Header */}
+        <div
+          className={`flex h-16 items-center border-b border-slate-200 px-4 ${
+            isCollapsed ? 'lg:justify-center lg:px-2' : 'justify-between'
+          }`}
+        >
+          <Link
+            href={profile ? ROLE_DEFAULT_ROUTES[profile.role] : '/'}
+            onClick={() => setIsMobileMenuOpen(false)}
+            className="flex items-center gap-3 overflow-hidden"
+          >
+            <EmblemPlaceholder size="sm" label={t.login.emblemAlt} />
+            {!isCollapsed && (
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold tracking-tight text-slate-900">
+                  {t.portalName}
+                </p>
+                <p className="truncate text-[11px] font-medium text-slate-500">
+                  {t.portalSubtitle}
+                </p>
+              </div>
+            )}
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => setIsMobileMenuOpen(false)}
+            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 lg:hidden"
+            aria-label="Close navigation menu"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Role Navigation Links */}
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Primary">
+          {navItems.map((item) => {
+            const isActive =
+              pathname === item.href || pathname.startsWith(`${item.href}/`);
+            const label = t.nav[item.labelKey];
+
+            return (
+              <Link
+                key={item.id}
+                href={item.href}
+                onClick={() => setIsMobileMenuOpen(false)}
+                title={isCollapsed ? label : undefined}
+                className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+                  isCollapsed ? 'lg:justify-center lg:px-2' : ''
+                } ${
+                  isActive
+                    ? 'bg-[#0F2744] text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <NavIcon
+                  name={item.icon}
+                  className={`h-4 w-4 shrink-0 ${
+                    isActive
+                      ? 'text-amber-300'
+                      : 'text-slate-500 group-hover:text-slate-800'
+                  }`}
+                />
+                {!isCollapsed && <span className="truncate">{label}</span>}
+              </Link>
+            );
+          })}
+        </nav>
+
+        {/* Sidebar Collapse Footer */}
+        <div className="border-t border-slate-200 p-3">
+          {!isCollapsed && profile && (
+            <div className="mb-2 rounded-xl bg-slate-50 px-3 py-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                {t.roles[profile.role]}
+              </p>
+              {secondaryUnitLabel && (
+                <p className="mt-0.5 truncate text-xs font-medium text-slate-600">
+                  {secondaryUnitLabel}
+                </p>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setIsCollapsed((prev) => !prev)}
+            className="hidden w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 lg:flex"
+            aria-label={isCollapsed ? t.header.expandSidebar : t.header.collapseSidebar}
+          >
+            {isCollapsed ? (
+              <ChevronRight className="h-4 w-4" />
+            ) : (
+              <>
+                <ChevronLeft className="h-4 w-4" />
+                <span>{t.header.collapseSidebar}</span>
+              </>
+            )}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Header */}
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen(true)}
+              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+              aria-label={t.header.openMenu}
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="hidden sm:block">
+              <p className="text-xs font-medium text-slate-500">
+                {t.portalName} &middot; {t.portalSubtitle}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            {/* User Name + Seat/Rank Badge */}
+            <div className="flex items-center gap-2.5">
+              <div className="hidden text-right sm:block">
+                <p className="text-sm font-semibold leading-tight text-slate-900">
+                  {profile?.full_name || email || 'Officer'}
+                </p>
+                {profile?.pno_number && (
+                  <p className="text-[11px] font-medium text-slate-500">
+                    PNO: {profile.pno_number}
+                  </p>
+                )}
+              </div>
+
+              {seatOrRankBadge && (
+                <span className="inline-flex items-center rounded-lg border border-[#0F2744]/15 bg-[#0F2744]/5 px-2.5 py-1 text-xs font-semibold text-[#0F2744]">
+                  {seatOrRankBadge}
+                </span>
+              )}
+            </div>
+
+            <div className="h-5 w-px bg-slate-200" aria-hidden="true" />
+
+            {/* Language Toggle */}
+            <button
+              type="button"
+              onClick={toggleLanguage}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100"
+            >
+              <Languages className="h-3.5 w-3.5 text-slate-500" />
+              <span>{t.header.languageToggle}</span>
+            </button>
+
+            {/* Logout Button */}
+            <button
+              type="button"
+              onClick={signOut}
+              disabled={isSigningOut}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isSigningOut ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <LogOut className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {isSigningOut ? t.header.loggingOut : t.header.logout}
+              </span>
+            </button>
+          </div>
+        </header>
+
+        {/* Page Body */}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8">
+          {!hasValidProfile ? (
+            <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-amber-200 bg-white p-8 text-center shadow-xs">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                <AlertTriangle className="h-6 w-6" />
+              </div>
+              <h1 className="mt-4 text-lg font-semibold text-slate-900">
+                {t.placeholders.profileMissingTitle}
+              </h1>
+              <p className="mt-2 text-sm leading-relaxed text-slate-500">
+                {t.placeholders.profileMissingDesc}
+              </p>
+              <button
+                type="button"
+                onClick={signOut}
+                disabled={isSigningOut}
+                className="mt-6 inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C]"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>{t.header.logout}</span>
+              </button>
+            </div>
+          ) : !hasRouteAccess && profile ? (
+            <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
+                <ShieldAlert className="h-6 w-6" />
+              </div>
+              <h1 className="mt-4 text-lg font-semibold text-slate-900">
+                {t.placeholders.accessDeniedTitle}
+              </h1>
+              <p className="mt-2 text-sm leading-relaxed text-slate-500">
+                {t.placeholders.accessDeniedDesc}
+              </p>
+              <Link
+                href={ROLE_DEFAULT_ROUTES[profile.role]}
+                className="mt-6 inline-flex items-center justify-center rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C]"
+              >
+                {t.placeholders.returnHome}
+              </Link>
+            </div>
+          ) : (
+            children
+          )}
+        </main>
+
+        {/* Minimal Footer */}
+        <footer className="border-t border-slate-200 bg-white px-6 py-3 text-center">
+          <p className="text-xs text-slate-500">{t.footerText}</p>
+        </footer>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,963 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  Loader2,
+  MapPin,
+  Phone,
+  ShieldAlert,
+  ThumbsDown,
+  XCircle,
+} from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { useLanguage } from '@/components/providers/LanguageProvider';
+import { useToast } from '@/components/providers/ToastProvider';
+import { Modal } from '@/components/ui/Modal';
+import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import {
+  addDaysToYmd,
+  calculateEndDate,
+  formatDisplayDate,
+  formatShortDate,
+  formatTimestampIst,
+  LEAVE_TYPE_NAMES,
+} from '@/lib/leave-schedule';
+import type {
+  ApprovalAction,
+  ApprovalLog,
+  AuthorityLevel,
+  LeaveApplication,
+  LeaveRule,
+  Profile,
+  Rank,
+  Seat,
+  Unit,
+} from '@/types/database';
+
+type ApplicantSnippet = Pick<
+  Profile,
+  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'unit_id' | 'mobile'
+>;
+
+type SeatSnippet = Pick<
+  Seat,
+  'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level'
+>;
+
+type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
+type UnitSnippet = Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'>;
+
+interface PendingInboxData {
+  seat: SeatSnippet | null;
+  applications: LeaveApplication[];
+  applicantsById: Record<string, ApplicantSnippet>;
+  ranksById: Record<string, RankSnippet>;
+  unitsById: Record<string, UnitSnippet>;
+  seatsById: Record<string, SeatSnippet>;
+  rules: LeaveRule[];
+  logsByApp: Record<string, ApprovalLog[]>;
+}
+
+const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
+  RECOMMEND: 'border-sky-200 bg-sky-50 text-sky-700',
+  NOT_RECOMMEND: 'border-amber-200 bg-amber-50 text-amber-800',
+  APPROVE: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  REJECT: 'border-red-200 bg-red-50 text-red-700',
+  AUTO_ESCALATE: 'border-purple-200 bg-purple-50 text-purple-700',
+};
+
+function getSlaStatus(receivedIso: string, nowMs: number) {
+  const receivedMs = new Date(receivedIso).getTime();
+  const diffMs = Number.isNaN(receivedMs) ? 0 : Math.max(0, nowMs - receivedMs);
+  const totalMinutes = Math.floor(diffMs / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  const exactHours = diffMs / (1000 * 60 * 60);
+
+  if (exactHours > 24) {
+    return {
+      tier: 'overdue' as const,
+      hours,
+      minutes,
+      badgeClass: 'border-red-200 bg-red-50 text-red-700',
+      labelEn: `Overdue (>24h · ${hours}h ${minutes}m)`,
+      labelHi: `अतिदेय (>24h · ${hours}घं ${minutes}मि)`,
+    };
+  }
+  if (exactHours >= 18) {
+    return {
+      tier: 'warning' as const,
+      hours,
+      minutes,
+      badgeClass: 'border-amber-200 bg-amber-50 text-amber-800',
+      labelEn: `${hours}h ${minutes}m held`,
+      labelHi: `${hours}घं ${minutes}मि से लंबित`,
+    };
+  }
+  return {
+    tier: 'healthy' as const,
+    hours,
+    minutes,
+    badgeClass: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+    labelEn: `${hours}h ${minutes}m held`,
+    labelHi: `${hours}घं ${minutes}मि से लंबित`,
+  };
+}
+
+async function fetchPendingInboxData(
+  userId: string,
+  profileSeatId: string | null
+): Promise<PendingInboxData> {
+  const supabase = createClient();
+
+  // Resolve officer's active seat
+  let resolvedSeat: SeatSnippet | null = null;
+  if (profileSeatId) {
+    const { data } = await supabase
+      .from('seats')
+      .select('id, seat_code, title_en, title_hi, authority_level')
+      .eq('id', profileSeatId)
+      .maybeSingle();
+    resolvedSeat = (data ?? null) as SeatSnippet | null;
+  } else {
+    const { data } = await supabase
+      .from('seats')
+      .select('id, seat_code, title_en, title_hi, authority_level')
+      .eq('user_id', userId)
+      .maybeSingle();
+    resolvedSeat = (data ?? null) as SeatSnippet | null;
+  }
+
+  if (!resolvedSeat) {
+    return {
+      seat: null,
+      applications: [],
+      applicantsById: {},
+      ranksById: {},
+      unitsById: {},
+      seatsById: {},
+      rules: [],
+      logsByApp: {},
+    };
+  }
+
+  const [appsRes, ranksRes, unitsRes, seatsRes, rulesRes] = await Promise.all([
+    supabase
+      .from('leave_applications')
+      .select('*')
+      .eq('status', 'PENDING')
+      .eq('current_seat_id', resolvedSeat.id)
+      .order('stage_received_at', { ascending: true }),
+    supabase.from('ranks').select('id, name_en, name_hi, code'),
+    supabase.from('units').select('id, name_en, name_hi, unit_type'),
+    supabase
+      .from('seats')
+      .select('id, seat_code, title_en, title_hi, authority_level'),
+    supabase.from('leave_rules').select('*').eq('is_active', true),
+  ]);
+
+  if (appsRes.error) throw appsRes.error;
+  if (ranksRes.error) throw ranksRes.error;
+  if (unitsRes.error) throw unitsRes.error;
+  if (seatsRes.error) throw seatsRes.error;
+  if (rulesRes.error) throw rulesRes.error;
+
+  const applications = (appsRes.data ?? []) as LeaveApplication[];
+
+  const ranksById: Record<string, RankSnippet> = {};
+  ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
+    ranksById[r.id] = r;
+  });
+
+  const unitsById: Record<string, UnitSnippet> = {};
+  ((unitsRes.data ?? []) as UnitSnippet[]).forEach((u) => {
+    unitsById[u.id] = u;
+  });
+
+  const seatsById: Record<string, SeatSnippet> = {};
+  ((seatsRes.data ?? []) as SeatSnippet[]).forEach((s) => {
+    seatsById[s.id] = s;
+  });
+
+  const applicantsById: Record<string, ApplicantSnippet> = {};
+  const logsByApp: Record<string, ApprovalLog[]> = {};
+
+  if (applications.length > 0) {
+    const applicantIds = Array.from(new Set(applications.map((a) => a.applicant_id)));
+    const appIds = applications.map((a) => a.id);
+
+    const [applicantsRes, logsRes] = await Promise.all([
+      supabase
+        .from('profiles')
+        .select('id, pno_number, full_name, rank_id, unit_id, mobile')
+        .in('id', applicantIds),
+      supabase
+        .from('approval_logs')
+        .select('*')
+        .in('application_id', appIds)
+        .order('created_at', { ascending: true }),
+    ]);
+
+    if (applicantsRes.error) throw applicantsRes.error;
+    if (logsRes.error) throw logsRes.error;
+
+    ((applicantsRes.data ?? []) as ApplicantSnippet[]).forEach((p) => {
+      applicantsById[p.id] = p;
+    });
+
+    ((logsRes.data ?? []) as ApprovalLog[]).forEach((log) => {
+      if (!logsByApp[log.application_id]) {
+        logsByApp[log.application_id] = [];
+      }
+      logsByApp[log.application_id].push(log);
+    });
+  }
+
+  return {
+    seat: resolvedSeat,
+    applications,
+    applicantsById,
+    ranksById,
+    unitsById,
+    seatsById,
+    rules: (rulesRes.data ?? []) as LeaveRule[],
+    logsByApp,
+  };
+}
+
+export function PendingApprovalsInbox() {
+  const { profile } = useAuth();
+  const { language } = useLanguage();
+  const toast = useToast();
+
+  const [data, setData] = useState<PendingInboxData | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Review modal state
+  const [reviewApp, setReviewApp] = useState<LeaveApplication | null>(null);
+  const [daysInput, setDaysInput] = useState<string>('1');
+  const [remarks, setRemarks] = useState<string>('');
+  const [remarksError, setRemarksError] = useState<string | null>(null);
+  const [actingAction, setActingAction] = useState<
+    'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMEND' | 'REJECT' | null
+  >(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const reloadInbox = useCallback(async () => {
+    if (!profile) return;
+    try {
+      const next = await fetchPendingInboxData(profile.id, profile.seat_id);
+      setData(next);
+    } catch (err) {
+      toast.error(
+        language === 'hi'
+          ? 'लंबित आवेदन लोड करने में त्रुटि'
+          : 'Failed to load pending approvals',
+        err instanceof Error ? err.message : undefined
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, [profile, toast, language]);
+
+  useEffect(() => {
+    if (!profile) return;
+    let cancelled = false;
+
+    fetchPendingInboxData(profile.id, profile.seat_id)
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          toast.error(
+            language === 'hi'
+              ? 'लंबित आवेदन लोड करने में त्रुटि'
+              : 'Failed to load pending approvals',
+            err instanceof Error ? err.message : undefined
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [profile, toast, language]);
+
+  function openReviewModal(app: LeaveApplication) {
+    setReviewApp(app);
+    setDaysInput(String(app.current_recommended_days));
+    setRemarks('');
+    setRemarksError(null);
+  }
+
+  const parsedDays = useMemo(() => {
+    const n = Number(daysInput);
+    if (!Number.isInteger(n)) return NaN;
+    return n;
+  }, [daysInput]);
+
+  const daysBoundaryError = useMemo(() => {
+    if (!reviewApp) return null;
+    if (!daysInput.trim() || Number.isNaN(parsedDays)) {
+      return language === 'hi'
+        ? 'कृपया दिनों की मान्य संख्या दर्ज करें।'
+        : 'Enter a valid whole number of days.';
+    }
+    if (parsedDays < 1 || parsedDays > reviewApp.applied_days) {
+      return language === 'hi'
+        ? `दिन 1 से ${reviewApp.applied_days} (आवेदित दिन) के बीच होने चाहिए।`
+        : `Days must be between 1 and ${reviewApp.applied_days} (applied days).`;
+    }
+    return null;
+  }, [reviewApp, daysInput, parsedDays, language]);
+
+  const authorityLimitInfo = useMemo(() => {
+    if (!reviewApp || !data?.seat) {
+      return { maxApprovalDays: 0, isSsp: false, hasRule: false };
+    }
+    const level: AuthorityLevel = data.seat.authority_level;
+    if (level === 4) {
+      return {
+        maxApprovalDays: reviewApp.applied_days,
+        isSsp: true,
+        hasRule: true,
+      };
+    }
+
+    const applicant = data.applicantsById[reviewApp.applicant_id];
+    const rule = data.rules.find(
+      (r) =>
+        r.rank_id === applicant?.rank_id &&
+        r.leave_type === reviewApp.leave_type &&
+        r.is_active
+    );
+
+    if (!rule) {
+      return { maxApprovalDays: 0, isSsp: false, hasRule: false };
+    }
+
+    const maxApprovalDays =
+      level === 1
+        ? rule.level_1_max_days
+        : level === 2
+          ? rule.level_2_max_days
+          : rule.level_3_max_days;
+
+    return { maxApprovalDays, isSsp: false, hasRule: true };
+  }, [reviewApp, data]);
+
+  const exceedsOfficerLimit =
+    !authorityLimitInfo.isSsp &&
+    !daysBoundaryError &&
+    parsedDays > authorityLimitInfo.maxApprovalDays;
+
+  const canApprove =
+    Boolean(reviewApp) &&
+    !daysBoundaryError &&
+    (authorityLimitInfo.isSsp ||
+      (authorityLimitInfo.hasRule &&
+        parsedDays <= authorityLimitInfo.maxApprovalDays));
+
+  const canForward =
+    Boolean(reviewApp && data?.seat) &&
+    (data?.seat?.authority_level ?? 4) < 4 &&
+    !daysBoundaryError;
+
+  async function executeAction(
+    action: 'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMEND' | 'REJECT'
+  ) {
+    if (!reviewApp) return;
+    setRemarksError(null);
+
+    if (daysBoundaryError) {
+      toast.error('Invalid days', daysBoundaryError);
+      return;
+    }
+
+    const trimmedRemarks = remarks.trim();
+    if ((action === 'NOT_RECOMMEND' || action === 'REJECT') && !trimmedRemarks) {
+      setRemarksError(
+        language === 'hi'
+          ? 'असंस्तुति या अस्वीकृति के लिए टिप्पणी अनिवार्य है।'
+          : 'Remarks are mandatory for Not Recommend and Reject actions.'
+      );
+      return;
+    }
+
+    setActingAction(action);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.rpc('process_leave_action', {
+        p_application_id: reviewApp.id,
+        p_action: action,
+        p_days: parsedDays,
+        p_remarks: trimmedRemarks || null,
+      });
+
+      if (error) throw error;
+
+      const actionLabel =
+        action === 'APPROVE'
+          ? language === 'hi'
+            ? 'अवकाश स्वीकृत'
+            : 'Leave Approved'
+          : action === 'REJECT'
+            ? language === 'hi'
+              ? 'अवकाश अस्वीकृत'
+              : 'Leave Rejected'
+            : action === 'RECOMMEND'
+              ? language === 'hi'
+                ? 'संस्तुति कर अग्रेषित'
+                : 'Recommended & Forwarded'
+              : language === 'hi'
+                ? 'असंस्तुति कर अग्रेषित'
+                : 'Not Recommended & Forwarded';
+
+      toast.success(
+        actionLabel,
+        `${data?.applicantsById[reviewApp.applicant_id]?.full_name ?? 'Application'} (${parsedDays}d)`
+      );
+
+      setReviewApp(null);
+      await reloadInbox();
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'कार्यवाही असफल रही' : 'Action failed',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setActingAction(null);
+    }
+  }
+
+  if (!profile) return null;
+
+  const reviewApplicant = reviewApp
+    ? data?.applicantsById[reviewApp.applicant_id]
+    : undefined;
+  const reviewRank = reviewApplicant?.rank_id
+    ? data?.ranksById[reviewApplicant.rank_id]
+    : undefined;
+  const reviewUnit = reviewApp ? data?.unitsById[reviewApp.unit_id] : undefined;
+  const reviewLogs = reviewApp ? data?.logsByApp[reviewApp.id] ?? [] : [];
+
+  const recalculatedEndDate =
+    reviewApp && !daysBoundaryError
+      ? calculateEndDate(reviewApp.start_date, parsedDays)
+      : reviewApp?.end_date ?? '';
+  const recalculatedReturnDay = recalculatedEndDate
+    ? addDaysToYmd(recalculatedEndDate, 1)
+    : '';
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6">
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
+            <ClipboardCheck className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
+              {language === 'hi' ? 'लंबित स्वीकृतियाँ' : 'Pending Approvals'}
+            </h1>
+            <p className="text-xs text-slate-500">
+              {data?.seat
+                ? `${language === 'hi' ? data.seat.title_hi : data.seat.title_en} (${data.seat.seat_code})`
+                : language === 'hi'
+                  ? 'आपके पद पर लंबित अवकाश आवेदन'
+                  : 'Leave applications awaiting action at your authority seat'}
+            </p>
+          </div>
+        </div>
+
+        {data?.seat && (
+          <span className="inline-flex items-center self-start rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">
+            {data.applications.length}{' '}
+            {language === 'hi' ? 'लंबित फ़ाइलें' : 'Pending in Inbox'}
+          </span>
+        )}
+      </div>
+
+      {/* Main Inbox */}
+      {isLoading ? (
+        <TableSkeleton rows={5} columns={6} />
+      ) : !data?.seat ? (
+        <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
+          <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
+          <h2 className="mt-3 text-base font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'अधिकारी सीट आवंटित नहीं है'
+              : 'No Authority Seat Assigned'}
+          </h2>
+          <p className="mt-1 text-xs text-slate-500">
+            {language === 'hi'
+              ? 'सुपर एडमिन से अपने प्रोफ़ाइल को किसी Authority Seat से लिंक कराएं।'
+              : 'Please ask Super Admin to assign an Authority Seat to your account in Authority Seats / User Management.'}
+          </p>
+        </div>
+      ) : data.applications.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
+          <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-500" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'कोई लंबित आवेदन नहीं है'
+              : 'All caught up — no pending approvals'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            {language === 'hi'
+              ? 'आपके पद पर इस समय कोई अवकाश आवेदन लंबित नहीं है।'
+              : 'There are currently no leave files waiting at your seat.'}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {data.applications.map((app) => {
+            const applicant = data.applicantsById[app.applicant_id];
+            const rank = applicant?.rank_id ? data.ranksById[applicant.rank_id] : null;
+            const unit = data.unitsById[app.unit_id];
+            const appLogs = data.logsByApp[app.id] ?? [];
+            const lastRecLog = [...appLogs]
+              .reverse()
+              .find((l) => l.action === 'RECOMMEND' || l.action === 'NOT_RECOMMEND');
+            const lastRecSeat = lastRecLog?.actor_seat_id
+              ? data.seatsById[lastRecLog.actor_seat_id]
+              : null;
+
+            const sla = getSlaStatus(app.stage_received_at, nowMs);
+
+            return (
+              <div
+                key={app.id}
+                className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs transition-colors hover:border-slate-300 lg:flex-row lg:items-center lg:justify-between"
+              >
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-slate-900">
+                      {applicant?.full_name ?? 'Unknown Applicant'}
+                    </span>
+                    {applicant?.pno_number && (
+                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                        PNO: {applicant.pno_number}
+                      </span>
+                    )}
+                    {rank && (
+                      <span className="text-xs font-medium text-slate-600">
+                        {language === 'hi' ? rank.name_hi : rank.name_en}
+                      </span>
+                    )}
+                    <span className="text-slate-300">·</span>
+                    <span className="text-xs font-medium text-slate-600">
+                      {unit
+                        ? language === 'hi'
+                          ? unit.name_hi
+                          : unit.name_en
+                        : '—'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                    <span className="inline-flex rounded-md border border-[#0F2744]/20 bg-[#0F2744]/5 px-2 py-0.5 font-semibold text-[#0F2744]">
+                      {app.leave_type}
+                    </span>
+                    <span className="text-slate-600">
+                      {language === 'hi' ? 'प्रारंभ:' : 'Starts:'}{' '}
+                      <strong className="text-slate-900">
+                        {formatDisplayDate(app.start_date, language)}
+                      </strong>
+                    </span>
+
+                    {/* Days Comparison Badge */}
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-medium text-slate-700">
+                      <span>Applied: {app.applied_days}d</span>
+                      <span className="text-slate-300">|</span>
+                      <span
+                        className={
+                          app.current_recommended_days < app.applied_days
+                            ? 'font-semibold text-amber-700'
+                            : 'font-semibold text-emerald-700'
+                        }
+                      >
+                        {lastRecSeat
+                          ? `L${lastRecSeat.authority_level} Rec: ${app.current_recommended_days}d`
+                          : `Current Rec: ${app.current_recommended_days}d`}
+                      </span>
+                    </span>
+
+                    {/* 24-Hour SLA Badge */}
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${sla.badgeClass}`}
+                    >
+                      <Clock className="h-3 w-3" />
+                      <span>{language === 'hi' ? sla.labelHi : sla.labelEn}</span>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => openReviewModal(app)}
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
+                  >
+                    <span>
+                      {language === 'hi'
+                        ? 'समीक्षा एवं कार्यवाही करें'
+                        : 'Review & Take Action'}
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Review & Take Action Modal */}
+      <Modal
+        open={Boolean(reviewApp)}
+        onClose={() => !actingAction && setReviewApp(null)}
+        title={
+          reviewApp
+            ? `${language === 'hi' ? 'अवकाश समीक्षा' : 'Review Application'} #${reviewApp.id
+                .slice(0, 8)
+                .toUpperCase()}`
+            : ''
+        }
+        subtitle={
+          reviewApplicant
+            ? `${reviewApplicant.full_name} (${reviewApplicant.pno_number}) · ${
+                reviewRank
+                  ? language === 'hi'
+                    ? reviewRank.name_hi
+                    : reviewRank.name_en
+                  : ''
+              }`
+            : undefined
+        }
+        maxWidthClass="max-w-2xl"
+      >
+        {reviewApp && (
+          <div className="space-y-5">
+            {/* Applicant & Leave Summary */}
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-4">
+              <div>
+                <p className="text-slate-500">
+                  {language === 'hi' ? 'इकाई / थाना' : 'Unit / Thana'}
+                </p>
+                <p className="mt-0.5 font-semibold text-slate-900">
+                  {reviewUnit
+                    ? language === 'hi'
+                      ? reviewUnit.name_hi
+                      : reviewUnit.name_en
+                    : '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">
+                  {language === 'hi' ? 'अवकाश प्रकार' : 'Leave Type'}
+                </p>
+                <p className="mt-0.5 font-semibold text-slate-900">
+                  {LEAVE_TYPE_NAMES[reviewApp.leave_type][language]}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">
+                  {language === 'hi' ? 'आवेदित दिन' : 'Applied Days'}
+                </p>
+                <p className="mt-0.5 font-semibold text-slate-900">
+                  {reviewApp.applied_days} {language === 'hi' ? 'दिन' : 'days'}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">
+                  {language === 'hi' ? 'आपकी स्वीकृति सीमा' : 'Your Limit'}
+                </p>
+                <p className="mt-0.5 font-semibold text-[#0F2744]">
+                  {authorityLimitInfo.isSsp
+                    ? language === 'hi'
+                      ? 'पूर्ण अधिकार (SSP)'
+                      : 'Full (SSP)'
+                    : `${authorityLimitInfo.maxApprovalDays} ${
+                        language === 'hi' ? 'दिन' : 'days'
+                      }`}
+                </p>
+              </div>
+            </div>
+
+            {/* Reason & Contact */}
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+              <p className="font-semibold text-slate-500">
+                {language === 'hi' ? 'आवेदन का कारण' : 'Reason for Leave'}
+              </p>
+              <p className="leading-relaxed text-slate-800">{reviewApp.reason}</p>
+              {(reviewApp.leave_address || reviewApp.contact_mobile) && (
+                <div className="flex flex-wrap gap-4 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
+                  {reviewApp.leave_address && (
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                      {reviewApp.leave_address}
+                    </span>
+                  )}
+                  {reviewApp.contact_mobile && (
+                    <span className="inline-flex items-center gap-1 font-mono">
+                      <Phone className="h-3.5 w-3.5 text-slate-400" />
+                      {reviewApp.contact_mobile}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Editable Days Input + Live Schedule Preview */}
+            <div className="grid gap-4 rounded-xl border border-[#0F2744]/15 bg-[#0F2744]/[0.02] p-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="days_to_grant"
+                  className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
+                >
+                  {language === 'hi'
+                    ? 'स्वीकृत / अनुशंसित दिन (Days to Grant)'
+                    : 'Days to Grant / Recommend'}
+                </label>
+                <input
+                  id="days_to_grant"
+                  type="number"
+                  min={1}
+                  max={reviewApp.applied_days}
+                  value={daysInput}
+                  onChange={(e) => setDaysInput(e.target.value)}
+                  disabled={Boolean(actingAction)}
+                  className={`mt-1.5 w-full rounded-xl border px-3.5 py-2 text-sm font-semibold focus:outline-none ${
+                    daysBoundaryError
+                      ? 'border-red-400 bg-red-50 text-red-700'
+                      : 'border-slate-300 bg-white text-slate-900 focus:border-[#0F2744]'
+                  }`}
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {language === 'hi'
+                    ? `न्यूनतम 1, अधिकतम ${reviewApp.applied_days} दिन (आवेदित सीमा)`
+                    : `Allowed range: 1 to ${reviewApp.applied_days} days (applied days)`}
+                </p>
+                {daysBoundaryError && (
+                  <p className="mt-1 text-xs font-medium text-red-600">
+                    {daysBoundaryError}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3 text-xs">
+                <p className="font-semibold text-slate-500">
+                  {language === 'hi'
+                    ? 'संशोधित अवकाश एवं आमद पूर्वावलोकन'
+                    : 'Schedule Preview for Selected Days'}
+                </p>
+                <p className="text-slate-700">
+                  <span className="font-medium">रवानगी:</span>{' '}
+                  {formatShortDate(addDaysToYmd(reviewApp.start_date, -1), language)},
+                  12:00 PM के बाद
+                </p>
+                <p className="text-slate-900 font-semibold">
+                  {formatDisplayDate(reviewApp.start_date, language)} –{' '}
+                  {formatDisplayDate(recalculatedEndDate, language)}
+                </p>
+                <p className="text-amber-700">
+                  <span className="font-medium">आमद:</span>{' '}
+                  {formatShortDate(recalculatedReturnDay, language)}, 12:00 PM से पहले
+                </p>
+              </div>
+            </div>
+
+            {/* Previous Approval Logs */}
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                {language === 'hi'
+                  ? 'पूर्व अधिकारी टिप्पणियाँ (Approval History)'
+                  : 'Previous Approval History'}
+              </p>
+              {reviewLogs.length === 0 ? (
+                <p className="mt-1.5 text-xs italic text-slate-400">
+                  {language === 'hi'
+                    ? 'अभी तक कोई पूर्व कार्यवाही दर्ज नहीं है।'
+                    : 'First level review — no prior officer actions.'}
+                </p>
+              ) : (
+                <div className="mt-2 space-y-2">
+                  {reviewLogs.map((log) => {
+                    const logSeat = log.actor_seat_id
+                      ? data?.seatsById[log.actor_seat_id]
+                      : null;
+                    return (
+                      <div
+                        key={log.id}
+                        className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900">
+                            {log.actor_name}
+                            {logSeat
+                              ? ` (${
+                                  language === 'hi'
+                                    ? logSeat.title_hi
+                                    : logSeat.title_en
+                                })`
+                              : ''}
+                          </span>
+                          <span
+                            className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                              ACTION_BADGE_STYLES[log.action]
+                            }`}
+                          >
+                            {log.action}
+                            {log.days_recommended ? ` · ${log.days_recommended}d` : ''}
+                          </span>
+                        </div>
+                        {log.remarks && (
+                          <p className="mt-1 text-slate-600">{log.remarks}</p>
+                        )}
+                        <p className="mt-1 text-[10px] text-slate-400">
+                          {formatTimestampIst(log.created_at, language)}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Remarks Input */}
+            <div>
+              <label
+                htmlFor="action_remarks"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
+              >
+                {language === 'hi'
+                  ? 'अभ्युक्ति / टिप्पणी (असंस्तुति व अस्वीकृति हेतु अनिवार्य)'
+                  : 'Remarks (Mandatory for Not Recommend / Reject)'}
+              </label>
+              <textarea
+                id="action_remarks"
+                rows={2}
+                value={remarks}
+                onChange={(e) => {
+                  setRemarks(e.target.value);
+                  if (remarksError) setRemarksError(null);
+                }}
+                disabled={Boolean(actingAction)}
+                placeholder={
+                  language === 'hi'
+                    ? 'अपनी टिप्पणी या निर्देश दर्ज करें...'
+                    : 'Enter review remarks or instructions...'
+                }
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+              {remarksError && (
+                <p className="mt-1 flex items-center gap-1 text-xs font-medium text-red-600">
+                  <AlertCircle className="h-3.5 w-3.5" />
+                  <span>{remarksError}</span>
+                </p>
+              )}
+            </div>
+
+            {/* Limit Exceeded Helper Notice */}
+            {exceedsOfficerLimit && (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  Limit exceeded (Max {authorityLimitInfo.maxApprovalDays} days). Please
+                  Recommend &amp; Forward to senior authority.
+                </span>
+              </div>
+            )}
+
+            {/* Action Buttons */}
+            <div className="grid gap-2.5 border-t border-slate-100 pt-4 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={!canApprove || Boolean(actingAction)}
+                title={
+                  exceedsOfficerLimit
+                    ? `Limit exceeded (Max ${authorityLimitInfo.maxApprovalDays} days). Please Recommend & Forward to senior authority.`
+                    : undefined
+                }
+                onClick={() => executeAction('APPROVE')}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+              >
+                {actingAction === 'APPROVE' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4" />
+                )}
+                <span>APPROVE (स्वीकृत करें)</span>
+              </button>
+
+              {(data?.seat?.authority_level ?? 4) < 4 && (
+                <button
+                  type="button"
+                  disabled={!canForward || Boolean(actingAction)}
+                  onClick={() => executeAction('RECOMMEND')}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#16365C] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {actingAction === 'RECOMMEND' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ArrowRight className="h-4 w-4" />
+                  )}
+                  <span>RECOMMEND &amp; FORWARD (संस्तुति कर अग्रेषित करें)</span>
+                </button>
+              )}
+
+              {(data?.seat?.authority_level ?? 4) < 4 && (
+                <button
+                  type="button"
+                  disabled={!canForward || Boolean(actingAction)}
+                  onClick={() => executeAction('NOT_RECOMMEND')}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {actingAction === 'NOT_RECOMMEND' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ThumbsDown className="h-4 w-4" />
+                  )}
+                  <span>NOT RECOMMEND &amp; FORWARD (असंस्तुति कर अग्रेषित करें)</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={Boolean(daysBoundaryError) || Boolean(actingAction)}
+                onClick={() => executeAction('REJECT')}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {actingAction === 'REJECT' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <XCircle className="h-4 w-4" />
+                )}
+                <span>REJECT (अस्वीकृत करें)</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

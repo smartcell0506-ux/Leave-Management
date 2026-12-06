@@ -1,0 +1,547 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  GitBranch,
+  Loader2,
+  Save,
+  Search,
+} from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
+import { useLanguage } from '@/components/providers/LanguageProvider';
+import { useToast } from '@/components/providers/ToastProvider';
+import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import type { RoutingMatrix, Seat, Unit } from '@/types/database';
+
+type RoutingUnitFilter = 'ALL' | 'THANA' | 'OFFICES';
+
+interface RoutingDraft {
+  level_1_seat_id: string;
+  level_2_seat_id: string;
+  level_3_seat_id: string;
+  level_4_seat_id: string;
+}
+
+async function fetchRoutingData(): Promise<{
+  units: Unit[];
+  seats: Seat[];
+  initialMap: Record<string, RoutingDraft>;
+}> {
+  const supabase = createClient();
+  const [unitsRes, seatsRes, matrixRes] = await Promise.all([
+    supabase
+      .from('units')
+      .select('*')
+      .eq('is_active', true)
+      .order('unit_type', { ascending: true })
+      .order('name_en', { ascending: true }),
+    supabase
+      .from('seats')
+      .select('*')
+      .order('authority_level', { ascending: true })
+      .order('title_en', { ascending: true }),
+    supabase.from('routing_matrix').select('*'),
+  ]);
+
+  if (unitsRes.error) throw unitsRes.error;
+  if (seatsRes.error) throw seatsRes.error;
+  if (matrixRes.error) throw matrixRes.error;
+
+  const activeUnits = (unitsRes.data ?? []) as Unit[];
+  const allSeats = (seatsRes.data ?? []) as Seat[];
+  const matrixRows = (matrixRes.data ?? []) as RoutingMatrix[];
+
+  const matrixByUnit = new Map<string, RoutingMatrix>();
+  matrixRows.forEach((row) => matrixByUnit.set(row.unit_id, row));
+
+  const initialMap: Record<string, RoutingDraft> = {};
+  activeUnits.forEach((unit) => {
+    const existing = matrixByUnit.get(unit.id);
+    initialMap[unit.id] = {
+      level_1_seat_id: existing?.level_1_seat_id ?? '',
+      level_2_seat_id: existing?.level_2_seat_id ?? '',
+      level_3_seat_id: existing?.level_3_seat_id ?? '',
+      level_4_seat_id: existing?.level_4_seat_id ?? '',
+    };
+  });
+
+  return { units: activeUnits, seats: allSeats, initialMap };
+}
+
+export function RoutingMatrixManager() {
+  const { language } = useLanguage();
+  const toast = useToast();
+  const [units, setUnits] = useState<Unit[]>([]);
+  const [seats, setSeats] = useState<Seat[]>([]);
+  const [savedMatrix, setSavedMatrix] = useState<Record<string, RoutingDraft>>({});
+  const [drafts, setDrafts] = useState<Record<string, RoutingDraft>>({});
+  const [isLoading, setIsLoading] = useState(true);
+  const [unitFilter, setUnitFilter] = useState<RoutingUnitFilter>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [savingUnitId, setSavingUnitId] = useState<string | null>(null);
+  const [isBulkSaving, setIsBulkSaving] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchRoutingData()
+      .then((data) => {
+        if (!cancelled) {
+          setUnits(data.units);
+          setSeats(data.seats);
+          setSavedMatrix(data.initialMap);
+          setDrafts(data.initialMap);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          toast.error(
+            'Failed to load routing matrix',
+            err instanceof Error ? err.message : 'Please try again.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [toast]);
+
+  const seatsByLevel = useMemo(() => {
+    return {
+      1: seats.filter((s) => s.authority_level === 1),
+      2: seats.filter((s) => s.authority_level === 2),
+      3: seats.filter((s) => s.authority_level === 3),
+      4: seats.filter((s) => s.authority_level === 4),
+    };
+  }, [seats]);
+
+  const filteredUnits = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return units.filter((unit) => {
+      if (unitFilter === 'THANA' && unit.unit_type !== 'THANA') return false;
+      if (
+        unitFilter === 'OFFICES' &&
+        unit.unit_type !== 'OFFICE' &&
+        unit.unit_type !== 'SSP_OFFICE'
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        unit.name_en.toLowerCase().includes(q) ||
+        unit.name_hi.toLowerCase().includes(q)
+      );
+    });
+  }, [units, unitFilter, searchQuery]);
+
+  function isRowDirty(unitId: string): boolean {
+    const saved = savedMatrix[unitId];
+    const draft = drafts[unitId];
+    if (!saved || !draft) return false;
+    return (
+      saved.level_1_seat_id !== draft.level_1_seat_id ||
+      saved.level_2_seat_id !== draft.level_2_seat_id ||
+      saved.level_3_seat_id !== draft.level_3_seat_id ||
+      saved.level_4_seat_id !== draft.level_4_seat_id
+    );
+  }
+
+  const dirtyUnitIds = useMemo(
+    () => units.filter((u) => isRowDirty(u.id)).map((u) => u.id),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [units, drafts, savedMatrix]
+  );
+
+  function updateDraft(
+    unitId: string,
+    field: keyof RoutingDraft,
+    value: string
+  ) {
+    setDrafts((prev) => ({
+      ...prev,
+      [unitId]: {
+        ...(prev[unitId] ?? {
+          level_1_seat_id: '',
+          level_2_seat_id: '',
+          level_3_seat_id: '',
+          level_4_seat_id: '',
+        }),
+        [field]: value,
+      },
+    }));
+  }
+
+  async function saveUnitRouting(unit: Unit) {
+    const draft = drafts[unit.id];
+    if (!draft) return;
+
+    if (!draft.level_4_seat_id) {
+      toast.error(
+        'Level 4 (SSP) seat required',
+        `Please select an SSP seat for ${unit.name_en} before saving.`
+      );
+      return;
+    }
+
+    setSavingUnitId(unit.id);
+    try {
+      const supabase = createClient();
+      const payload = {
+        unit_id: unit.id,
+        level_1_seat_id: draft.level_1_seat_id || null,
+        level_2_seat_id: draft.level_2_seat_id || null,
+        level_3_seat_id: draft.level_3_seat_id || null,
+        level_4_seat_id: draft.level_4_seat_id,
+      };
+
+      const { error } = await supabase
+        .from('routing_matrix')
+        .upsert(payload, { onConflict: 'unit_id' });
+
+      if (error) throw error;
+
+      setSavedMatrix((prev) => ({
+        ...prev,
+        [unit.id]: { ...draft },
+      }));
+
+      toast.success('Routing saved', `Authority chain updated for ${unit.name_en}.`);
+    } catch (err) {
+      toast.error(
+        'Failed to save routing',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setSavingUnitId(null);
+    }
+  }
+
+  async function handleSaveAllDirty() {
+    const invalidUnits = dirtyUnitIds.filter((id) => !drafts[id]?.level_4_seat_id);
+    if (invalidUnits.length > 0) {
+      toast.error(
+        'Missing Level 4 (SSP) seat',
+        'Every modified unit must have a Level 4 (SSP) seat selected.'
+      );
+      return;
+    }
+
+    setIsBulkSaving(true);
+    try {
+      const supabase = createClient();
+      const rows = dirtyUnitIds.map((unitId) => ({
+        unit_id: unitId,
+        level_1_seat_id: drafts[unitId].level_1_seat_id || null,
+        level_2_seat_id: drafts[unitId].level_2_seat_id || null,
+        level_3_seat_id: drafts[unitId].level_3_seat_id || null,
+        level_4_seat_id: drafts[unitId].level_4_seat_id,
+      }));
+
+      const { error } = await supabase
+        .from('routing_matrix')
+        .upsert(rows, { onConflict: 'unit_id' });
+
+      if (error) throw error;
+
+      setSavedMatrix((prev) => {
+        const next = { ...prev };
+        dirtyUnitIds.forEach((id) => {
+          next[id] = { ...drafts[id] };
+        });
+        return next;
+      });
+
+      toast.success(
+        'Bulk routing saved',
+        `Updated routing matrix for ${rows.length} unit(s).`
+      );
+    } catch (err) {
+      toast.error(
+        'Bulk save failed',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setIsBulkSaving(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
+            <GitBranch className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
+              {language === 'hi' ? 'रूटिंग मैट्रिक्स' : 'Routing Matrix'}
+            </h1>
+            <p className="text-xs text-slate-500">
+              {language === 'hi'
+                ? 'प्रत्येक सक्रिय इकाई को स्तर 1–4 अधिकारी सीटों से जोड़ें'
+                : 'Map each active unit to designation seats across approval Levels 1–4'}
+            </p>
+          </div>
+        </div>
+
+        {dirtyUnitIds.length > 0 && (
+          <button
+            type="button"
+            disabled={isBulkSaving}
+            onClick={handleSaveAllDirty}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-70"
+          >
+            {isBulkSaving ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Save className="h-4 w-4" />
+            )}
+            <span>Save All Modified ({dirtyUnitIds.length})</span>
+          </button>
+        )}
+      </div>
+
+      {/* Missing Level 4 Warning */}
+      {!isLoading && seatsByLevel[4].length === 0 && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <p>
+            No Level 4 (SSP) authority seat exists yet. Create at least one Level 4 seat in{' '}
+            <span className="font-semibold">Authority Seats</span> before saving routing rows.
+          </p>
+        </div>
+      )}
+
+      {/* Filter & Search Bar */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            { key: 'ALL' as const, label: 'All Active Units' },
+            { key: 'THANA' as const, label: 'Thanas' },
+            { key: 'OFFICES' as const, label: 'Office & SSP Office' },
+          ].map((tab) => {
+            const active = unitFilter === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setUnitFilter(tab.key)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'bg-[#0F2744] text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative w-full sm:w-72">
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search active unit..."
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+          />
+        </div>
+      </div>
+
+      {/* Routing Matrix Table */}
+      {isLoading ? (
+        <TableSkeleton rows={6} columns={6} />
+      ) : filteredUnits.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
+          <GitBranch className="mx-auto h-8 w-8 text-slate-400" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            {units.length === 0 ? 'No active units found' : 'No matching units'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            {units.length === 0
+              ? 'Add and activate units in Units & Thanas first to configure their routing chain.'
+              : 'Try changing the unit filter or search term.'}
+          </p>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+              <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="min-w-[200px] px-4 py-3.5">
+                    {language === 'hi' ? 'इकाई' : 'Unit'}
+                  </th>
+                  <th className="min-w-[190px] px-3 py-3.5">
+                    Level 1 (SHO / Incharge)
+                  </th>
+                  <th className="min-w-[180px] px-3 py-3.5">Level 2 (CO)</th>
+                  <th className="min-w-[180px] px-3 py-3.5">Level 3 (Addl. SP)</th>
+                  <th className="min-w-[190px] px-3 py-3.5">
+                    Level 4 (SSP) <span className="text-red-500">*</span>
+                  </th>
+                  <th className="px-4 py-3.5 text-right">
+                    {language === 'hi' ? 'कार्रवाई' : 'Action'}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredUnits.map((unit) => {
+                  const draft = drafts[unit.id] ?? {
+                    level_1_seat_id: '',
+                    level_2_seat_id: '',
+                    level_3_seat_id: '',
+                    level_4_seat_id: '',
+                  };
+                  const dirty = isRowDirty(unit.id);
+                  const isConfigured = Boolean(savedMatrix[unit.id]?.level_4_seat_id);
+                  const isRowSaving = savingUnitId === unit.id;
+
+                  return (
+                    <tr
+                      key={unit.id}
+                      className={`transition-colors ${
+                        dirty ? 'bg-amber-50/40' : 'hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <td className="px-4 py-3.5">
+                        <p className="font-medium text-slate-900">{unit.name_en}</p>
+                        <div className="mt-0.5 flex items-center gap-2">
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            {unit.unit_type}
+                          </span>
+                          {dirty ? (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              Unsaved
+                            </span>
+                          ) : isConfigured ? (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700">
+                              <Check className="h-3 w-3" />
+                              Configured
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-medium text-slate-400">
+                              Not set
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Level 1 */}
+                      <td className="px-3 py-3.5">
+                        <select
+                          aria-label={`${unit.name_en} Level 1 Seat`}
+                          value={draft.level_1_seat_id}
+                          onChange={(e) =>
+                            updateDraft(unit.id, 'level_1_seat_id', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0F2744] focus:outline-none"
+                        >
+                          <option value="">Skip / None</option>
+                          {seatsByLevel[1].map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.title_en} ({s.seat_code})
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+
+                      {/* Level 2 */}
+                      <td className="px-3 py-3.5">
+                        <select
+                          aria-label={`${unit.name_en} Level 2 Seat`}
+                          value={draft.level_2_seat_id}
+                          onChange={(e) =>
+                            updateDraft(unit.id, 'level_2_seat_id', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0F2744] focus:outline-none"
+                        >
+                          <option value="">Skip / None</option>
+                          {seatsByLevel[2].map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.title_en} ({s.seat_code})
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+
+                      {/* Level 3 */}
+                      <td className="px-3 py-3.5">
+                        <select
+                          aria-label={`${unit.name_en} Level 3 Seat`}
+                          value={draft.level_3_seat_id}
+                          onChange={(e) =>
+                            updateDraft(unit.id, 'level_3_seat_id', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0F2744] focus:outline-none"
+                        >
+                          <option value="">Skip / None</option>
+                          {seatsByLevel[3].map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.title_en} ({s.seat_code})
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+
+                      {/* Level 4 (Required) */}
+                      <td className="px-3 py-3.5">
+                        <select
+                          aria-label={`${unit.name_en} Level 4 Seat`}
+                          value={draft.level_4_seat_id}
+                          onChange={(e) =>
+                            updateDraft(unit.id, 'level_4_seat_id', e.target.value)
+                          }
+                          className={`w-full rounded-lg border px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0F2744] focus:outline-none ${
+                            !draft.level_4_seat_id
+                              ? 'border-amber-300 bg-amber-50/40'
+                              : 'border-slate-200 bg-white'
+                          }`}
+                        >
+                          <option value="">Select SSP (Required)</option>
+                          {seatsByLevel[4].map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.title_en} ({s.seat_code})
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+
+                      {/* Save Action */}
+                      <td className="px-4 py-3.5 text-right">
+                        <button
+                          type="button"
+                          disabled={isRowSaving || isBulkSaving || (!dirty && isConfigured)}
+                          onClick={() => saveUnitRouting(unit)}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                            dirty
+                              ? 'bg-[#0F2744] text-white hover:bg-[#16365C]'
+                              : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50'
+                          }`}
+                        >
+                          {isRowSaving ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Save className="h-3.5 w-3.5" />
+                          )}
+                          <span>Save Routing</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

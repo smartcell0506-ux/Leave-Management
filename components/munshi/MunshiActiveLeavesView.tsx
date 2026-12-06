@@ -1,0 +1,256 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  AlertTriangle,
+  CalendarCheck,
+  Printer,
+  ShieldAlert,
+} from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { useLanguage } from '@/components/providers/LanguageProvider';
+import { useToast } from '@/components/providers/ToastProvider';
+import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import { LeavePassModal } from '@/components/pass/LeavePassModal';
+import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
+import type { LeaveApplication, Profile, Rank } from '@/types/database';
+
+type ApplicantSnippet = Pick<
+  Profile,
+  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'mobile'
+>;
+type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
+
+async function fetchActiveLeavesForUnit(unitId: string): Promise<{
+  applications: LeaveApplication[];
+  applicantsById: Record<string, ApplicantSnippet>;
+  ranksById: Record<string, RankSnippet>;
+}> {
+  const supabase = createClient();
+  await supabase.rpc('flag_overstay_leaves');
+
+  const [appsRes, ranksRes] = await Promise.all([
+    supabase
+      .from('leave_applications')
+      .select('*')
+      .eq('unit_id', unitId)
+      .in('status', ['DEPARTED', 'OVERSTAY'])
+      .order('return_deadline_at', { ascending: true }),
+    supabase.from('ranks').select('id, name_en, name_hi, code'),
+  ]);
+
+  if (appsRes.error) throw appsRes.error;
+  if (ranksRes.error) throw ranksRes.error;
+
+  const applications = (appsRes.data ?? []) as LeaveApplication[];
+  const ranksById: Record<string, RankSnippet> = {};
+  ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
+    ranksById[r.id] = r;
+  });
+
+  const applicantsById: Record<string, ApplicantSnippet> = {};
+  if (applications.length > 0) {
+    const applicantIds = Array.from(new Set(applications.map((a) => a.applicant_id)));
+    const { data: profilesData, error: profilesError } = await supabase
+      .from('profiles')
+      .select('id, pno_number, full_name, rank_id, mobile')
+      .in('id', applicantIds);
+
+    if (profilesError) throw profilesError;
+    ((profilesData ?? []) as ApplicantSnippet[]).forEach((p) => {
+      applicantsById[p.id] = p;
+    });
+  }
+
+  return { applications, applicantsById, ranksById };
+}
+
+export function MunshiActiveLeavesView() {
+  const { profile } = useAuth();
+  const { language } = useLanguage();
+  const toast = useToast();
+
+  const [applications, setApplications] = useState<LeaveApplication[]>([]);
+  const [applicantsById, setApplicantsById] = useState<
+    Record<string, ApplicantSnippet>
+  >({});
+  const [ranksById, setRanksById] = useState<Record<string, RankSnippet>>({});
+  const [isLoading, setIsLoading] = useState(true);
+  const [passAppId, setPassAppId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!profile?.unit_id) return;
+    let cancelled = false;
+
+    fetchActiveLeavesForUnit(profile.unit_id)
+      .then((res) => {
+        if (cancelled) return;
+        setApplications(res.applications);
+        setApplicantsById(res.applicantsById);
+        setRanksById(res.ranksById);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          toast.error(
+            'Failed to load active leaves',
+            err instanceof Error ? err.message : undefined
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [profile?.unit_id, toast]);
+
+  const overstayCount = useMemo(
+    () => applications.filter((a) => a.status === 'OVERSTAY').length,
+    [applications]
+  );
+
+  if (!profile) return null;
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
+            <CalendarCheck className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
+              {language === 'hi' ? 'सक्रिय अवकाश' : 'Active Leaves'}
+            </h1>
+            <p className="text-xs text-slate-500">
+              Personnel currently departed on leave or flagged as overstay
+            </p>
+          </div>
+        </div>
+
+        <Link
+          href="/munshi/gd-desk"
+          className="inline-flex items-center justify-center rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C]"
+        >
+          Open GD Desk
+        </Link>
+      </div>
+
+      {overstayCount > 0 && (
+        <div className="flex items-center gap-2.5 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-semibold text-red-900">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+          <span>
+            {overstayCount} personnel flagged as OVERSTAY beyond their 12:00 PM
+            return deadline.
+          </span>
+        </div>
+      )}
+
+      {!profile.unit_id ? (
+        <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
+          <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            Unit Not Assigned
+          </p>
+        </div>
+      ) : isLoading ? (
+        <TableSkeleton rows={5} columns={5} />
+      ) : applications.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
+          <CalendarCheck className="mx-auto h-8 w-8 text-slate-400" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            No personnel currently out on leave
+          </p>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+              <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-4 py-3.5">Personnel / PNO</th>
+                  <th className="px-4 py-3.5">Leave &amp; Dates</th>
+                  <th className="px-4 py-3.5">GD Departure No.</th>
+                  <th className="px-4 py-3.5">Return Deadline</th>
+                  <th className="px-4 py-3.5">Status</th>
+                  <th className="px-4 py-3.5 text-right">Pass</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {applications.map((app) => {
+                  const applicant = applicantsById[app.applicant_id];
+                  const rank = applicant?.rank_id
+                    ? ranksById[applicant.rank_id]
+                    : null;
+                  const isOverstay = app.status === 'OVERSTAY';
+
+                  return (
+                    <tr
+                      key={app.id}
+                      className={isOverstay ? 'bg-red-50/40' : 'hover:bg-slate-50/70'}
+                    >
+                      <td className="px-4 py-3.5">
+                        <p className="font-medium text-slate-900">
+                          {applicant?.full_name ?? '—'}
+                        </p>
+                        <p className="font-mono text-[11px] text-slate-500">
+                          {applicant?.pno_number ?? '—'}
+                          {rank ? ` · ${rank.code}` : ''}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-700">
+                        <span className="font-semibold">{app.leave_type}</span> (
+                        {app.current_recommended_days}d) ·{' '}
+                        {formatDisplayDate(app.start_date, language)} –{' '}
+                        {formatDisplayDate(app.end_date, language)}
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-xs text-slate-700">
+                        {app.gd_departure_no || '—'}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-700">
+                        {app.return_deadline_at
+                          ? formatTimestampIst(app.return_deadline_at, language)
+                          : '—'}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                            isOverstay
+                              ? 'border-red-300 bg-red-100 text-red-800'
+                              : 'border-sky-200 bg-sky-50 text-sky-700'
+                          }`}
+                        >
+                          {isOverstay && <AlertTriangle className="h-3 w-3" />}
+                          <span>{app.status}</span>
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setPassAppId(app.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          <span>Leave Pass</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      <LeavePassModal
+        applicationId={passAppId}
+        onClose={() => setPassAppId(null)}
+      />
+    </div>
+  );
+}

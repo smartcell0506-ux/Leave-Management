@@ -1,0 +1,164 @@
+export type UnitType = 'THANA' | 'OFFICE' | 'SSP_OFFICE';
+
+export type AuthorityLevel = 1 | 2 | 3 | 4;
+
+export type LeaveType = 'CL' | 'EL' | 'CCL' | 'MEDICAL';
+
+export type UserRole = 'SUPER_ADMIN' | 'AUTHORITY' | 'MUNSHI' | 'APPLICANT';
+
+export type ApplicationStatus =
+  | 'PENDING'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'DEPARTED'
+  | 'RETURNED'
+  | 'OVERSTAY';
+
+export type ApprovalAction =
+  | 'RECOMMEND'
+  | 'NOT_RECOMMEND'
+  | 'APPROVE'
+  | 'REJECT'
+  | 'AUTO_ESCALATE';
+
+export interface Rank {
+  id: string;
+  name_en: string;
+  name_hi: string;
+  code: string;
+  is_gazetted: boolean;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface Unit {
+  id: string;
+  name_en: string;
+  name_hi: string;
+  unit_type: UnitType;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface Seat {
+  id: string;
+  seat_code: string;
+  title_en: string;
+  title_hi: string;
+  authority_level: AuthorityLevel;
+  current_officer_name: string | null;
+  current_officer_mobile: string | null;
+  user_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RoutingMatrix {
+  id: string;
+  unit_id: string;
+  level_1_seat_id: string | null;
+  level_2_seat_id: string | null;
+  level_3_seat_id: string | null;
+  level_4_seat_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LeaveRule {
+  id: string;
+  rank_id: string;
+  leave_type: LeaveType;
+  max_days_per_application: number;
+  level_1_max_days: number;
+  level_2_max_days: number;
+  level_3_max_days: number;
+  level_4_max_days: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Profile {
+  id: string;
+  pno_number: string;
+  full_name: string;
+  rank_id: string | null;
+  unit_id: string | null;
+  role: UserRole;
+  seat_id: string | null;
+  mobile: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProfileWithDetails extends Profile {
+  rank: Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'> | null;
+  unit: Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'> | null;
+  seat: Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level'> | null;
+}
+
+export interface LeaveApplication {
+  id: string;
+  applicant_id: string;
+  unit_id: string;
+  leave_type: LeaveType;
+  applied_days: number;
+  current_recommended_days: number;
+  start_date: string;
+  end_date: string;
+  departure_eligible_at: string | null;
+  return_deadline_at: string | null;
+  reason: string;
+  leave_address: string | null;
+  contact_mobile: string | null;
+  current_stage: AuthorityLevel;
+  current_seat_id: string | null;
+  stage_received_at: string;
+  status: ApplicationStatus;
+  gd_departure_no: string | null;
+  gd_return_no: string | null;
+  departed_at: string | null;
+  returned_at: string | null;
+  gd_remarks: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ApprovalLog {
+  id: string;
+  application_id: string;
+  actor_seat_id: string | null;
+  actor_name: string;
+  action: ApprovalAction;
+  days_recommended: number | null;
+  remarks: string | null;
+  created_at: string;
+}
+
+export interface PublicLeavePass {
+  application_id: string;
+  status: ApplicationStatus;
+  leave_type: LeaveType;
+  approved_days: number;
+  start_date: string;
+  end_date: string;
+  departure_eligible_at: string | null;
+  return_deadline_at: string | null;
+  gd_departure_no: string | null;
+  gd_return_no: string | null;
+  departed_at: string | null;
+  returned_at: string | null;
+  applicant_name: string;
+  pno_number: string;
+  rank_en: string | null;
+  rank_hi: string | null;
+  rank_code: string | null;
+  unit_en: string;
+  unit_hi: string;
+  approving_seat_en: string | null;
+  approving_seat_hi: string | null;
+  approving_seat_code: string | null;
+  approving_officer_name: string | null;
+  approved_at: string | null;
+}

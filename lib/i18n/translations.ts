@@ -1,0 +1,192 @@
+export type Language = 'en' | 'hi';
+
+export interface Translations {
+  portalName: string;
+  portalSubtitle: string;
+  footerText: string;
+  login: {
+    heading: string;
+    subheading: string;
+    identifierLabel: string;
+    identifierPlaceholder: string;
+    passwordLabel: string;
+    passwordPlaceholder: string;
+    submitButton: string;
+    submittingButton: string;
+    supabaseMissingTitle: string;
+    supabaseMissingDesc: string;
+    invalidCredentials: string;
+    unexpectedError: string;
+    emptyFieldsError: string;
+    emblemAlt: string;
+  };
+  header: {
+    languageToggle: string;
+    logout: string;
+    loggingOut: string;
+    openMenu: string;
+    collapseSidebar: string;
+    expandSidebar: string;
+  };
+  roles: {
+    SUPER_ADMIN: string;
+    AUTHORITY: string;
+    MUNSHI: string;
+    APPLICANT: string;
+  };
+  nav: {
+    dashboard: string;
+    units: string;
+    seats: string;
+    routing: string;
+    rules: string;
+    users: string;
+    pendingApprovals: string;
+    actionHistory: string;
+    unitLeaveStatus: string;
+    gdDesk: string;
+    activeLeaves: string;
+    applyLeave: string;
+    myLeaveHistory: string;
+  };
+  placeholders: {
+    step1Badge: string;
+    emptyStateTitle: string;
+    emptyStateDesc: string;
+    profileMissingTitle: string;
+    profileMissingDesc: string;
+    accessDeniedTitle: string;
+    accessDeniedDesc: string;
+    returnHome: string;
+  };
+}
+
+export const translations: Record<Language, Translations> = {
+  en: {
+    portalName: 'Ayodhya Police',
+    portalSubtitle: 'Leave Management Portal',
+    footerText: '© Ayodhya Police | Design & Developed by Smart Cell Ayodhya',
+    login: {
+      heading: 'Ayodhya Police — Leave Management Portal',
+      subheading: 'Sign in with your registered Mobile Number or PNO',
+      identifierLabel: 'Mobile Number / PNO',
+      identifierPlaceholder: 'e.g. 9876543210 or PNO123456',
+      passwordLabel: 'Password',
+      passwordPlaceholder: 'Enter your password',
+      submitButton: 'Sign In',
+      submittingButton: 'Signing in...',
+      supabaseMissingTitle: 'Supabase Configuration Required',
+      supabaseMissingDesc:
+        'Configure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in .env.local to enable authentication.',
+      invalidCredentials: 'Invalid Mobile Number/PNO or password. Please verify your credentials.',
+      unexpectedError: 'Unable to complete sign-in. Please try again.',
+      emptyFieldsError: 'Please enter both Mobile Number/PNO and password.',
+      emblemAlt: 'Ayodhya Police Official Emblem Placeholder',
+    },
+    header: {
+      languageToggle: 'हिन्दी',
+      logout: 'Logout',
+      loggingOut: 'Signing out...',
+      openMenu: 'Open navigation menu',
+      collapseSidebar: 'Collapse sidebar',
+      expandSidebar: 'Expand sidebar',
+    },
+    roles: {
+      SUPER_ADMIN: 'Super Admin',
+      AUTHORITY: 'Authority',
+      MUNSHI: 'Munshi',
+      APPLICANT: 'Applicant',
+    },
+    nav: {
+      dashboard: 'Dashboard',
+      units: 'Units & Thanas',
+      seats: 'Authority Seats',
+      routing: 'Routing Matrix',
+      rules: 'Leave Rules',
+      users: 'User Management',
+      pendingApprovals: 'Pending Approvals',
+      actionHistory: 'Action History',
+      unitLeaveStatus: 'Unit Leave Status',
+      gdDesk: 'GD Departure / Return Desk',
+      activeLeaves: 'Active Leaves',
+      applyLeave: 'Apply for Leave',
+      myLeaveHistory: 'My Leave History',
+    },
+    placeholders: {
+      step1Badge: 'Module Ready',
+      emptyStateTitle: 'Module Scheduled for Next Phase',
+      emptyStateDesc:
+        'This workspace route is initialized and protected by role-based access control. Interactive workflows and data views will be added in upcoming steps.',
+      profileMissingTitle: 'Account Profile Not Configured',
+      profileMissingDesc:
+        'Your authentication session is active, but no active personnel profile was found. Please contact the Super Admin (Smart Cell Ayodhya).',
+      accessDeniedTitle: 'Access Restricted',
+      accessDeniedDesc:
+        'Your current role does not have permission to view this section.',
+      returnHome: 'Go to Assigned Workspace',
+    },
+  },
+  hi: {
+    portalName: 'अयोध्या पुलिस',
+    portalSubtitle: 'अवकाश प्रबंधन पोर्टल',
+    footerText: '© अयोध्या पुलिस | स्मार्ट सेल अयोध्या द्वारा डिज़ाइन एवं विकसित',
+    login: {
+      heading: 'अयोध्या पुलिस — अवकाश प्रबंधन पोर्टल',
+      subheading: 'अपने पंजीकृत मोबाइल नंबर या पीएनओ से लॉग इन करें',
+      identifierLabel: 'मोबाइल नंबर / पीएनओ',
+      identifierPlaceholder: 'उदा. 9876543210 या PNO123456',
+      passwordLabel: 'पासवर्ड',
+      passwordPlaceholder: 'अपना पासवर्ड दर्ज करें',
+      submitButton: 'लॉग इन करें',
+      submittingButton: 'लॉग इन हो रहा है...',
+      supabaseMissingTitle: 'Supabase कॉन्फ़िगरेशन आवश्यक है',
+      supabaseMissingDesc:
+        'प्रमाणीकरण सक्षम करने के लिए .env.local में NEXT_PUBLIC_SUPABASE_URL और NEXT_PUBLIC_SUPABASE_ANON_KEY सेट करें।',
+      invalidCredentials: 'अमान्य मोबाइल नंबर/पीएनओ या पासवर्ड। कृपया अपना विवरण जांचें।',
+      unexpectedError: 'लॉग इन पूरा करने में असमर्थ। कृपया पुनः प्रयास करें।',
+      emptyFieldsError: 'कृपया मोबाइल नंबर/पीएनओ और पासवर्ड दोनों दर्ज करें।',
+      emblemAlt: 'अयोध्या पुलिस प्रतीक चिह्न',
+    },
+    header: {
+      languageToggle: 'EN',
+      logout: 'लॉग आउट',
+      loggingOut: 'लॉग आउट हो रहा है...',
+      openMenu: 'नेविगेशन मेनू खोलें',
+      collapseSidebar: 'साइडबार छोटा करें',
+      expandSidebar: 'साइडबार बड़ा करें',
+    },
+    roles: {
+      SUPER_ADMIN: 'सुपर एडमिन',
+      AUTHORITY: 'अधिकारी',
+      MUNSHI: 'मुंशी',
+      APPLICANT: 'आवेदक',
+    },
+    nav: {
+      dashboard: 'डैशबोर्ड',
+      units: 'इकाइयाँ एवं थाने',
+      seats: 'अधिकारी पद (सीटें)',
+      routing: 'रूटिंग मैट्रिक्स',
+      rules: 'अवकाश नियम',
+      users: 'उपयोगकर्ता प्रबंधन',
+      pendingApprovals: 'लंबित स्वीकृतियाँ',
+      actionHistory: 'कार्यवाही इतिहास',
+      unitLeaveStatus: 'इकाई अवकाश स्थिति',
+      gdDesk: 'जीडी रवानगी / आमद डेस्क',
+      activeLeaves: 'सक्रिय अवकाश',
+      applyLeave: 'अवकाश हेतु आवेदन',
+      myLeaveHistory: 'मेरा अवकाश इतिहास',
+    },
+    placeholders: {
+      step1Badge: 'मॉड्यूल तैयार',
+      emptyStateTitle: 'आगामी चरण के लिए निर्धारित मॉड्यूल',
+      emptyStateDesc:
+        'यह मार्ग भूमिका-आधारित एक्सेस नियंत्रण द्वारा सुरक्षित है। इंटरैक्टिव कार्यप्रवाह अगले चरणों में जोड़े जाएंगे।',
+      profileMissingTitle: 'कार्मिक प्रोफ़ाइल कॉन्फ़िगर नहीं है',
+      profileMissingDesc:
+        'आपका लॉग इन सत्र सक्रिय है, लेकिन कोई सक्रिय कार्मिक प्रोफ़ाइल नहीं मिली। कृपया सुपर एडमिन (स्मार्ट सेल अयोध्या) से संपर्क करें।',
+      accessDeniedTitle: 'प्रवेश प्रतिबंधित',
+      accessDeniedDesc: 'आपकी वर्तमान भूमिका को यह अनुभाग देखने की अनुमति नहीं है।',
+      returnHome: 'अपने कार्यक्षेत्र पर जाएं',
+    },
+  },
+};

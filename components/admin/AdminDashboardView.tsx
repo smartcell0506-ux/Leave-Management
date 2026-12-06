@@ -1,0 +1,1002 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CalendarClock,
+  CheckCircle2,
+  Clock,
+  Download,
+  FileSpreadsheet,
+  LayoutDashboard,
+  Loader2,
+  RefreshCw,
+  Search,
+  Users,
+} from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
+import { useLanguage } from '@/components/providers/LanguageProvider';
+import { useToast } from '@/components/providers/ToastProvider';
+import { Modal } from '@/components/ui/Modal';
+import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import {
+  addDaysToYmd,
+  formatTimestampIst,
+  getTodayIstYmd,
+} from '@/lib/leave-schedule';
+import type {
+  ApplicationStatus,
+  LeaveApplication,
+  LeaveType,
+  Profile,
+  Rank,
+  Seat,
+  Unit,
+} from '@/types/database';
+
+type UnitLoadFilter = 'ALL' | 'THANA' | 'OFFICES';
+
+type ProfileSnippet = Pick<
+  Profile,
+  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'unit_id' | 'is_active'
+>;
+type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
+type SeatSnippet = Pick<
+  Seat,
+  'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level'
+>;
+
+interface ExecutiveDashboardData {
+  units: Unit[];
+  profiles: ProfileSnippet[];
+  ranksById: Record<string, RankSnippet>;
+  seatsById: Record<string, SeatSnippet>;
+  applications: LeaveApplication[];
+}
+
+function escapeCsvCell(value: string | number | null | undefined): string {
+  const raw = value === null || value === undefined ? '' : String(value);
+  const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
+  const supabase = createClient();
+
+  // Real-time overstay sync before computing dashboard KPIs
+  await supabase.rpc('flag_overstay_leaves');
+
+  const [unitsRes, profilesRes, ranksRes, seatsRes, appsRes] = await Promise.all([
+    supabase
+      .from('units')
+      .select('*')
+      .eq('is_active', true)
+      .order('unit_type', { ascending: true })
+      .order('name_en', { ascending: true }),
+    supabase
+      .from('profiles')
+      .select('id, pno_number, full_name, rank_id, unit_id, is_active'),
+    supabase.from('ranks').select('id, name_en, name_hi, code'),
+    supabase
+      .from('seats')
+      .select('id, seat_code, title_en, title_hi, authority_level'),
+    supabase
+      .from('leave_applications')
+      .select('*')
+      .order('created_at', { ascending: false }),
+  ]);
+
+  if (unitsRes.error) throw unitsRes.error;
+  if (profilesRes.error) throw profilesRes.error;
+  if (ranksRes.error) throw ranksRes.error;
+  if (seatsRes.error) throw seatsRes.error;
+  if (appsRes.error) throw appsRes.error;
+
+  const ranksById: Record<string, RankSnippet> = {};
+  ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
+    ranksById[r.id] = r;
+  });
+
+  const seatsById: Record<string, SeatSnippet> = {};
+  ((seatsRes.data ?? []) as SeatSnippet[]).forEach((s) => {
+    seatsById[s.id] = s;
+  });
+
+  return {
+    units: (unitsRes.data ?? []) as Unit[],
+    profiles: (profilesRes.data ?? []) as ProfileSnippet[],
+    ranksById,
+    seatsById,
+    applications: (appsRes.data ?? []) as LeaveApplication[],
+  };
+}
+
+export function AdminDashboardView() {
+  const { language } = useLanguage();
+  const toast = useToast();
+
+  const [data, setData] = useState<ExecutiveDashboardData | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Unit-wise table filters
+  const [unitFilter, setUnitFilter] = useState<UnitLoadFilter>('ALL');
+  const [unitSearch, setUnitSearch] = useState('');
+
+  // CSV Export Modal state
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const [exportFromDate, setExportFromDate] = useState('');
+  const [exportToDate, setExportToDate] = useState('');
+  const [exportUnitId, setExportUnitId] = useState('ALL');
+  const [exportLeaveType, setExportLeaveType] = useState<'ALL' | LeaveType>('ALL');
+  const [exportStatus, setExportStatus] = useState<'ALL' | ApplicationStatus>('ALL');
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const reloadData = useCallback(async () => {
+    try {
+      const next = await fetchExecutiveDashboardData();
+      setData(next);
+      setNowMs(Date.now());
+    } catch (err) {
+      toast.error(
+        language === 'hi'
+          ? 'डैशबोर्ड लोड करने में त्रुटि'
+          : 'Failed to load dashboard',
+        err instanceof Error ? err.message : undefined
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, [toast, language]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchExecutiveDashboardData()
+      .then((next) => {
+        if (!cancelled) setData(next);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          toast.error(
+            language === 'hi'
+              ? 'डैशबोर्ड लोड करने में त्रुटि'
+              : 'Failed to load dashboard',
+            err instanceof Error ? err.message : undefined
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [toast, language]);
+
+  async function handleRunSync() {
+    setIsSyncing(true);
+    try {
+      const [overstayRes, escalateRes] = await Promise.all([
+        fetch('/api/cron/overstay', { method: 'POST' }),
+        fetch('/api/cron/escalate', { method: 'POST' }),
+      ]);
+
+      const overstayJson = (await overstayRes.json()) as {
+        flagged_count?: number;
+        error?: string;
+      };
+      const escalateJson = (await escalateRes.json()) as {
+        escalated_count?: number;
+        error?: string;
+      };
+
+      if (!overstayRes.ok) {
+        throw new Error(overstayJson.error || 'Overstay sync failed');
+      }
+      if (!escalateRes.ok) {
+        throw new Error(escalateJson.error || '24h escalation sync failed');
+      }
+
+      const flagged = overstayJson.flagged_count ?? 0;
+      const escalated = escalateJson.escalated_count ?? 0;
+
+      toast.success(
+        language === 'hi'
+          ? '24 घंटे एस्केलेशन व ओवरस्टे सिंक पूर्ण'
+          : '24h Escalation & Overstay Sync Complete',
+        language === 'hi'
+          ? `एस्केलेट: ${escalated} · ओवरस्टे चिह्नित: ${flagged}`
+          : `Escalated: ${escalated} file(s) · Overstay flagged: ${flagged} file(s)`
+      );
+      await reloadData();
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'सिंक असफल रहा' : 'Sync failed',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setIsSyncing(false);
+    }
+  }
+
+  const profilesById = useMemo(() => {
+    const map: Record<string, ProfileSnippet> = {};
+    (data?.profiles ?? []).forEach((p) => {
+      map[p.id] = p;
+    });
+    return map;
+  }, [data]);
+
+  const unitsById = useMemo(() => {
+    const map: Record<string, Unit> = {};
+    (data?.units ?? []).forEach((u) => {
+      map[u.id] = u;
+    });
+    return map;
+  }, [data]);
+
+  const todayYmd = getTodayIstYmd();
+  const tomorrowYmd = addDaysToYmd(todayYmd, 1);
+
+  const kpis = useMemo(() => {
+    const apps = data?.applications ?? [];
+    const onLeave = apps.filter((a) => a.status === 'DEPARTED').length;
+    const overstay = apps.filter((a) => a.status === 'OVERSTAY').length;
+    const pendingApps = apps.filter((a) => a.status === 'PENDING');
+    const overduePending = pendingApps.filter((a) => {
+      const receivedMs = new Date(a.stage_received_at).getTime();
+      return !Number.isNaN(receivedMs) && nowMs - receivedMs > 24 * 60 * 60 * 1000;
+    });
+    const departingToday = apps.filter(
+      (a) =>
+        a.status === 'APPROVED' &&
+        a.start_date >= todayYmd &&
+        a.start_date <= tomorrowYmd
+    ).length;
+    const returningToday = apps.filter(
+      (a) => a.status === 'DEPARTED' && addDaysToYmd(a.end_date, 1) === todayYmd
+    ).length;
+
+    return {
+      onLeave,
+      overstay,
+      pending: pendingApps.length,
+      overduePendingCount: overduePending.length,
+      departingToday,
+      returningToday,
+      movementsToday: departingToday + returningToday,
+    };
+  }, [data, nowMs, todayYmd, tomorrowYmd]);
+
+  const overstayItems = useMemo(() => {
+    return (data?.applications ?? [])
+      .filter((a) => a.status === 'OVERSTAY')
+      .map((app) => {
+        const deadlineMs = app.return_deadline_at
+          ? new Date(app.return_deadline_at).getTime()
+          : NaN;
+        const hoursLate = Number.isNaN(deadlineMs)
+          ? 0
+          : Math.max(1, Math.floor((nowMs - deadlineMs) / 3600000));
+        return { app, hoursLate };
+      })
+      .sort((a, b) => b.hoursLate - a.hoursLate);
+  }, [data, nowMs]);
+
+  const overduePendingItems = useMemo(() => {
+    return (data?.applications ?? [])
+      .filter((a) => a.status === 'PENDING')
+      .map((app) => {
+        const receivedMs = new Date(app.stage_received_at).getTime();
+        const hoursHeld = Number.isNaN(receivedMs)
+          ? 0
+          : Math.floor((nowMs - receivedMs) / 3600000);
+        return { app, hoursHeld };
+      })
+      .filter((item) => item.hoursHeld >= 24)
+      .sort((a, b) => b.hoursHeld - a.hoursHeld);
+  }, [data, nowMs]);
+
+  const unitRows = useMemo(() => {
+    const units = data?.units ?? [];
+    const profiles = data?.profiles ?? [];
+    const apps = data?.applications ?? [];
+    const q = unitSearch.trim().toLowerCase();
+
+    return units
+      .filter((u) => {
+        if (unitFilter === 'THANA' && u.unit_type !== 'THANA') return false;
+        if (
+          unitFilter === 'OFFICES' &&
+          u.unit_type !== 'OFFICE' &&
+          u.unit_type !== 'SSP_OFFICE'
+        ) {
+          return false;
+        }
+        if (!q) return true;
+        return (
+          u.name_en.toLowerCase().includes(q) ||
+          u.name_hi.toLowerCase().includes(q)
+        );
+      })
+      .map((unit) => {
+        const totalPersonnel = profiles.filter(
+          (p) => p.is_active && p.unit_id === unit.id
+        ).length;
+        const unitApps = apps.filter((a) => a.unit_id === unit.id);
+        const onLeave = unitApps.filter((a) => a.status === 'DEPARTED').length;
+        const pending = unitApps.filter((a) => a.status === 'PENDING').length;
+        const overstay = unitApps.filter((a) => a.status === 'OVERSTAY').length;
+
+        return {
+          unit,
+          totalPersonnel,
+          onLeave,
+          pending,
+          overstay,
+        };
+      });
+  }, [data, unitFilter, unitSearch]);
+
+  const filteredExportApps = useMemo(() => {
+    return (data?.applications ?? []).filter((app) => {
+      if (exportFromDate && app.start_date < exportFromDate) return false;
+      if (exportToDate && app.start_date > exportToDate) return false;
+      if (exportUnitId !== 'ALL' && app.unit_id !== exportUnitId) return false;
+      if (exportLeaveType !== 'ALL' && app.leave_type !== exportLeaveType) return false;
+      if (exportStatus !== 'ALL' && app.status !== exportStatus) return false;
+      return true;
+    });
+  }, [
+    data,
+    exportFromDate,
+    exportToDate,
+    exportUnitId,
+    exportLeaveType,
+    exportStatus,
+  ]);
+
+  function handleDownloadCsv() {
+    if (!data) return;
+
+    const headers = [
+      'Application Ref',
+      'Applicant Name',
+      'PNO Number',
+      'Rank (EN)',
+      'Rank (HI)',
+      'Unit (EN)',
+      'Unit (HI)',
+      'Unit Type',
+      'Leave Type',
+      'Applied Days',
+      'Approved / Rec. Days',
+      'Start Date',
+      'End Date',
+      'Status',
+      'Current Stage',
+      'Current Holding Seat',
+      'GD Departure No',
+      'GD Return No',
+      'Submitted At (IST)',
+    ];
+
+    const rows = filteredExportApps.map((app) => {
+      const applicant = profilesById[app.applicant_id];
+      const rank = applicant?.rank_id ? data.ranksById[applicant.rank_id] : null;
+      const unit = unitsById[app.unit_id];
+      const seat = app.current_seat_id ? data.seatsById[app.current_seat_id] : null;
+
+      return [
+        `#${app.id.slice(0, 8).toUpperCase()}`,
+        applicant?.full_name ?? '',
+        applicant?.pno_number ?? '',
+        rank?.name_en ?? '',
+        rank?.name_hi ?? '',
+        unit?.name_en ?? '',
+        unit?.name_hi ?? '',
+        unit?.unit_type ?? '',
+        app.leave_type,
+        app.applied_days,
+        app.current_recommended_days,
+        app.start_date,
+        app.end_date,
+        app.status,
+        `L${app.current_stage}`,
+        seat ? `${seat.title_en} (${seat.seat_code})` : '',
+        app.gd_departure_no ?? '',
+        app.gd_return_no ?? '',
+        formatTimestampIst(app.created_at, 'en'),
+      ]
+        .map(escapeCsvCell)
+        .join(',');
+    });
+
+    const csvContent = `\uFEFF${[headers.map(escapeCsvCell).join(','), ...rows].join('\r\n')}`;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `ayodhya-police-leave-report-${todayYmd}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    toast.success(
+      language === 'hi' ? 'रिपोर्ट डाउनलोड हो गई' : 'CSV Report Downloaded',
+      `${filteredExportApps.length} record(s) exported.`
+    );
+    setIsExportOpen(false);
+  }
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6">
+      {/* Header & Executive Controls */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
+            <LayoutDashboard className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
+              {language === 'hi' ? 'प्रशासनिक डैशबोर्ड' : 'Executive Dashboard'}
+            </h1>
+            <p className="text-xs text-slate-500">
+              {language === 'hi'
+                ? 'अयोध्या पुलिस लाइव अवकाश स्थिति, ओवरस्टे निगरानी एवं रिपोर्ट निर्यात'
+                : 'Live district leave overview, SLA escalation, and official report export'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleRunSync}
+            disabled={isSyncing}
+            className="inline-flex items-center gap-2 rounded-xl border border-[#0F2744]/20 bg-white px-3.5 py-2 text-xs font-semibold text-[#0F2744] shadow-2xs transition-colors hover:bg-[#0F2744]/5 disabled:opacity-60"
+          >
+            {isSyncing ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <RefreshCw className="h-4 w-4" />
+            )}
+            <span>
+              {language === 'hi'
+                ? '24घं एस्केलेशन व ओवरस्टे सिंक चलाएं'
+                : 'Run 24h Escalation & Overstay Sync'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsExportOpen(true)}
+            disabled={isLoading}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-60"
+          >
+            <Download className="h-4 w-4" />
+            <span>
+              {language === 'hi' ? 'रिपोर्ट निर्यात (CSV)' : 'Export Report (CSV)'}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Top 4 KPI Summary Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-sky-200/80 bg-white p-5 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold text-sky-800">
+              {language === 'hi' ? 'कुल अवकाश पर' : 'Currently On Leave'}
+            </p>
+            <Users className="h-4 w-4 text-sky-600" />
+          </div>
+          <p className="mt-2.5 text-3xl font-bold text-slate-900">
+            {isLoading ? '—' : kpis.onLeave}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            {language === 'hi' ? 'जीडी रवानगी (DEPARTED)' : 'Active DEPARTED personnel'}
+          </p>
+        </div>
+
+        <div
+          className={`rounded-2xl border p-5 shadow-2xs ${
+            kpis.overstay > 0
+              ? 'border-red-300 bg-red-50/50'
+              : 'border-slate-200 bg-white'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <p
+              className={`text-xs font-semibold ${
+                kpis.overstay > 0 ? 'text-red-800' : 'text-slate-600'
+              }`}
+            >
+              {language === 'hi' ? 'विलंब / ओवरस्टे अलर्ट' : 'Overstay Alert'}
+            </p>
+            <AlertTriangle
+              className={`h-4 w-4 ${
+                kpis.overstay > 0 ? 'text-red-600' : 'text-slate-400'
+              }`}
+            />
+          </div>
+          <p
+            className={`mt-2.5 text-3xl font-bold ${
+              kpis.overstay > 0 ? 'text-red-700' : 'text-slate-900'
+            }`}
+          >
+            {isLoading ? '—' : kpis.overstay}
+          </p>
+          <p className="mt-1 text-[11px] text-red-700/80">
+            {language === 'hi'
+              ? 'आमद समय-सीमा से अधिक (OVERSTAY)'
+              : 'Past 12:00 PM return deadline'}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-amber-200/80 bg-white p-5 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold text-amber-800">
+              {language === 'hi' ? 'लंबित आवेदन' : 'Pending Approvals'}
+            </p>
+            <Clock className="h-4 w-4 text-amber-600" />
+          </div>
+          <p className="mt-2.5 text-3xl font-bold text-slate-900">
+            {isLoading ? '—' : kpis.pending}
+          </p>
+          <p className="mt-1 text-[11px] font-medium text-amber-700">
+            {isLoading
+              ? '—'
+              : language === 'hi'
+                ? `>24 घंटे अतिदेय: ${kpis.overduePendingCount}`
+                : `>24h Overdue: ${kpis.overduePendingCount}`}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-emerald-200/80 bg-white p-5 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold text-emerald-800">
+              {language === 'hi'
+                ? 'आज रवानगी / आमद'
+                : 'Departing / Returning Today'}
+            </p>
+            <CalendarClock className="h-4 w-4 text-emerald-600" />
+          </div>
+          <p className="mt-2.5 text-3xl font-bold text-slate-900">
+            {isLoading ? '—' : kpis.movementsToday}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            {isLoading
+              ? '—'
+              : language === 'hi'
+                ? `रवानगी: ${kpis.departingToday} · आमद: ${kpis.returningToday}`
+                : `Departing: ${kpis.departingToday} · Returning: ${kpis.returningToday}`}
+          </p>
+        </div>
+      </div>
+
+      {/* Unit-wise / Thana-wise Leave Load Table */}
+      <section className="space-y-3">
+        <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">
+              {language === 'hi'
+                ? 'इकाई / थाना-वार अवकाश भार'
+                : 'Unit-wise / Thana-wise Leave Load'}
+            </h2>
+            <p className="text-xs text-slate-500">
+              {language === 'hi'
+                ? 'प्रत्येक सक्रिय इकाई में कुल बल एवं वर्तमान अवकाश संख्या'
+                : 'Personnel strength and active leave counts per unit'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex gap-1">
+              {[
+                { key: 'ALL' as const, labelEn: 'All', labelHi: 'सभी' },
+                { key: 'THANA' as const, labelEn: 'Thana', labelHi: 'थाना' },
+                {
+                  key: 'OFFICES' as const,
+                  labelEn: 'Office & SSP Office',
+                  labelHi: 'कार्यालय',
+                },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setUnitFilter(tab.key)}
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    unitFilter === tab.key
+                      ? 'bg-[#0F2744] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {language === 'hi' ? tab.labelHi : tab.labelEn}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full sm:w-56">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={unitSearch}
+                onChange={(e) => setUnitSearch(e.target.value)}
+                placeholder={language === 'hi' ? 'इकाई खोजें...' : 'Search unit...'}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+        </div>
+
+        {isLoading ? (
+          <TableSkeleton rows={5} columns={6} />
+        ) : unitRows.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center text-xs text-slate-500">
+            {language === 'hi'
+              ? 'कोई सक्रिय इकाई नहीं मिली।'
+              : 'No active units found for the selected filter.'}
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+                <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'इकाई / थाना' : 'Unit / Thana'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'प्रकार' : 'Type'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'कुल कार्मिक' : 'Total Personnel'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'अवकाश पर' : 'On Leave'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'लंबित' : 'Pending'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'ओवरस्टे' : 'Overstay'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {unitRows.map((row) => (
+                    <tr key={row.unit.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 font-medium text-slate-900">
+                        {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-semibold">
+                          {row.unit.unit_type}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-xs font-semibold text-slate-800">
+                        {row.totalPersonnel}
+                      </td>
+                      <td className="px-4 py-3 text-xs font-semibold text-sky-700">
+                        {row.onLeave}
+                      </td>
+                      <td className="px-4 py-3 text-xs font-semibold text-amber-700">
+                        {row.pending}
+                      </td>
+                      <td className="px-4 py-3 text-xs font-bold">
+                        {row.overstay > 0 ? (
+                          <span className="inline-flex rounded-full bg-red-100 px-2.5 py-0.5 text-red-700">
+                            {row.overstay}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">0</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Overdue & Overstay Action Panel */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        {/* Overstay List */}
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+          <div className="flex items-center justify-between border-b border-slate-200 bg-red-50/50 px-5 py-3.5">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-red-600" />
+              <h2 className="text-sm font-semibold text-slate-900">
+                {language === 'hi'
+                  ? 'ओवरस्टे कार्मिक सूची'
+                  : 'Overstay Personnel'}
+              </h2>
+            </div>
+            <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold text-red-700">
+              {overstayItems.length}
+            </span>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {isLoading ? (
+              <div className="p-5 text-xs text-slate-400">Loading...</div>
+            ) : overstayItems.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 px-5 py-10 text-xs text-slate-500">
+                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                <span>
+                  {language === 'hi'
+                    ? 'कोई ओवरस्टे कार्मिक नहीं है।'
+                    : 'No overstay personnel at this time.'}
+                </span>
+              </div>
+            ) : (
+              overstayItems.map(({ app, hoursLate }) => {
+                const person = profilesById[app.applicant_id];
+                const unit = unitsById[app.unit_id];
+                return (
+                  <div
+                    key={app.id}
+                    className="flex items-center justify-between gap-3 px-5 py-3.5 text-xs"
+                  >
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {person?.full_name ?? '—'}{' '}
+                        <span className="font-mono text-slate-500">
+                          ({person?.pno_number ?? '—'})
+                        </span>
+                      </p>
+                      <p className="mt-0.5 text-slate-500">
+                        {unit
+                          ? language === 'hi'
+                            ? unit.name_hi
+                            : unit.name_en
+                          : '—'}{' '}
+                        · Deadline:{' '}
+                        {app.return_deadline_at
+                          ? formatTimestampIst(app.return_deadline_at, language)
+                          : '—'}
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-red-200 bg-red-50 px-2.5 py-1 font-bold text-red-700">
+                      +{hoursLate}h late
+                    </span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+
+        {/* >24h Overdue Pending Files */}
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+          <div className="flex items-center justify-between border-b border-slate-200 bg-amber-50/50 px-5 py-3.5">
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4 text-amber-600" />
+              <h2 className="text-sm font-semibold text-slate-900">
+                {language === 'hi'
+                  ? '24 घंटे से अधिक लंबित फ़ाइलें'
+                  : 'Pending Files Stuck > 24 Hours'}
+              </h2>
+            </div>
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+              {overduePendingItems.length}
+            </span>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {isLoading ? (
+              <div className="p-5 text-xs text-slate-400">Loading...</div>
+            ) : overduePendingItems.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 px-5 py-10 text-xs text-slate-500">
+                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                <span>
+                  {language === 'hi'
+                    ? 'कोई लंबित फ़ाइल 24 घंटे से अधिक रुकी नहीं है।'
+                    : 'No pending applications stuck beyond 24 hours.'}
+                </span>
+              </div>
+            ) : (
+              overduePendingItems.map(({ app, hoursHeld }) => {
+                const person = profilesById[app.applicant_id];
+                const unit = unitsById[app.unit_id];
+                const seat = app.current_seat_id
+                  ? data?.seatsById[app.current_seat_id]
+                  : null;
+
+                return (
+                  <div
+                    key={app.id}
+                    className="flex items-center justify-between gap-3 px-5 py-3.5 text-xs"
+                  >
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {person?.full_name ?? '—'}{' '}
+                        <span className="font-mono text-slate-500">
+                          ({person?.pno_number ?? '—'})
+                        </span>{' '}
+                        · {app.leave_type}
+                      </p>
+                      <p className="mt-0.5 text-slate-500">
+                        {unit
+                          ? language === 'hi'
+                            ? unit.name_hi
+                            : unit.name_en
+                          : '—'}{' '}
+                        · Held at:{' '}
+                        <strong className="text-slate-800">
+                          {seat
+                            ? `${language === 'hi' ? seat.title_hi : seat.title_en} (${seat.seat_code})`
+                            : '—'}
+                        </strong>
+                      </p>
+                    </div>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-bold text-amber-800">
+                        {hoursHeld}h held
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                          app.current_stage < 4
+                            ? 'bg-sky-50 text-sky-700'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {app.current_stage < 4
+                          ? language === 'hi'
+                            ? 'एस्केलेशन पात्र'
+                            : 'Auto-Escalate Eligible'
+                          : language === 'hi'
+                            ? 'अंतिम स्तर (SSP)'
+                            : 'Final Stage (SSP)'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Export Report (CSV / Excel) Modal */}
+      <Modal
+        open={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+        title={
+          language === 'hi'
+            ? 'अवकाश रिपोर्ट निर्यात (CSV / Excel)'
+            : 'Export Official Leave Report (CSV)'
+        }
+        subtitle="UTF-8 with BOM encoding for clean Hindi & English display in Microsoft Excel"
+      >
+        <div className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                From Date (Start Date)
+              </label>
+              <input
+                type="date"
+                value={exportFromDate}
+                onChange={(e) => setExportFromDate(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                To Date (Start Date)
+              </label>
+              <input
+                type="date"
+                value={exportToDate}
+                onChange={(e) => setExportToDate(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              Unit / Thana
+            </label>
+            <select
+              value={exportUnitId}
+              onChange={(e) => setExportUnitId(e.target.value)}
+              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            >
+              <option value="ALL">All Units</option>
+              {(data?.units ?? []).map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name_en} ({u.unit_type})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Leave Type
+              </label>
+              <select
+                value={exportLeaveType}
+                onChange={(e) =>
+                  setExportLeaveType(e.target.value as 'ALL' | LeaveType)
+                }
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              >
+                <option value="ALL">All Leave Types</option>
+                <option value="CL">CL</option>
+                <option value="EL">EL</option>
+                <option value="CCL">CCL</option>
+                <option value="MEDICAL">MEDICAL</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Status
+              </label>
+              <select
+                value={exportStatus}
+                onChange={(e) =>
+                  setExportStatus(e.target.value as 'ALL' | ApplicationStatus)
+                }
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="PENDING">PENDING</option>
+                <option value="APPROVED">APPROVED</option>
+                <option value="REJECTED">REJECTED</option>
+                <option value="DEPARTED">DEPARTED</option>
+                <option value="RETURNED">RETURNED</option>
+                <option value="OVERSTAY">OVERSTAY</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+            <span className="inline-flex items-center gap-2 font-medium text-slate-700">
+              <FileSpreadsheet className="h-4 w-4 text-[#0F2744]" />
+              Matching Records
+            </span>
+            <span className="font-bold text-slate-900">
+              {filteredExportApps.length}
+            </span>
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => setIsExportOpen(false)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadCsv}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C]"
+            >
+              <Download className="h-4 w-4" />
+              <span>Download CSV ({filteredExportApps.length})</span>
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}

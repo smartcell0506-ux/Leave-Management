@@ -1,5 +1,8 @@
-const CACHE_VERSION = 'ayodhya-leave-v1';
+const CACHE_VERSION = 'ayodhya-leave-v2';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
+const IS_LOCAL_DEV =
+  self.location.hostname === 'localhost' ||
+  self.location.hostname === '127.0.0.1';
 const PRECACHE_URLS = [
   '/manifest.json',
   '/ayodhya-police-logo.png',
@@ -9,6 +12,11 @@ const PRECACHE_URLS = [
 ];
 
 self.addEventListener('install', (event) => {
+  if (IS_LOCAL_DEV) {
+    event.waitUntil(self.skipWaiting());
+    return;
+  }
+
   event.waitUntil(
     caches
       .open(STATIC_CACHE)
@@ -25,7 +33,7 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => !key.startsWith(CACHE_VERSION))
+            .filter((key) => IS_LOCAL_DEV || !key.startsWith(CACHE_VERSION))
             .map((key) => caches.delete(key))
         )
       )
@@ -41,6 +49,8 @@ function isStaticAsset(url) {
 }
 
 self.addEventListener('fetch', (event) => {
+  if (IS_LOCAL_DEV) return;
+
   const { request } = event;
   if (request.method !== 'GET') return;
 
@@ -56,7 +66,10 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Network-first for HTML / Next.js page navigations so leave data stays live
-  if (request.mode === 'navigate' || request.headers.get('accept')?.includes('text/html')) {
+  if (
+    request.mode === 'navigate' ||
+    request.headers.get('accept')?.includes('text/html')
+  ) {
     event.respondWith(
       fetch(request).catch(async () => {
         const cached = await caches.match(request);
@@ -66,7 +79,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for static assets & icons
+  // Cache-first for hashed static assets & icons in production
   if (isStaticAsset(url)) {
     event.respondWith(
       caches.match(request).then(

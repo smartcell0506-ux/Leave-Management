@@ -61,8 +61,27 @@ export function PwaInstallPrompt() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
+    const isLocalhost =
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1';
+
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+      if (isLocalhost) {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => regs.forEach((r) => void r.unregister()))
+          .catch(() => undefined);
+        if ('caches' in window) {
+          caches
+            .keys()
+            .then((keys) => keys.forEach((k) => void caches.delete(k)))
+            .catch(() => undefined);
+        }
+      } else {
+        navigator.serviceWorker
+          .register('/sw.js', { updateViaCache: 'none' })
+          .catch(() => undefined);
+      }
     }
 
     if (isRunningStandalone()) {

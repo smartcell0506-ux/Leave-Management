@@ -8,10 +8,12 @@ import {
   CheckCircle2,
   CheckSquare,
   ClipboardCheck,
+  Eye,
   History,
   Loader2,
   MapPin,
   Phone,
+  RefreshCw,
   Search,
   ShieldAlert,
   Square,
@@ -474,6 +476,16 @@ export function PendingApprovalsInbox() {
   const [actingAction, setActingAction] = useState<
     'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMEND' | 'NOT_RECOMMENDED' | 'REJECT' | null
   >(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // Lightweight confirmation modal for fast direct card actions
+  const [quickConfirm, setQuickConfirm] = useState<{
+    app: LeaveApplication;
+    action: 'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMENDED' | 'REJECT';
+  } | null>(null);
+  const [quickRemarks, setQuickRemarks] = useState('');
+  const [quickRemarksError, setQuickRemarksError] = useState<string | null>(null);
+  const [isQuickSubmitting, setIsQuickSubmitting] = useState(false);
 
   const [pastHistoryState, setPastHistoryState] = useState<{
     forAppId: string;
@@ -537,6 +549,10 @@ export function PendingApprovalsInbox() {
     try {
       const next = await fetchPendingInboxData(profileId, profileSeatId);
       setData(next);
+      setNowMs(Date.now());
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('ayodhya:refresh-authority-badges'));
+      }
     } catch (err) {
       toast.error(
         languageRef.current === 'hi'
@@ -548,6 +564,19 @@ export function PendingApprovalsInbox() {
       setIsLoading(false);
     }
   }, [profileId, profileSeatId, toast]);
+
+  async function handleRefreshInbox() {
+    if (isRefreshing || isLoading) return;
+    setIsRefreshing(true);
+    try {
+      await reloadInbox();
+      toast.success(
+        language === 'hi' ? 'इनबॉक्स रिफ्रेश हो गया' : 'Inbox refreshed'
+      );
+    } finally {
+      setIsRefreshing(false);
+    }
+  }
 
   useEffect(() => {
     if (!profileId) return;
@@ -831,7 +860,17 @@ export function PendingApprovalsInbox() {
         `${data?.applicantsById[reviewApp.applicant_id]?.full_name ?? 'Application'} (${parsedDays}d)`
       );
 
+      const actedId = reviewApp.id;
       setReviewApp(null);
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              applications: prev.applications.filter((a) => a.id !== actedId),
+            }
+          : prev
+      );
+      setSelectedAppIds((prev) => prev.filter((id) => id !== actedId));
       await reloadInbox();
     } catch (err) {
       toast.error(
@@ -840,6 +879,152 @@ export function PendingApprovalsInbox() {
       );
     } finally {
       setActingAction(null);
+    }
+  }
+
+  function getCardPermissions(app: LeaveApplication) {
+    if (!data || !profile) {
+      return {
+        seatForApp: null as SeatSnippet | null,
+        canApprove: false,
+        hasNextLevel: false,
+        canReject: false,
+        nextTargetSeat: null as SeatSnippet | null,
+      };
+    }
+
+    const seatForApp =
+      data.mySeats.find((s) => s.id === app.current_seat_id) ?? data.seat ?? null;
+    const isSelf = app.applicant_id === profile.id;
+    const applicant = data.applicantsById[app.applicant_id];
+    const rule = applicant?.rank_id
+      ? data.rules.find(
+          (r) =>
+            r.rank_id === applicant.rank_id &&
+            r.leave_type === app.leave_type &&
+            r.is_active
+        )
+      : undefined;
+
+    let canApproveCard = false;
+    if (!isSelf && seatForApp) {
+      if (seatForApp.authority_level === 4) {
+        canApproveCard = true;
+      } else if (rule) {
+        const maxDays =
+          seatForApp.authority_level === 1
+            ? rule.level_1_max_days
+            : seatForApp.authority_level === 2
+              ? rule.level_2_max_days
+              : rule.level_3_max_days;
+        canApproveCard = app.current_recommended_days <= maxDays;
+      }
+    }
+
+    const routing = data.routingByUnit[app.unit_id];
+    let nextTargetSeatId: string | null = null;
+    if (seatForApp && routing && seatForApp.authority_level < 4) {
+      if (seatForApp.authority_level < 2 && routing.level_2_seat_id) {
+        nextTargetSeatId = routing.level_2_seat_id;
+      } else if (seatForApp.authority_level < 3 && routing.level_3_seat_id) {
+        nextTargetSeatId = routing.level_3_seat_id;
+      } else if (routing.level_4_seat_id) {
+        nextTargetSeatId = routing.level_4_seat_id;
+      }
+    }
+
+    return {
+      seatForApp,
+      canApprove: canApproveCard,
+      hasNextLevel: Boolean(nextTargetSeatId),
+      canReject: !isSelf,
+      nextTargetSeat: nextTargetSeatId
+        ? data.seatsById[nextTargetSeatId] ?? null
+        : null,
+    };
+  }
+
+  function openQuickConfirm(
+    app: LeaveApplication,
+    action: 'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMENDED' | 'REJECT'
+  ) {
+    setQuickConfirm({ app, action });
+    setQuickRemarks('');
+    setQuickRemarksError(null);
+  }
+
+  async function handleConfirmQuickAction() {
+    if (!quickConfirm || !profile) return;
+    const { app, action } = quickConfirm;
+    const trimmed = quickRemarks.trim();
+
+    if ((action === 'NOT_RECOMMENDED' || action === 'REJECT') && !trimmed) {
+      setQuickRemarksError(
+        language === 'hi'
+          ? 'असंस्तुति या अस्वीकृति के लिए कारण / टिप्पणी अनिवार्य है।'
+          : 'Reason / remarks are mandatory for Not Recommend and Reject.'
+      );
+      return;
+    }
+
+    setIsQuickSubmitting(true);
+    try {
+      const response = await fetch(`/api/leaves/${app.id}/action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          days: app.current_recommended_days,
+          remarks: trimmed || null,
+        }),
+      });
+      const json = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        throw new Error(json.error || 'Action failed');
+      }
+
+      const actionLabel =
+        action === 'APPROVE'
+          ? language === 'hi'
+            ? 'अवकाश स्वीकृत'
+            : 'Leave Approved'
+          : action === 'REJECT'
+            ? language === 'hi'
+              ? 'अवकाश अस्वीकृत'
+              : 'Leave Rejected'
+            : action === 'RECOMMEND'
+              ? language === 'hi'
+                ? 'संस्तुति कर अग्रेषित'
+                : 'Recommended & Forwarded'
+              : language === 'hi'
+                ? 'असंस्तुति कर अग्रेषित'
+                : 'Not Recommended & Forwarded';
+
+      toast.success(
+        actionLabel,
+        `${data?.applicantsById[app.applicant_id]?.full_name ?? 'Application'} (${app.current_recommended_days}d)`
+      );
+
+      setQuickConfirm(null);
+      setQuickRemarks('');
+      setQuickRemarksError(null);
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              applications: prev.applications.filter((a) => a.id !== app.id),
+            }
+          : prev
+      );
+      setSelectedAppIds((prev) => prev.filter((id) => id !== app.id));
+      void reloadInbox();
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'कार्यवाही असफल रही' : 'Action failed',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setIsQuickSubmitting(false);
     }
   }
 
@@ -994,24 +1179,38 @@ export function PendingApprovalsInbox() {
           </div>
         </div>
 
-        {data?.mySeats && data.mySeats.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            {data.mySeats.length > 1 && (
-              <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-800">
-                +{data.mySeats.length - 1}{' '}
-                {language === 'hi'
-                  ? 'अतिरिक्त प्रभार'
-                  : data.mySeats.length - 1 === 1
-                    ? 'Addl. Charge'
-                    : 'Addl. Charges'}
+        <div className="flex flex-wrap items-center gap-2">
+          {data?.mySeats && data.mySeats.length > 0 && (
+            <>
+              {data.mySeats.length > 1 && (
+                <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-800">
+                  +{data.mySeats.length - 1}{' '}
+                  {language === 'hi'
+                    ? 'अतिरिक्त प्रभार'
+                    : data.mySeats.length - 1 === 1
+                      ? 'Addl. Charge'
+                      : 'Addl. Charges'}
+                </span>
+              )}
+              <span className="inline-flex items-center rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">
+                {data.applications.length}{' '}
+                {language === 'hi' ? 'लंबित फ़ाइलें' : 'Pending in Inbox'}
               </span>
-            )}
-            <span className="inline-flex items-center self-start rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">
-              {data.applications.length}{' '}
-              {language === 'hi' ? 'लंबित फ़ाइलें' : 'Pending in Inbox'}
-            </span>
-          </div>
-        )}
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={handleRefreshInbox}
+            disabled={isLoading || isRefreshing}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-[#0F2744]/30 hover:bg-slate-50 hover:text-[#0F2744] disabled:opacity-60"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+            />
+            <span>{language === 'hi' ? 'रिफ्रेश' : 'Refresh'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Multi-Seat Charge Filter Pill Bar */}
@@ -1235,6 +1434,7 @@ export function PendingApprovalsInbox() {
               : null;
             const overlap = getOverlapInfo(app);
             const isChecked = selectedAppIds.includes(app.id);
+            const cardPerms = getCardPermissions(app);
 
             return (
               <div key={app.id} className="space-y-1">
@@ -1315,13 +1515,272 @@ export function PendingApprovalsInbox() {
                   nowMs={nowMs}
                   language={language}
                   slaConfig={data.slaConfig}
-                  onSelect={() => openReviewModal(app)}
+                  footerActions={
+                    <div className="space-y-2.5">
+                      {/* Row 1: Secondary Details / Drawer Button */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openReviewModal(app)}
+                          className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-[#0F2744]/40 hover:bg-slate-50 hover:text-[#0F2744] sm:w-auto"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>
+                            {language === 'hi'
+                              ? 'विवरण देखें (Review / Details)'
+                              : 'Review / Details'}
+                          </span>
+                        </button>
+
+                        {cardPerms.hasNextLevel && cardPerms.nextTargetSeat && (
+                          <span className="text-[11px] font-medium text-slate-500">
+                            {language === 'hi' ? 'अग्रेषण:' : 'Next:'}{' '}
+                            <strong className="text-slate-700">
+                              {language === 'hi'
+                                ? cardPerms.nextTargetSeat.title_hi
+                                : cardPerms.nextTargetSeat.title_en}
+                            </strong>
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Row 2: Rule-Driven Direct Action Buttons */}
+                      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+                        {cardPerms.canApprove && (
+                          <button
+                            type="button"
+                            onClick={() => openQuickConfirm(app, 'APPROVE')}
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-700 sm:flex-1"
+                          >
+                            <CheckCircle2 className="h-4 w-4 shrink-0" />
+                            <span>
+                              {language === 'hi' ? 'स्वीकृत (Approve)' : 'Approve (स्वीकृत)'}
+                            </span>
+                          </button>
+                        )}
+
+                        {cardPerms.hasNextLevel && (
+                          <button
+                            type="button"
+                            onClick={() => openQuickConfirm(app, 'RECOMMEND')}
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-blue-700 sm:flex-1"
+                          >
+                            <ThumbsUp className="h-4 w-4 shrink-0" />
+                            <span>
+                              {language === 'hi'
+                                ? 'संस्तुति (Recommend)'
+                                : 'Recommend (संस्तुति)'}
+                            </span>
+                          </button>
+                        )}
+
+                        {cardPerms.hasNextLevel && (
+                          <button
+                            type="button"
+                            onClick={() => openQuickConfirm(app, 'NOT_RECOMMENDED')}
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-amber-600 sm:flex-1"
+                          >
+                            <AlertTriangle className="h-4 w-4 shrink-0" />
+                            <span>
+                              {language === 'hi'
+                                ? 'असंस्तुत (Not Rec)'
+                                : 'Not Recommend (असंस्तुत)'}
+                            </span>
+                          </button>
+                        )}
+
+                        {cardPerms.canReject && (
+                          <button
+                            type="button"
+                            onClick={() => openQuickConfirm(app, 'REJECT')}
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-red-700 sm:flex-1"
+                          >
+                            <XCircle className="h-4 w-4 shrink-0" />
+                            <span>
+                              {language === 'hi' ? 'अस्वीकृत (Reject)' : 'Reject (अस्वीकृत)'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  }
                 />
               </div>
             );
           })}
         </div>
       )}
+
+      {/* Lightweight 2-Tap Confirmation Modal for Direct Card Actions */}
+      <Modal
+        open={Boolean(quickConfirm)}
+        onClose={() => {
+          if (!isQuickSubmitting) {
+            setQuickConfirm(null);
+            setQuickRemarks('');
+            setQuickRemarksError(null);
+          }
+        }}
+        title={
+          quickConfirm
+            ? quickConfirm.action === 'APPROVE'
+              ? language === 'hi'
+                ? 'अवकाश स्वीकृत करें?'
+                : 'Confirm Leave Approval'
+              : quickConfirm.action === 'RECOMMEND'
+                ? language === 'hi'
+                  ? 'संस्तुति कर अग्रेषित करें?'
+                  : 'Confirm Recommend & Forward'
+                : quickConfirm.action === 'NOT_RECOMMENDED'
+                  ? language === 'hi'
+                    ? 'असंस्तुति कर अग्रेषित करें'
+                    : 'Not Recommend & Forward'
+                  : language === 'hi'
+                    ? 'अवकाश आवेदन अस्वीकृत करें'
+                    : 'Reject Leave Application'
+            : ''
+        }
+        subtitle={
+          quickConfirm
+            ? `${
+                data?.applicantsById[quickConfirm.app.applicant_id]?.full_name ??
+                'Applicant'
+              } · ${quickConfirm.app.leave_type} · ${
+                quickConfirm.app.current_recommended_days
+              } ${language === 'hi' ? 'दिन' : 'days'} (${formatDisplayDate(
+                quickConfirm.app.start_date,
+                language
+              )} – ${formatDisplayDate(quickConfirm.app.end_date, language)})`
+            : undefined
+        }
+        maxWidthClass="max-w-lg"
+      >
+        {quickConfirm && (
+          <div className="space-y-4">
+            {(() => {
+              const perms = getCardPermissions(quickConfirm.app);
+              const isForwarding =
+                quickConfirm.action === 'RECOMMEND' ||
+                quickConfirm.action === 'NOT_RECOMMENDED';
+              const requiresRemarks =
+                quickConfirm.action === 'NOT_RECOMMENDED' ||
+                quickConfirm.action === 'REJECT';
+
+              return (
+                <>
+                  {isForwarding && perms.nextTargetSeat && (
+                    <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs text-sky-900">
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-sky-700" />
+                      <span>
+                        {language === 'hi'
+                          ? 'अगले अधिकारी को अग्रेषित होगा:'
+                          : 'Forwarding to:'}{' '}
+                        <strong>
+                          {language === 'hi'
+                            ? perms.nextTargetSeat.title_hi
+                            : perms.nextTargetSeat.title_en}
+                        </strong>
+                      </span>
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="quick_action_remarks"
+                      className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
+                    >
+                      {requiresRemarks
+                        ? language === 'hi'
+                          ? 'कारण / टिप्पणी (अनिवार्य)'
+                          : 'Reason / Remarks (Mandatory)'
+                        : language === 'hi'
+                          ? 'टिप्पणी / निर्देश (वैकल्पिक)'
+                          : 'Remarks / Instructions (Optional)'}
+                    </label>
+                    <textarea
+                      id="quick_action_remarks"
+                      rows={3}
+                      value={quickRemarks}
+                      onChange={(e) => {
+                        setQuickRemarks(e.target.value);
+                        if (quickRemarksError) setQuickRemarksError(null);
+                      }}
+                      disabled={isQuickSubmitting}
+                      placeholder={
+                        requiresRemarks
+                          ? language === 'hi'
+                            ? 'स्पष्ट कारण दर्ज करें...'
+                            : 'Enter mandatory reason or remarks...'
+                          : language === 'hi'
+                            ? 'वैकल्पिक टिप्पणी लिखें या सीधे पुष्टि करें...'
+                            : 'Optional remarks (or tap Confirm directly)...'
+                      }
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                    />
+                    {quickRemarksError && (
+                      <p className="mt-1 flex items-center gap-1 text-xs font-medium text-red-600">
+                        <AlertCircle className="h-3.5 w-3.5" />
+                        <span>{quickRemarksError}</span>
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:justify-end">
+                    <button
+                      type="button"
+                      disabled={isQuickSubmitting}
+                      onClick={() => {
+                        setQuickConfirm(null);
+                        setQuickRemarks('');
+                        setQuickRemarksError(null);
+                      }}
+                      className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isQuickSubmitting}
+                      onClick={handleConfirmQuickAction}
+                      className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 py-2 text-xs font-semibold text-white shadow-xs transition-colors disabled:opacity-60 ${
+                        quickConfirm.action === 'APPROVE'
+                          ? 'bg-emerald-600 hover:bg-emerald-700'
+                          : quickConfirm.action === 'RECOMMEND'
+                            ? 'bg-blue-600 hover:bg-blue-700'
+                            : quickConfirm.action === 'NOT_RECOMMENDED'
+                              ? 'bg-amber-500 hover:bg-amber-600'
+                              : 'bg-red-600 hover:bg-red-700'
+                      }`}
+                    >
+                      {isQuickSubmitting && (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      )}
+                      <span>
+                        {quickConfirm.action === 'APPROVE'
+                          ? language === 'hi'
+                            ? 'पुष्टि करें · स्वीकृत करें'
+                            : 'Confirm Approve'
+                          : quickConfirm.action === 'RECOMMEND'
+                            ? language === 'hi'
+                              ? 'पुष्टि करें · संस्तुति भेजें'
+                              : 'Confirm Recommend'
+                            : quickConfirm.action === 'NOT_RECOMMENDED'
+                              ? language === 'hi'
+                                ? 'पुष्टि करें · असंस्तुति भेजें'
+                                : 'Confirm Not Recommend'
+                              : language === 'hi'
+                                ? 'पुष्टि करें · अस्वीकृत करें'
+                                : 'Confirm Reject'}
+                      </span>
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        )}
+      </Modal>
 
       {/* Review & Take Action Modal */}
       <Modal

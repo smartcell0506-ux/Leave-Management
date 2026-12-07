@@ -47,6 +47,7 @@ export interface LeaveMotionCardProps {
   slaConfig?: Pick<SlaConfig, 'l1Hours' | 'l2Hours' | 'l3Hours'>;
   onSelect?: () => void;
   actionLabel?: string;
+  footerActions?: React.ReactNode;
 }
 
 function getShortRoleLabel(
@@ -74,6 +75,7 @@ export function LeaveMotionCard({
   slaConfig,
   onSelect,
   actionLabel,
+  footerActions,
 }: LeaveMotionCardProps) {
   const sla = evaluatePendingSla({
     currentStage: application.current_stage,
@@ -290,7 +292,7 @@ export function LeaveMotionCard({
           })}
         </div>
 
-        {onSelect && (
+        {!footerActions && onSelect && (
           <button
             type="button"
             onClick={(e) => {
@@ -309,6 +311,15 @@ export function LeaveMotionCard({
           </button>
         )}
       </div>
+
+      {footerActions && (
+        <div
+          className="mt-3.5 border-t border-slate-100 pt-3.5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {footerActions}
+        </div>
+      )}
     </div>
   );
 }

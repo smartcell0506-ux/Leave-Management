@@ -61,53 +61,63 @@ export async function syncProfileSeatLink(
   const supabase = createClient();
 
   if (previousUserId && previousUserId !== nextUserId) {
-    const [{ data: prevProfile }, { data: otherSeats }] = await Promise.all([
-      supabase
-        .from('profiles')
-        .select('seat_id')
-        .eq('id', previousUserId)
-        .maybeSingle(),
-      supabase
-        .from('seats')
-        .select('id')
-        .eq('user_id', previousUserId)
-        .neq('id', seatId)
-        .limit(1),
-    ]);
+    const [{ data: prevProfile, error: prevErr }, { data: otherSeats, error: otherErr }] =
+      await Promise.all([
+        supabase
+          .from('profiles')
+          .select('seat_id, role')
+          .eq('id', previousUserId)
+          .maybeSingle(),
+        supabase
+          .from('seats')
+          .select('id')
+          .eq('user_id', previousUserId)
+          .neq('id', seatId)
+          .limit(1),
+      ]);
+
+    if (prevErr) throw prevErr;
+    if (otherErr) throw otherErr;
 
     const remainingSeatId = otherSeats?.[0]?.id ?? null;
+    const isSuperAdmin = prevProfile?.role === 'SUPER_ADMIN';
     if (!remainingSeatId) {
-      await supabase
+      const { error: clearErr } = await supabase
         .from('profiles')
         .update({
           seat_id: null,
-          role: 'APPLICANT',
+          ...(isSuperAdmin ? {} : { role: 'APPLICANT' }),
         })
         .eq('id', previousUserId);
+      if (clearErr) throw clearErr;
     } else if (prevProfile?.seat_id === seatId || !prevProfile?.seat_id) {
-      await supabase
+      const { error: reassignErr } = await supabase
         .from('profiles')
         .update({
           seat_id: remainingSeatId,
-          role: 'AUTHORITY',
+          ...(isSuperAdmin ? {} : { role: 'AUTHORITY' }),
         })
         .eq('id', previousUserId);
+      if (reassignErr) throw reassignErr;
     }
   }
 
   if (nextUserId) {
-    const { data: nextProfile } = await supabase
+    const { data: nextProfile, error: nextErr } = await supabase
       .from('profiles')
-      .select('seat_id')
+      .select('seat_id, role')
       .eq('id', nextUserId)
       .maybeSingle();
 
-    await supabase
+    if (nextErr) throw nextErr;
+
+    const { error: linkErr } = await supabase
       .from('profiles')
       .update({
-        role: 'AUTHORITY',
+        ...(nextProfile?.role === 'SUPER_ADMIN' ? {} : { role: 'AUTHORITY' }),
         seat_id: nextProfile?.seat_id ?? seatId,
       })
       .eq('id', nextUserId);
+    if (linkErr) throw linkErr;
   }
 }

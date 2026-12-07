@@ -196,13 +196,28 @@ export async function POST(request: Request) {
     }
 
     if (seatIdToAssign) {
+      const { data: existingSeat } = await adminClient
+        .from('seats')
+        .select('current_officer_mobile')
+        .eq('id', seatIdToAssign)
+        .maybeSingle();
+
+      const seatUpdate: {
+        user_id: string;
+        current_officer_name: string;
+        current_officer_mobile?: string | null;
+      } = {
+        user_id: newUserId,
+        current_officer_name: fullName,
+      };
+
+      if (!existingSeat?.current_officer_mobile && normalizedMobile) {
+        seatUpdate.current_officer_mobile = normalizedMobile;
+      }
+
       await adminClient
         .from('seats')
-        .update({
-          user_id: newUserId,
-          current_officer_name: fullName,
-          current_officer_mobile: normalizedMobile,
-        })
+        .update(seatUpdate)
         .eq('id', seatIdToAssign);
     }
 

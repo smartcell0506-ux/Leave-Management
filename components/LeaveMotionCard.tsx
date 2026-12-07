@@ -238,8 +238,10 @@ export function LeaveMotionCard({
             const isNotRec =
               matchingLog?.action === 'NOT_RECOMMEND' ||
               matchingLog?.action === 'NOT_RECOMMENDED';
+            const isAutoEsc = matchingLog?.action === 'AUTO_ESCALATE';
             const isSkipped =
-              !matchingLog && !isCurrent && step.stage < application.current_stage;
+              isAutoEsc ||
+              (!matchingLog && !isCurrent && step.stage < application.current_stage);
 
             let pillStyle = 'border-slate-200 bg-slate-50 text-slate-500';
             let statusTag = '';

@@ -180,14 +180,22 @@ export function getPendingDuration(
 
 export function findFirstRoutingSeat(
   routing: RoutingMatrix,
-  applicantSeatId?: string | null
+  applicantSeatOrHeldIds?: string | string[] | null
 ): { stage: AuthorityLevel; seatId: string } | null {
+  const heldSet = new Set(
+    Array.isArray(applicantSeatOrHeldIds)
+      ? applicantSeatOrHeldIds.filter(Boolean)
+      : applicantSeatOrHeldIds
+        ? [applicantSeatOrHeldIds]
+        : []
+  );
+
   let minStage = 1;
-  if (applicantSeatId) {
-    if (routing.level_4_seat_id === applicantSeatId) minStage = 5;
-    else if (routing.level_3_seat_id === applicantSeatId) minStage = 4;
-    else if (routing.level_2_seat_id === applicantSeatId) minStage = 3;
-    else if (routing.level_1_seat_id === applicantSeatId) minStage = 2;
+  if (heldSet.size > 0) {
+    if (routing.level_4_seat_id && heldSet.has(routing.level_4_seat_id)) minStage = 5;
+    else if (routing.level_3_seat_id && heldSet.has(routing.level_3_seat_id)) minStage = 4;
+    else if (routing.level_2_seat_id && heldSet.has(routing.level_2_seat_id)) minStage = 3;
+    else if (routing.level_1_seat_id && heldSet.has(routing.level_1_seat_id)) minStage = 2;
   }
 
   if (minStage <= 1 && routing.level_1_seat_id) {
@@ -232,7 +240,7 @@ export function downloadCsv(
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 export function normalizeIndianPhone10(raw?: string | null): string | null {

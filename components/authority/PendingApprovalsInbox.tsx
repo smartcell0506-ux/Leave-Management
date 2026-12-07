@@ -223,8 +223,8 @@ async function fetchPendingInboxData(
 ): Promise<PendingInboxData> {
   const supabase = createClient();
 
-  // Non-blocking midnight expiry check so inbox opens immediately
-  void supabase.rpc('expire_unactioned_leaves');
+  // Ensure midnight expiry runs before fetching active pending applications
+  await supabase.rpc('expire_unactioned_leaves');
 
   // Resolve officer's active primary seat + any Additional Charge (acting_user_id) seats
   const { data: heldSeatsData } = await supabase
@@ -547,17 +547,21 @@ export function PendingApprovalsInbox() {
 
   const profileId = profile?.id ?? null;
   const profileSeatId = profile?.seat_id ?? null;
+  const reloadSeqRef = useRef(0);
 
   const reloadInbox = useCallback(async () => {
     if (!profileId) return;
+    const seq = ++reloadSeqRef.current;
     try {
       const next = await fetchPendingInboxData(profileId, profileSeatId);
+      if (seq !== reloadSeqRef.current) return;
       setData(next);
       setNowMs(Date.now());
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('ayodhya:refresh-authority-badges'));
       }
     } catch (err) {
+      if (seq !== reloadSeqRef.current) return;
       toast.error(
         languageRef.current === 'hi'
           ? 'लंबित आवेदन लोड करने में त्रुटि'
@@ -565,7 +569,9 @@ export function PendingApprovalsInbox() {
         err instanceof Error ? err.message : undefined
       );
     } finally {
-      setIsLoading(false);
+      if (seq === reloadSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [profileId, profileSeatId, toast]);
 
@@ -787,9 +793,7 @@ export function PendingApprovalsInbox() {
     !daysBoundaryError;
 
   const canReject =
-    Boolean(reviewApp) &&
-    reviewApp?.applicant_id !== profile?.id &&
-    !daysBoundaryError;
+    Boolean(reviewApp) && reviewApp?.applicant_id !== profile?.id;
 
   async function executeAction(
     action: 'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMEND' | 'NOT_RECOMMENDED' | 'REJECT'
@@ -877,9 +881,26 @@ export function PendingApprovalsInbox() {
       setSelectedAppIds((prev) => prev.filter((id) => id !== actedId));
       await reloadInbox();
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Please try again.';
+      const isStaleError =
+        /already|no longer pending|not found|not assigned|permission/i.test(msg);
+      if (isStaleError && reviewApp) {
+        const staleId = reviewApp.id;
+        setReviewApp(null);
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                applications: prev.applications.filter((a) => a.id !== staleId),
+              }
+            : prev
+        );
+        setSelectedAppIds((prev) => prev.filter((id) => id !== staleId));
+        void reloadInbox();
+      }
       toast.error(
         language === 'hi' ? 'कार्यवाही असफल रही' : 'Action failed',
-        err instanceof Error ? err.message : 'Please try again.'
+        msg
       );
     } finally {
       setActingAction(null);
@@ -926,11 +947,15 @@ export function PendingApprovalsInbox() {
     }
 
     const routing = data.routingByUnit[app.unit_id];
+    const effectiveStage = Math.max(
+      seatForApp?.authority_level ?? 1,
+      app.current_stage ?? 1
+    );
     let nextTargetSeatId: string | null = null;
-    if (seatForApp && routing && seatForApp.authority_level < 4) {
-      if (seatForApp.authority_level < 2 && routing.level_2_seat_id) {
+    if (seatForApp && routing && effectiveStage < 4) {
+      if (effectiveStage < 2 && routing.level_2_seat_id) {
         nextTargetSeatId = routing.level_2_seat_id;
-      } else if (seatForApp.authority_level < 3 && routing.level_3_seat_id) {
+      } else if (effectiveStage < 3 && routing.level_3_seat_id) {
         nextTargetSeatId = routing.level_3_seat_id;
       } else if (routing.level_4_seat_id) {
         nextTargetSeatId = routing.level_4_seat_id;
@@ -1023,9 +1048,27 @@ export function PendingApprovalsInbox() {
       setSelectedAppIds((prev) => prev.filter((id) => id !== app.id));
       void reloadInbox();
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Please try again.';
+      const isStaleError =
+        /already|no longer pending|not found|not assigned|permission/i.test(msg);
+      if (isStaleError) {
+        setQuickConfirm(null);
+        setQuickRemarks('');
+        setQuickRemarksError(null);
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                applications: prev.applications.filter((a) => a.id !== app.id),
+              }
+            : prev
+        );
+        setSelectedAppIds((prev) => prev.filter((id) => id !== app.id));
+        void reloadInbox();
+      }
       toast.error(
         language === 'hi' ? 'कार्यवाही असफल रही' : 'Action failed',
-        err instanceof Error ? err.message : 'Please try again.'
+        msg
       );
     } finally {
       setIsQuickSubmitting(false);
@@ -1124,12 +1167,21 @@ export function PendingApprovalsInbox() {
         }
       }
 
-      toast.success(
-        language === 'hi' ? 'बल्क कार्यवाही पूर्ण' : 'Bulk Processing Complete',
-        language === 'hi'
-          ? `स्वीकृत: ${approvedCount}, अग्रेषित: ${forwardedCount}${failedCount > 0 ? `, त्रुटि: ${failedCount}` : ''}`
-          : `Approved: ${approvedCount}, Forwarded: ${forwardedCount}${failedCount > 0 ? `, Skipped/Failed: ${failedCount}` : ''}`
-      );
+      if (approvedCount === 0 && forwardedCount === 0 && failedCount > 0) {
+        toast.error(
+          language === 'hi' ? 'बल्क कार्यवाही असफल' : 'Bulk Action Failed',
+          language === 'hi'
+            ? `सभी ${failedCount} आवेदन संसाधित नहीं हो सके। कृपया पुनः प्रयास करें।`
+            : `All ${failedCount} selected applications failed or were already processed.`
+        );
+      } else {
+        toast.success(
+          language === 'hi' ? 'बल्क कार्यवाही पूर्ण' : 'Bulk Processing Complete',
+          language === 'hi'
+            ? `स्वीकृत: ${approvedCount}, अग्रेषित: ${forwardedCount}${failedCount > 0 ? `, त्रुटि: ${failedCount}` : ''}`
+            : `Approved: ${approvedCount}, Forwarded: ${forwardedCount}${failedCount > 0 ? `, Skipped/Failed: ${failedCount}` : ''}`
+        );
+      }
       setSelectedAppIds([]);
       setBulkRemark('');
       await reloadInbox();

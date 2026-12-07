@@ -346,7 +346,7 @@ function LeavePassModalBody({
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
-      URL.revokeObjectURL(objectUrl);
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
 
       toast.success(
         'Leave Pass image downloaded — ab aap WhatsApp par attach karke bhej sakte hain.'

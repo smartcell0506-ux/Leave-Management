@@ -153,6 +153,7 @@ export function UnitForceView() {
   const [isSubmittingReport, setIsSubmittingReport] = useState(false);
   const languageRef = useRef(language);
   const lastErrorToastRef = useRef<string | null>(null);
+  const loadSeqRef = useRef(0);
   const profileId = profile?.id ?? null;
 
   useEffect(() => {
@@ -212,11 +213,14 @@ export function UnitForceView() {
   const loadUnitForce = useCallback(
     async (unitId: string) => {
       if (!unitId) return;
+      const seq = ++loadSeqRef.current;
       setIsLoadingForce(true);
       try {
         const res = await fetchUnitForceFromApi(unitId);
+        if (seq !== loadSeqRef.current) return;
         applyPayload(res);
       } catch (err) {
+        if (seq !== loadSeqRef.current) return;
         showDedupedError(
           languageRef.current === 'hi'
             ? 'यूनिट फोर्स सूची लोड करने में त्रुटि'
@@ -224,7 +228,9 @@ export function UnitForceView() {
           err
         );
       } finally {
-        setIsLoadingForce(false);
+        if (seq === loadSeqRef.current) {
+          setIsLoadingForce(false);
+        }
       }
     },
     [applyPayload, showDedupedError]

@@ -203,7 +203,7 @@ export function PersonnelLeaveProfileDrawer({
                 </h2>
                 <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
                   <span className="rounded bg-slate-200/80 px-2 py-0.5 font-mono font-semibold text-slate-800">
-                    PNO: {profile.pno_number}
+                    PNO: {profile.pno_number || 'Gazetted'}
                   </span>
                   {profile.rank && (
                     <span className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-medium text-indigo-700">
@@ -241,7 +241,7 @@ export function PersonnelLeaveProfileDrawer({
                       'Reason',
                     ];
                     const rows = applications.map((a) => [
-                      profile.pno_number,
+                      profile.pno_number || 'Gazetted',
                       profile.full_name,
                       a.leave_type,
                       a.start_date,
@@ -252,7 +252,7 @@ export function PersonnelLeaveProfileDrawer({
                       a.reason,
                     ]);
                     downloadCsv(
-                      `leave-record-${profile.pno_number}-${getTodayIstYmd()}.csv`,
+                      `leave-record-${profile.pno_number || 'gazetted'}-${getTodayIstYmd()}.csv`,
                       headers,
                       rows
                     );

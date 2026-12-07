@@ -123,8 +123,8 @@ function normalizeTenDigitIndianMobile(raw: string | null | undefined): string |
 async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
   const supabase = createClient();
 
-  // Non-blocking background sync so Master Control Room renders immediately
-  void Promise.all([
+  // Ensure overstay & midnight expiry sync completes before loading master room
+  await Promise.allSettled([
     supabase.rpc('flag_overstay_leaves'),
     supabase.rpc('expire_unactioned_leaves'),
   ]);

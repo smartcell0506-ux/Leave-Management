@@ -154,6 +154,7 @@ export function LoginForm() {
       } else {
         let authEmail: string | null = null;
         let authPhone: string | null = null;
+        let lookupServiceHealthy = false;
 
         try {
           const resolveRes = await fetch('/api/auth/resolve-login', {
@@ -162,6 +163,7 @@ export function LoginForm() {
             body: JSON.stringify({ identifier: trimmedIdentifier }),
           });
           if (resolveRes.ok) {
+            lookupServiceHealthy = true;
             const resolved = (await resolveRes.json()) as {
               authEmail?: string | null;
               authPhone?: string | null;
@@ -179,6 +181,9 @@ export function LoginForm() {
             { p_identifier: trimmedIdentifier }
           );
 
+          if (!rpcError) {
+            lookupServiceHealthy = true;
+          }
           if (!rpcError && Array.isArray(lookupRows) && lookupRows.length > 0) {
             const match = lookupRows[0] as {
               auth_email?: string | null;
@@ -187,16 +192,22 @@ export function LoginForm() {
             authEmail = match.auth_email ?? null;
             authPhone = match.auth_phone ?? null;
           } else if (rpcError) {
-            const { data: legacyEmail } = await supabase.rpc('get_login_email_by_pno', {
-              p_pno: trimmedIdentifier,
-            });
+            const { data: legacyEmail, error: legacyErr } = await supabase.rpc(
+              'get_login_email_by_pno',
+              { p_pno: trimmedIdentifier }
+            );
+            if (!legacyErr) {
+              lookupServiceHealthy = true;
+            }
             if (typeof legacyEmail === 'string' && legacyEmail) {
               authEmail = legacyEmail;
             }
           }
         }
 
-        const deterministicEmail = resolveDeterministicAuthEmail(trimmedIdentifier);
+        const deterministicEmail = !lookupServiceHealthy
+          ? resolveDeterministicAuthEmail(trimmedIdentifier)
+          : null;
 
         if (authEmail) {
           const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -361,8 +372,8 @@ export function LoginForm() {
                   id="identifier"
                   name="identifier"
                   type="text"
-                  inputMode="tel"
-                  autoComplete="tel"
+                  inputMode="text"
+                  autoComplete="username"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   placeholder={t.login.identifierPlaceholder}

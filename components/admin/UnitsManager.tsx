@@ -584,29 +584,34 @@ export function UnitsManager() {
           (!otherGdUnits || otherGdUnits.length === 0) &&
           prevProfile?.role === 'MUNSHI'
         ) {
-          await supabase
+          const { error: revertError } = await supabase
             .from('profiles')
             .update({ role: 'APPLICANT' })
             .eq('id', previousMunshiId);
+          if (revertError) throw revertError;
         }
       }
 
-      // Set newly appointed officer's role to MUNSHI (if currently APPLICANT)
+      // Set newly appointed officer's role to MUNSHI (preserve SUPER_ADMIN)
       if (nextMunshiId) {
-        const { data: nextProfile } = await supabase
+        const { data: nextProfile, error: nextProfileErr } = await supabase
           .from('profiles')
           .select('role, unit_id')
           .eq('id', nextMunshiId)
           .maybeSingle();
 
-        if (nextProfile && nextProfile.role === 'APPLICANT') {
-          await supabase
+        if (nextProfileErr) throw nextProfileErr;
+
+        if (nextProfile && nextProfile.role !== 'SUPER_ADMIN') {
+          const { error: promoteError } = await supabase
             .from('profiles')
             .update({
               role: 'MUNSHI',
               unit_id: nextProfile.unit_id ?? gdUnit.id,
+              ...(nextProfile.role === 'AUTHORITY' ? { seat_id: null } : {}),
             })
             .eq('id', nextMunshiId);
+          if (promoteError) throw promoteError;
         }
       }
 

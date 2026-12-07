@@ -254,11 +254,17 @@ export async function withdrawPendingApplication(
   applicationId: string
 ): Promise<void> {
   const supabase = createClient();
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('leave_applications')
     .delete()
-    .eq('id', applicationId);
+    .eq('id', applicationId)
+    .select('id');
   if (error) throw error;
+  if (!data || data.length === 0) {
+    throw new Error(
+      'Application could not be withdrawn — an authority officer may have already acted on it.'
+    );
+  }
 }
 
 export async function cancelApprovedApplication(
@@ -489,6 +495,8 @@ export function buildLiveProgressSteps(params: {
         badgeText = `${matchingLog.days_recommended ?? app.current_recommended_days}d Rec.`;
       } else if (matchingLog.action === 'APPROVE') {
         badgeText = `${matchingLog.days_recommended ?? app.current_recommended_days}d Approved`;
+      } else if (matchingLog.action === 'AUTO_ESCALATE') {
+        badgeText = language === 'hi' ? 'स्वत: एस्केलेट' : 'Auto-Escalated';
       }
       sublabel = `${matchingLog.actor_name} · ${formatTimestampIst(matchingLog.created_at, language)}`;
     } else if (

@@ -51,7 +51,10 @@ export async function updateSession(request: NextRequest) {
     pathname === '/verify-pass' || pathname.startsWith('/verify-pass/');
   const isPublicApiRoute =
     pathname.startsWith('/api/cron/') || pathname.startsWith('/api/auth/');
-  const isManifestRoute = pathname === '/manifest.webmanifest';
+  const isManifestRoute =
+    pathname === '/manifest.webmanifest' ||
+    pathname === '/manifest.json' ||
+    pathname === '/sw.js';
 
   if (
     !hasAuthenticatedUser &&
@@ -66,9 +69,15 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (hasAuthenticatedUser && isLoginPage) {
-    const url = request.nextUrl.clone();
-    url.pathname = '/';
-    return NextResponse.redirect(url);
+    // Confirm live session with getUser() before redirecting /login -> / to prevent redirect loops
+    const {
+      data: { user: verifiedUser },
+    } = await supabase.auth.getUser();
+    if (verifiedUser) {
+      const url = request.nextUrl.clone();
+      url.pathname = '/';
+      return NextResponse.redirect(url);
+    }
   }
 
   return supabaseResponse;

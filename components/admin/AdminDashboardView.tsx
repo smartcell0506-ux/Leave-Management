@@ -105,8 +105,8 @@ function escapeCsvCell(value: string | number | null | undefined): string {
 async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
   const supabase = createClient();
 
-  // Non-blocking background sync so Executive Dashboard loads immediately
-  void Promise.all([
+  // Ensure overstay & midnight expiry sync completes before loading executive KPIs
+  await Promise.allSettled([
     supabase.rpc('flag_overstay_leaves'),
     supabase.rpc('expire_unactioned_leaves'),
   ]);
@@ -358,7 +358,7 @@ export function AdminDashboardView() {
     const departingToday = apps.filter(
       (a) =>
         a.status === 'APPROVED' &&
-        a.start_date >= todayYmd &&
+        a.end_date >= todayYmd &&
         a.start_date <= tomorrowYmd
     ).length;
     const returningToday = apps.filter(

@@ -48,8 +48,37 @@ async function resolveActiveUserCredentials(
   };
 }
 
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_REQUESTS = 30;
+const resolveLoginRateMap = new Map<string, number[]>();
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const timestamps = (resolveLoginRateMap.get(ip) ?? []).filter(
+    (ts) => now - ts < RATE_WINDOW_MS
+  );
+  if (timestamps.length >= RATE_MAX_REQUESTS) {
+    resolveLoginRateMap.set(ip, timestamps);
+    return true;
+  }
+  timestamps.push(now);
+  resolveLoginRateMap.set(ip, timestamps);
+  return false;
+}
+
 export async function POST(request: Request) {
   try {
+    const clientIp =
+      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      request.headers.get('x-real-ip') ||
+      'unknown';
+    if (isRateLimited(clientIp)) {
+      return NextResponse.json(
+        { error: 'Too many login lookup requests. Please wait a minute and retry.' },
+        { status: 429 }
+      );
+    }
+
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 

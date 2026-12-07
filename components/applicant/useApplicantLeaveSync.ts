@@ -121,6 +121,7 @@ export function useApplicantLeaveSync(params: {
   useEffect(() => {
     if (!profileId) return;
     let isMounted = true;
+    inFlightRef.current = true;
 
     fetchApplicantHistoryData(profileId, profileRankId)
       .then((res) => {
@@ -141,6 +142,7 @@ export function useApplicantLeaveSync(params: {
         );
       })
       .finally(() => {
+        inFlightRef.current = false;
         if (isMounted) setIsLoading(false);
       });
 
@@ -159,7 +161,13 @@ export function useApplicantLeaveSync(params: {
         (payload) => {
           if (!isMounted) return;
           if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
-            void syncNow('realtime');
+            const nextStatus =
+              (payload.new as { status?: string } | null)?.status ?? null;
+            if (nextStatus === 'CANCELLED') {
+              void syncNow('focus');
+            } else {
+              void syncNow('realtime');
+            }
           } else if (payload.eventType === 'DELETE') {
             void syncNow('focus');
           }

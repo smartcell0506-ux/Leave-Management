@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   CalendarDays,
@@ -8,6 +8,7 @@ import {
   Eye,
   List,
   Printer,
+  RefreshCw,
   Search,
   ShieldAlert,
   XCircle,
@@ -144,25 +145,40 @@ async function fetchUnitLeaveStatusData(
     };
   }
 
-  // Non-blocking background sync so unit status renders immediately
-  void Promise.all([
+  // Ensure overstay & midnight expiry sync completes before loading unit decisions
+  await Promise.all([
     supabase.rpc('flag_overstay_leaves'),
     supabase.rpc('expire_unactioned_leaves'),
   ]);
 
-  const [unitsRes, appsRes, ranksRes, seatsRes] = await Promise.all([
+  async function fetchAllApplications(): Promise<LeaveApplication[]> {
+    const rows: LeaveApplication[] = [];
+    const pageSize = 1000;
+    let from = 0;
+    while (true) {
+      const { data, error } = await supabase
+        .from('leave_applications')
+        .select('*')
+        .in('unit_id', mappedUnitIds)
+        .in('status', ['APPROVED', 'REJECTED', 'DEPARTED', 'OVERSTAY', 'RETURNED'])
+        .order('updated_at', { ascending: false })
+        .range(from, from + pageSize - 1);
+      if (error) throw error;
+      const batch = (data ?? []) as LeaveApplication[];
+      rows.push(...batch);
+      if (batch.length < pageSize) break;
+      from += pageSize;
+    }
+    return rows;
+  }
+
+  const [unitsRes, applications, ranksRes, seatsRes] = await Promise.all([
     supabase
       .from('units')
       .select('id, name_en, name_hi, unit_type')
       .in('id', mappedUnitIds)
       .order('name_en', { ascending: true }),
-    supabase
-      .from('leave_applications')
-      .select('*')
-      .in('unit_id', mappedUnitIds)
-      .in('status', ['APPROVED', 'REJECTED', 'DEPARTED', 'OVERSTAY', 'RETURNED'])
-      .order('updated_at', { ascending: false })
-      .range(0, 999),
+    fetchAllApplications(),
     supabase.from('ranks').select('id, name_en, name_hi, code'),
     supabase
       .from('seats')
@@ -171,12 +187,10 @@ async function fetchUnitLeaveStatusData(
   ]);
 
   if (unitsRes.error) throw unitsRes.error;
-  if (appsRes.error) throw appsRes.error;
   if (ranksRes.error) throw ranksRes.error;
   if (seatsRes.error) throw seatsRes.error;
 
   const mappedUnits = (unitsRes.data ?? []) as UnitSnippet[];
-  const applications = (appsRes.data ?? []) as LeaveApplication[];
 
   const unitsById: Record<string, UnitSnippet> = {};
   mappedUnits.forEach((u) => {
@@ -199,27 +213,40 @@ async function fetchUnitLeaveStatusData(
   if (applications.length > 0) {
     const applicantIds = Array.from(new Set(applications.map((a) => a.applicant_id)));
     const appIds = applications.map((a) => a.id);
+    const chunk = <T,>(arr: T[], size = 250): T[][] => {
+      const out: T[][] = [];
+      for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+      return out;
+    };
 
-    const [applicantsRes, logsRes] = await Promise.all([
-      supabase
-        .from('profiles')
-        .select('id, pno_number, full_name, rank_id, mobile')
-        .in('id', applicantIds),
-      supabase
-        .from('approval_logs')
-        .select('*')
-        .in('application_id', appIds)
-        .order('created_at', { ascending: true }),
-    ]);
+    const applicantBatches = await Promise.all(
+      chunk(applicantIds).map(async (ids) => {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('id, pno_number, full_name, rank_id, mobile')
+          .in('id', ids);
+        if (error) throw error;
+        return (data ?? []) as ApplicantSnippet[];
+      })
+    );
 
-    if (applicantsRes.error) throw applicantsRes.error;
-    if (logsRes.error) throw logsRes.error;
+    const logBatches = await Promise.all(
+      chunk(appIds).map(async (ids) => {
+        const { data, error } = await supabase
+          .from('approval_logs')
+          .select('*')
+          .in('application_id', ids)
+          .order('created_at', { ascending: true });
+        if (error) throw error;
+        return (data ?? []) as ApprovalLog[];
+      })
+    );
 
-    ((applicantsRes.data ?? []) as ApplicantSnippet[]).forEach((p) => {
+    applicantBatches.flat().forEach((p) => {
       applicantsById[p.id] = p;
     });
 
-    ((logsRes.data ?? []) as ApprovalLog[]).forEach((log) => {
+    logBatches.flat().forEach((log) => {
       if (!logsByApp[log.application_id]) {
         logsByApp[log.application_id] = [];
       }
@@ -264,7 +291,8 @@ export function UnitLeaveStatusView() {
   );
   const [logsByApp, setLogsByApp] = useState<Record<string, ApprovalLog[]>>({});
   const [isLoading, setIsLoading] = useState(true);
-  const [nowMs] = useState(() => Date.now());
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [unitFilter, setUnitFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
@@ -279,6 +307,44 @@ export function UnitLeaveStatusView() {
   useEffect(() => {
     languageRef.current = language;
   }, [language]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const reloadStatus = useCallback(async () => {
+    if (!profileId) return;
+    const res = await fetchUnitLeaveStatusData(profileId, profileSeatId);
+    setSeat(res.seat);
+    setMappedUnits(res.mappedUnits);
+    setApplications(res.applications);
+    setApplicantsById(res.applicantsById);
+    setRanksById(res.ranksById);
+    setUnitsById(res.unitsById);
+    setSeatsById(res.seatsById);
+    setRoutingByUnit(res.routingByUnit);
+    setLogsByApp(res.logsByApp);
+    setNowMs(Date.now());
+  }, [profileId, profileSeatId]);
+
+  async function handleRefreshStatus() {
+    if (isRefreshing || isLoading) return;
+    setIsRefreshing(true);
+    try {
+      await reloadStatus();
+      toast.success(
+        language === 'hi' ? 'स्थिति रिफ्रेश हो गई' : 'Unit status refreshed'
+      );
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'रिफ्रेश असफल रहा' : 'Refresh failed',
+        err instanceof Error ? err.message : undefined
+      );
+    } finally {
+      setIsRefreshing(false);
+    }
+  }
 
   useEffect(() => {
     if (!profileId) return;
@@ -296,6 +362,7 @@ export function UnitLeaveStatusView() {
         setSeatsById(res.seatsById);
         setRoutingByUnit(res.routingByUnit);
         setLogsByApp(res.logsByApp);
+        setNowMs(Date.now());
       })
       .catch((err) => {
         if (!cancelled) {
@@ -378,28 +445,41 @@ export function UnitLeaveStatusView() {
   if (!profile) return null;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
+    <div className="mx-auto max-w-7xl space-y-6 pb-24 md:pb-8">
       {/* Header */}
-      <div className="flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
-          <Activity className="h-5 w-5" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
+            <Activity className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
+              {language === 'hi'
+                ? 'थाना/शाखा अवकाश स्थिति व स्वीकृतियां'
+                : 'Unit Leave Status & Decisions'}
+            </h1>
+            <p className="text-xs text-slate-500">
+              {seat
+                ? `${language === 'hi' ? seat.title_hi : seat.title_en} · ${mappedUnits.length} ${
+                    language === 'hi' ? 'संबद्ध इकाइयाँ' : 'mapped unit(s)'
+                  }`
+                : language === 'hi'
+                  ? 'उच्चाधिकारियों द्वारा स्वीकृत/अस्वीकृत, रवाना एवं ओवरस्टे अवकाश विवरण'
+                  : 'Downward visibility of senior authority decisions, departed, and overstay personnel'}
+            </p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
-            {language === 'hi'
-              ? 'थाना/शाखा अवकाश स्थिति व स्वीकृतियां'
-              : 'Unit Leave Status & Decisions'}
-          </h1>
-          <p className="text-xs text-slate-500">
-            {seat
-              ? `${language === 'hi' ? seat.title_hi : seat.title_en} · ${mappedUnits.length} ${
-                  language === 'hi' ? 'संबद्ध इकाइयाँ' : 'mapped unit(s)'
-                }`
-              : language === 'hi'
-                ? 'उच्चाधिकारियों द्वारा स्वीकृत/अस्वीकृत, रवाना एवं ओवरस्टे अवकाश विवरण'
-                : 'Downward visibility of senior authority decisions, departed, and overstay personnel'}
-          </p>
-        </div>
+        <button
+          type="button"
+          onClick={() => void handleRefreshStatus()}
+          disabled={isRefreshing || isLoading}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-60"
+        >
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-[#0F2744]' : ''}`}
+          />
+          <span>{language === 'hi' ? 'रिफ्रेश' : 'Refresh'}</span>
+        </button>
       </div>
 
       {/* Summary Strip */}
@@ -608,9 +688,82 @@ export function UnitLeaveStatusView() {
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+        <div className="space-y-3">
+          {/* Mobile Cards */}
+          <div className="space-y-3 md:hidden">
+            {filteredApps.map((app) => {
+              const applicant = applicantsById[app.applicant_id];
+              const rank = applicant?.rank_id ? ranksById[applicant.rank_id] : null;
+              const unit = unitsById[app.unit_id];
+              const decision = getDecisionMeta(app);
+              return (
+                <div
+                  key={app.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">
+                        {applicant?.full_name ?? '—'}
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-500">
+                        {applicant?.pno_number || 'Gazetted'}
+                        {rank ? ` · ${rank.code}` : ''}
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                        STATUS_BADGE_STYLES[app.status as ApplicationStatus] ??
+                        'border-slate-200 bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {app.status}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-600 space-y-1">
+                    <p className="font-medium text-slate-800">
+                      {unit ? (language === 'hi' ? unit.name_hi : unit.name_en) : '—'}
+                    </p>
+                    <p>
+                      <span className="font-semibold text-slate-800">{app.leave_type}</span> (
+                      {decision.isRejected ? 'Rejected' : `${app.current_recommended_days}d`}) ·{' '}
+                      {formatDisplayDate(app.start_date, language)} –{' '}
+                      {formatDisplayDate(app.end_date, language)}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {decision.isRejected ? 'Rejected by ' : 'Approved by '}
+                      <strong>{decision.seatLabel}</strong>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setDetailApp(app)}
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>{language === 'hi' ? 'कार्ड देखें' : 'View Card'}</span>
+                    </button>
+                    {app.status !== 'REJECTED' && (
+                      <button
+                        type="button"
+                        onClick={() => setPassAppId(app.id)}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-[#0F2744]/20 bg-[#0F2744]/5 px-3 py-2 text-xs font-semibold text-[#0F2744]"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        <span>{language === 'hi' ? 'पास प्रिंट' : 'Print Pass'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs md:block">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
               <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="px-4 py-3.5">
@@ -767,7 +920,8 @@ export function UnitLeaveStatusView() {
                   );
                 })}
               </tbody>
-            </table>
+              </table>
+            </div>
           </div>
         </div>
       )}

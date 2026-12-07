@@ -51,7 +51,6 @@ type ExistingAppSummary = Pick<
 >;
 
 interface YearlyTakenSummary {
-  year: number;
   clDays: number;
   elDays: number;
   cclDays: number;
@@ -64,19 +63,22 @@ async function fetchApplicantFormContext(
   applicantId: string,
   rankId: string | null,
   unitId: string | null,
-  seatId: string | null
+  seatOrHeldIds: string | string[] | null
 ): Promise<{
   rules: LeaveRule[];
   routing: RoutingMatrix | null;
   firstSeat: SeatTitle | null;
   existingApps: ExistingAppSummary[];
-  ytdSummary: YearlyTakenSummary;
+  ytdByYear: Record<number, YearlyTakenSummary>;
   blackoutPeriods: BlackoutPeriod[];
 }> {
   const supabase = createClient();
 
-  // Non-blocking midnight expiry check so application form loads immediately
-  void supabase.rpc('expire_unactioned_leaves');
+  try {
+    await supabase.rpc('expire_unactioned_leaves');
+  } catch {
+    // Non-fatal
+  }
 
   const rulesPromise = rankId
     ? supabase
@@ -94,7 +96,8 @@ async function fetchApplicantFormContext(
         .maybeSingle()
     : Promise.resolve({ data: null, error: null });
 
-  const currentYear = new Date().getFullYear();
+  const todayIstYmd = getTodayIstYmd();
+  const currentIstYear = Number(todayIstYmd.slice(0, 4)) || new Date().getFullYear();
 
   const appsPromise = supabase
     .from('leave_applications')
@@ -106,14 +109,14 @@ async function fetchApplicantFormContext(
     .from('leave_applications')
     .select('leave_type, current_recommended_days, start_date')
     .eq('applicant_id', applicantId)
-    .in('status', ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'])
-    .gte('start_date', `${currentYear}-01-01`);
+    .in('status', ['PENDING', 'APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'])
+    .gte('start_date', `${currentIstYear - 1}-01-01`);
 
   const blackoutPromise = supabase
     .from('blackout_periods')
     .select('*')
     .eq('is_active', true)
-    .gte('end_date', getTodayIstYmd())
+    .gte('end_date', todayIstYmd)
     .order('start_date', { ascending: true });
 
   const [rulesRes, routingRes, appsRes, ytdRes, blackoutRes] = await Promise.all([
@@ -134,28 +137,27 @@ async function fetchApplicantFormContext(
     (bp) => bp.unit_id === null || (unitId ? bp.unit_id === unitId : false)
   );
 
-  const ytdSummary: YearlyTakenSummary = {
-    year: currentYear,
-    clDays: 0,
-    elDays: 0,
-    cclDays: 0,
-    medicalDays: 0,
-  };
+  const ytdByYear: Record<number, YearlyTakenSummary> = {};
   for (const row of (ytdRes.data ?? []) as Array<{
     leave_type: LeaveType;
     current_recommended_days: number;
+    start_date: string;
   }>) {
-    if (row.leave_type === 'CL') ytdSummary.clDays += row.current_recommended_days;
-    else if (row.leave_type === 'EL') ytdSummary.elDays += row.current_recommended_days;
-    else if (row.leave_type === 'CCL') ytdSummary.cclDays += row.current_recommended_days;
-    else if (row.leave_type === 'MEDICAL') ytdSummary.medicalDays += row.current_recommended_days;
+    const yr = Number(String(row.start_date).slice(0, 4)) || currentIstYear;
+    if (!ytdByYear[yr]) {
+      ytdByYear[yr] = { clDays: 0, elDays: 0, cclDays: 0, medicalDays: 0 };
+    }
+    if (row.leave_type === 'CL') ytdByYear[yr].clDays += row.current_recommended_days;
+    else if (row.leave_type === 'EL') ytdByYear[yr].elDays += row.current_recommended_days;
+    else if (row.leave_type === 'CCL') ytdByYear[yr].cclDays += row.current_recommended_days;
+    else if (row.leave_type === 'MEDICAL') ytdByYear[yr].medicalDays += row.current_recommended_days;
   }
 
   const routing = (routingRes.data ?? null) as RoutingMatrix | null;
   let firstSeat: SeatTitle | null = null;
 
   if (routing) {
-    const firstTarget = findFirstRoutingSeat(routing, seatId);
+    const firstTarget = findFirstRoutingSeat(routing, seatOrHeldIds);
     if (firstTarget) {
       const { data: seatData } = await supabase
         .from('seats')
@@ -171,7 +173,7 @@ async function fetchApplicantFormContext(
     routing,
     firstSeat,
     existingApps: (appsRes.data ?? []) as ExistingAppSummary[],
-    ytdSummary,
+    ytdByYear,
     blackoutPeriods,
   };
 }
@@ -186,13 +188,14 @@ export function ApplyLeaveForm() {
   const [routing, setRouting] = useState<RoutingMatrix | null>(null);
   const [firstSeat, setFirstSeat] = useState<SeatTitle | null>(null);
   const [existingApps, setExistingApps] = useState<ExistingAppSummary[]>([]);
-  const [ytdSummary, setYtdSummary] = useState<YearlyTakenSummary | null>(null);
+  const [ytdByYear, setYtdByYear] = useState<Record<number, YearlyTakenSummary>>({});
   const [blackoutPeriods, setBlackoutPeriods] = useState<BlackoutPeriod[]>([]);
   const [unitOverlap, setUnitOverlap] = useState<{
     total_unit_staff: number;
     overlapping_on_leave: number;
   } | null>(null);
   const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const [selectedLeaveType, setSelectedLeaveType] = useState<LeaveType | ''>('');
@@ -200,7 +203,9 @@ export function ApplyLeaveForm() {
   const [appliedDaysInput, setAppliedDaysInput] = useState<string>('1');
   const [reason, setReason] = useState('');
   const [leaveAddress, setLeaveAddress] = useState('');
-  const [contactMobile, setContactMobile] = useState(profile?.mobile ?? '');
+  const [contactMobileOverride, setContactMobileOverride] = useState<string | null>(null);
+  const contactMobile = contactMobileOverride ?? profile?.mobile ?? '';
+  const setContactMobile = (val: string) => setContactMobileOverride(val);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const languageRef = useRef(language);
@@ -209,6 +214,13 @@ export function ApplyLeaveForm() {
   const profileUnitId = profile?.unit_id ?? null;
   const profileRole = profile?.role ?? null;
   const profileSeatId = profile?.seat_id ?? null;
+  const heldSeatIds = useMemo(() => {
+    const ids = (profile?.held_seats ?? []).map((s) => s.id);
+    if (profileSeatId && !ids.includes(profileSeatId)) {
+      ids.unshift(profileSeatId);
+    }
+    return ids;
+  }, [profile?.held_seats, profileSeatId]);
 
   useEffect(() => {
     languageRef.current = language;
@@ -229,7 +241,7 @@ export function ApplyLeaveForm() {
       profileId,
       profileRankId,
       profileUnitId,
-      profileRole === 'AUTHORITY' ? profileSeatId : null
+      profileRole === 'AUTHORITY' ? heldSeatIds : null
     )
       .then((res) => {
         if (cancelled) return;
@@ -237,7 +249,7 @@ export function ApplyLeaveForm() {
         setRouting(res.routing);
         setFirstSeat(res.firstSeat);
         setExistingApps(res.existingApps);
-        setYtdSummary(res.ytdSummary);
+        setYtdByYear(res.ytdByYear);
         setBlackoutPeriods(res.blackoutPeriods);
         if (res.rules.length > 0) {
           setSelectedLeaveType((prev) =>
@@ -264,7 +276,7 @@ export function ApplyLeaveForm() {
     return () => {
       cancelled = true;
     };
-  }, [profileId, profileRankId, profileUnitId, profileRole, profileSeatId, toast]);
+  }, [profileId, profileRankId, profileUnitId, profileRole, heldSeatIds, toast]);
 
   const activeRule = useMemo(() => {
     if (!selectedLeaveType) return null;
@@ -298,16 +310,27 @@ export function ApplyLeaveForm() {
         p_start_date: startDate,
         p_end_date: endDate,
       })
-      .then(({ data, error }) => {
-        if (cancelled || error || !data) return;
-        const row = Array.isArray(data) ? data[0] : data;
-        if (row) {
-          setUnitOverlap({
-            total_unit_staff: Number(row.total_unit_staff ?? 0),
-            overlapping_on_leave: Number(row.overlapping_on_leave ?? 0),
-          });
+      .then(
+        ({ data, error }) => {
+          if (cancelled) return;
+          if (error || !data) {
+            setUnitOverlap(null);
+            return;
+          }
+          const row = Array.isArray(data) ? data[0] : data;
+          if (row) {
+            setUnitOverlap({
+              total_unit_staff: Number(row.total_unit_staff ?? 0),
+              overlapping_on_leave: Number(row.overlapping_on_leave ?? 0),
+            });
+          } else {
+            setUnitOverlap(null);
+          }
+        },
+        () => {
+          if (!cancelled) setUnitOverlap(null);
         }
-      });
+      );
 
     return () => {
       cancelled = true;
@@ -355,11 +378,26 @@ export function ApplyLeaveForm() {
       routing
         ? findFirstRoutingSeat(
             routing,
-            profile?.role === 'AUTHORITY' ? profile.seat_id : null
+            profile?.role === 'AUTHORITY' ? heldSeatIds : null
           )
         : null,
-    [routing, profile]
+    [routing, profile?.role, heldSeatIds]
   );
+
+  const ytdSummary = useMemo(() => {
+    const targetYear =
+      Number(startDate.slice(0, 4)) || Number(getTodayIstYmd().slice(0, 4));
+    const bucket = ytdByYear[targetYear] ?? {
+      clDays: 0,
+      elDays: 0,
+      cclDays: 0,
+      medicalDays: 0,
+    };
+    return {
+      year: targetYear,
+      ...bucket,
+    };
+  }, [ytdByYear, startDate]);
 
   const startDateError = useMemo(() => {
     if (!startDate || !selectedLeaveType) return null;
@@ -392,7 +430,7 @@ export function ApplyLeaveForm() {
         ? `आपकी रैंक के लिए ${selectedLeaveType} हेतु अधिकतम ${activeRule.max_days_per_application} दिन अनुमन्य हैं।`
         : `Maximum ${activeRule.max_days_per_application} days allowed per ${selectedLeaveType} application for your rank.`;
     }
-    if (activeRule?.annual_quota_days && ytdSummary) {
+    if (activeRule?.annual_quota_days) {
       const ytdUsed =
         selectedLeaveType === 'CL'
           ? ytdSummary.clDays
@@ -846,7 +884,7 @@ export function ApplyLeaveForm() {
                 <input
                   id="start_date"
                   type="date"
-                  min={getTodayIstYmd()}
+                  min={selectedLeaveType === 'MEDICAL' ? undefined : getTodayIstYmd()}
                   required
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
@@ -1104,6 +1142,7 @@ export function ApplyLeaveForm() {
               </label>
               <div className="mt-1.5 flex flex-wrap items-center gap-3">
                 <input
+                  ref={attachmentInputRef}
                   id="leave_attachment"
                   type="file"
                   accept="application/pdf,image/jpeg,image/png,image/webp"
@@ -1128,7 +1167,12 @@ export function ApplyLeaveForm() {
                 {attachmentFile && (
                   <button
                     type="button"
-                    onClick={() => setAttachmentFile(null)}
+                    onClick={() => {
+                      setAttachmentFile(null);
+                      if (attachmentInputRef.current) {
+                        attachmentInputRef.current.value = '';
+                      }
+                    }}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
                   >
                     <X className="h-3.5 w-3.5" />

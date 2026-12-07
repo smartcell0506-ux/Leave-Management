@@ -43,7 +43,12 @@ export async function POST(
 
     const action =
       typeof body?.action === 'string' ? body.action.trim().toUpperCase() : '';
-    const days = Number(body?.days);
+    const days =
+      typeof body?.days === 'number'
+        ? body.days
+        : typeof body?.days === 'string' && body.days.trim() !== ''
+          ? Number(body.days)
+          : NaN;
     const trimmedRemarks =
       typeof body?.remarks === 'string' ? body.remarks.trim() : '';
 
@@ -85,7 +90,13 @@ export async function POST(
 
     if (error) {
       const msg = error.message || 'Failed to process leave action';
-      const status = /unauthorized|forbidden|self-approval/i.test(msg) ? 403 : 400;
+      const status = /unauthorized|forbidden|self-approval/i.test(msg)
+        ? 403
+        : /not found/i.test(msg)
+          ? 404
+          : /no longer pending/i.test(msg)
+            ? 409
+            : 400;
       return NextResponse.json({ error: msg }, { status });
     }
 

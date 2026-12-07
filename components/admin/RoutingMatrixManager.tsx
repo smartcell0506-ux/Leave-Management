@@ -183,8 +183,12 @@ export function RoutingMatrixManager() {
       return;
     }
 
-    const spCitySeat = seatsByLevel[3].find((s) => s.seat_code === 'SP_CITY');
-    const spRuralSeat = seatsByLevel[3].find((s) => s.seat_code === 'SP_RURAL');
+    const aspCitySeat = seatsByLevel[3].find(
+      (s) => s.seat_code === 'ASP_CITY' || s.seat_code === 'SP_CITY'
+    );
+    const aspRuralSeat = seatsByLevel[3].find(
+      (s) => s.seat_code === 'ASP_RURAL' || s.seat_code === 'SP_RURAL'
+    );
     const coOfficeSeat = seatsByLevel[2].find((s) => s.seat_code === 'CO_OFFICE');
     const headClerkSeat = seatsByLevel[1].find((s) => s.seat_code === 'HEAD_CLERK');
 
@@ -222,12 +226,9 @@ export function RoutingMatrixManager() {
                     : false
           ) ?? (unit.unit_type !== 'THANA' ? coOfficeSeat : undefined);
 
-        const matchingL3 =
-          unitNameLower.includes('rural')
-            ? spRuralSeat
-            : unitNameLower.includes('city') || unit.unit_type === 'SSP_OFFICE'
-              ? spCitySeat
-              : spCitySeat;
+        const matchingL3 = unitNameLower.includes('rural')
+          ? aspRuralSeat
+          : aspCitySeat ?? aspRuralSeat;
 
         next[unit.id] = {
           level_1_seat_id: matchingL1?.id ?? '',

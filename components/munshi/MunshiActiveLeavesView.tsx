@@ -43,7 +43,7 @@ async function fetchActiveLeavesForUnit(
   ranksById: Record<string, RankSnippet>;
 }> {
   const supabase = createClient();
-  void supabase.rpc('flag_overstay_leaves');
+  await supabase.rpc('flag_overstay_leaves');
 
   const { coveredUnits, coveredUnitIds } = await resolveMunshiCoveredUnits(
     userId,
@@ -81,15 +81,18 @@ async function fetchActiveLeavesForUnit(
   const applicantsById: Record<string, ApplicantSnippet> = {};
   if (applications.length > 0) {
     const applicantIds = Array.from(new Set(applications.map((a) => a.applicant_id)));
-    const { data: profilesData, error: profilesError } = await supabase
-      .from('profiles')
-      .select('id, pno_number, full_name, rank_id, mobile')
-      .in('id', applicantIds);
+    for (let i = 0; i < applicantIds.length; i += 250) {
+      const batchIds = applicantIds.slice(i, i + 250);
+      const { data: profilesData, error: profilesError } = await supabase
+        .from('profiles')
+        .select('id, pno_number, full_name, rank_id, mobile')
+        .in('id', batchIds);
 
-    if (profilesError) throw profilesError;
-    ((profilesData ?? []) as ApplicantSnippet[]).forEach((p) => {
-      applicantsById[p.id] = p;
-    });
+      if (profilesError) throw profilesError;
+      ((profilesData ?? []) as ApplicantSnippet[]).forEach((p) => {
+        applicantsById[p.id] = p;
+      });
+    }
   }
 
   return { coveredUnits, applications, applicantsById, ranksById };
@@ -319,9 +322,98 @@ export function MunshiActiveLeavesView() {
           })}
         />
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+        <div className="space-y-3 pb-24 md:pb-8">
+          {/* Mobile Cards */}
+          <div className="space-y-3 md:hidden">
+            {filteredApplications.map((app) => {
+              const applicant = applicantsById[app.applicant_id];
+              const rank = applicant?.rank_id ? ranksById[applicant.rank_id] : null;
+              const isOverstay = app.status === 'OVERSTAY';
+              return (
+                <div
+                  key={app.id}
+                  className={`rounded-2xl border p-4 shadow-2xs space-y-3 ${
+                    isOverstay ? 'border-red-200 bg-red-50/40' : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">
+                        {applicant?.full_name ?? '—'}
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-500">
+                        {applicant?.pno_number || 'Gazetted'}
+                        {rank ? ` · ${rank.code}` : ''}
+                      </p>
+                      {coveredUnits.length > 1 && unitsById[app.unit_id] && (
+                        <span className="mt-1 inline-flex rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">
+                          {language === 'hi'
+                            ? unitsById[app.unit_id].name_hi
+                            : unitsById[app.unit_id].name_en}
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                        isOverstay
+                          ? 'border-red-300 bg-red-100 text-red-800'
+                          : 'border-sky-200 bg-sky-50 text-sky-700'
+                      }`}
+                    >
+                      {isOverstay && <AlertTriangle className="h-3 w-3" />}
+                      <span>{app.status}</span>
+                    </span>
+                  </div>
+                  <div className="space-y-1 text-xs text-slate-700">
+                    <p>
+                      <span className="font-semibold">{app.leave_type}</span> (
+                      {app.current_recommended_days}d) ·{' '}
+                      {formatDisplayDate(app.start_date, language)} –{' '}
+                      {formatDisplayDate(app.end_date, language)}
+                    </p>
+                    <p className="font-mono text-[11px] text-slate-600">
+                      GD Departure: {app.gd_departure_no || '—'}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Deadline:{' '}
+                      {app.return_deadline_at
+                        ? formatTimestampIst(app.return_deadline_at, language)
+                        : '—'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setPassAppId(app.id)}
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      <span>Leave Pass</span>
+                    </button>
+                    {!isOverstay && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRecallTarget(app);
+                          setRecallGdNo('');
+                          setRecallReason('');
+                        }}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Duty Recall</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs md:block">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
               <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="px-4 py-3.5">Personnel / PNO</th>
@@ -417,7 +509,8 @@ export function MunshiActiveLeavesView() {
                   );
                 })}
               </tbody>
-            </table>
+              </table>
+            </div>
           </div>
         </div>
       )}

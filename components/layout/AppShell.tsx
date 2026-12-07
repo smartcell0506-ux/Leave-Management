@@ -425,11 +425,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       const seatOr = profile.seat_id
         ? `id.eq.${profile.seat_id},user_id.eq.${profile.id},acting_user_id.eq.${profile.id}`
         : `user_id.eq.${profile.id},acting_user_id.eq.${profile.id}`;
-      const { data: heldSeatsData } = await supabase
+      const { data: heldSeatsData, error: seatsError } = await supabase
         .from('seats')
         .select('id')
         .or(seatOr);
-      if (cancelled) return;
+      if (cancelled || seatsError) return;
 
       const seatIds = (heldSeatsData ?? []).map((s: { id: string }) => s.id);
       if (seatIds.length === 0) {
@@ -437,14 +437,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      const { count } = await supabase
+      const { count, error: countError } = await supabase
         .from('leave_applications')
         .select('id', { count: 'exact', head: true })
         .eq('status', 'PENDING')
         .in('current_seat_id', seatIds)
         .neq('applicant_id', profile.id);
 
-      if (!cancelled) {
+      if (!cancelled && !countError) {
         setAuthorityPendingCount(count ?? 0);
       }
     }
@@ -609,6 +609,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <p className="text-sm font-semibold text-slate-800">
             {language === 'hi' ? 'पोर्टल लोड हो रहा है...' : 'Loading portal...'}
           </p>
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="mt-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+          >
+            {language === 'hi' ? 'लॉग आउट' : 'Sign Out'}
+          </button>
         </div>
       </div>
     );
@@ -1150,16 +1157,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type={showNewPassword ? 'text' : 'password'}
                 required
                 minLength={8}
+                disabled={isUpdatingPassword}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="Enter new password"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 pr-10 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 pr-10 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
               />
               <button
                 type="button"
                 tabIndex={-1}
+                disabled={isUpdatingPassword}
                 onClick={() => setShowNewPassword((prev) => !prev)}
-                className="absolute top-1/2 right-3 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                className="absolute top-1/2 right-3 -translate-y-1/2 text-slate-400 hover:text-slate-600 disabled:opacity-50"
                 aria-label={showNewPassword ? 'Hide password' : 'Show password'}
               >
                 {showNewPassword ? (
@@ -1179,10 +1188,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type={showNewPassword ? 'text' : 'password'}
               required
               minLength={8}
+              disabled={isUpdatingPassword}
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Re-enter new password"
-              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
             />
           </div>
 

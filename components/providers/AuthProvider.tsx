@@ -73,11 +73,21 @@ export function AuthProvider({
       const supabase = createClient();
       const {
         data: { user },
+        error: userError,
       } = await supabase.auth.getUser();
 
       if (isSigningOutRef.current) return;
 
+      if (userError) {
+        setProfileError(true);
+        return;
+      }
+
       if (!user) {
+        if (profileStateRef.current.userId) {
+          setProfileError(true);
+          return;
+        }
         setUserId(null);
         setEmail(null);
         setProfile(null);
@@ -199,10 +209,14 @@ export function AuthProvider({
     } = supabase.auth.onAuthStateChange((event, session) => {
       if (isSigningOutRef.current) return;
 
-      if (event === 'SIGNED_OUT' || !session?.user) {
+      if (event === 'SIGNED_OUT') {
         isSigningOutRef.current = true;
         setIsSigningOut(true);
         window.location.replace('/login');
+        return;
+      }
+
+      if (!session?.user) {
         return;
       }
 

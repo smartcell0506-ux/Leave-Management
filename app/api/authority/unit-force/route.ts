@@ -216,8 +216,8 @@ export async function GET(request: Request) {
         ? requestedUnitId
         : preferredFromProfile || units[0].id;
 
-    // Non-blocking overstay sync
-    void adminClient.rpc('flag_overstay_leaves');
+    // Ensure overstay status is current before loading active leave map
+    await adminClient.rpc('flag_overstay_leaves');
 
     const [staff, ranksRes, leavesRes, reportsRes] = await Promise.all([
       fetchAllUnitStaff(adminClient, selectedUnitId),

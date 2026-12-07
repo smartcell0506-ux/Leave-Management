@@ -182,16 +182,29 @@ export async function POST(request: Request) {
         continue;
       }
 
+      const rawRankName = rawRow.rank_name?.trim() ?? '';
       const resolvedRankId =
         rawRow.rank_id ||
-        (rawRow.rank_name
-          ? rankLookup.get(rawRow.rank_name.trim().toLowerCase()) ?? null
-          : null);
+        (rawRankName ? rankLookup.get(rawRankName.toLowerCase()) ?? null : null);
+      if (rawRankName && !resolvedRankId) {
+        failed.push({
+          pno: pnoNumber,
+          error: `Unmatched Rank name: "${rawRankName}".`,
+        });
+        continue;
+      }
+
+      const rawUnitName = rawRow.unit_name?.trim() ?? '';
       const resolvedUnitId =
         rawRow.unit_id ||
-        (rawRow.unit_name
-          ? unitLookup.get(rawRow.unit_name.trim().toLowerCase()) ?? null
-          : null);
+        (rawUnitName ? unitLookup.get(rawUnitName.toLowerCase()) ?? null : null);
+      if (rawUnitName && !resolvedUnitId) {
+        failed.push({
+          pno: pnoNumber,
+          error: `Unmatched Unit name: "${rawUnitName}".`,
+        });
+        continue;
+      }
 
       preparedRows.push({
         pnoNumber,

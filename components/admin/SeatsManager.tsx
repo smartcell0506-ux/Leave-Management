@@ -803,11 +803,11 @@ export function SeatsManager() {
                           {seat.seat_code}
                         </span>
                       </td>
-                      <td className="sticky left-0 z-10 bg-white px-5 py-3.5 md:static md:bg-transparent">
+                      <td className="px-5 py-3.5">
                         <p className="font-medium text-slate-900">{seat.title_en}</p>
                         <p className="text-xs text-slate-500">{seat.title_hi}</p>
                       </td>
-                      <td className="sticky left-0 z-10 bg-white px-5 py-3.5 md:static md:bg-transparent">
+                      <td className="px-5 py-3.5">
                         <span
                           className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-semibold ${
                             LEVEL_BADGE_STYLES[seat.authority_level]
@@ -816,7 +816,7 @@ export function SeatsManager() {
                           {AUTHORITY_LEVEL_LABELS[seat.authority_level]}
                         </span>
                       </td>
-                      <td className="sticky left-0 z-10 bg-white px-5 py-3.5 md:static md:bg-transparent">
+                      <td className="px-5 py-3.5">
                         {seat.current_officer_name || linkedOfficer ? (
                           <div>
                             <p className="font-medium text-slate-900">

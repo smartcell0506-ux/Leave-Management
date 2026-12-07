@@ -145,7 +145,16 @@ async function syncSeatHolderOnProfileChange(
       current_officer_mobile?: string | null;
     } = { user_id: targetUserId };
     if (officerName !== undefined) seatPayload.current_officer_name = officerName;
-    if (officerMobile !== undefined) seatPayload.current_officer_mobile = officerMobile;
+    if (officerMobile) {
+      const { data: existingSeat } = await supabase
+        .from('seats')
+        .select('current_officer_mobile')
+        .eq('id', nextSeatId)
+        .maybeSingle();
+      if (!existingSeat?.current_officer_mobile) {
+        seatPayload.current_officer_mobile = officerMobile;
+      }
+    }
 
     await supabase.from('seats').update(seatPayload).eq('id', nextSeatId);
   }
@@ -679,7 +688,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
 
       toast.success(
         'Password updated',
-        `Password reset for ${resetTarget.full_name} (${resetTarget.pno_number}).`
+        `Password reset for ${resetTarget.full_name} (${resetTarget.pno_number || 'Gazetted'}).`
       );
       setResetTarget(null);
       setNewPassword('');
@@ -1091,7 +1100,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
 
       toast.success(
         language === 'hi' ? 'यूनिट स्थानांतरण पूर्ण' : 'Unit transferred',
-        `${transferTarget.full_name} (${transferTarget.pno_number}) updated without affecting past leave history.`
+        `${transferTarget.full_name} (${transferTarget.pno_number || 'Gazetted'}) updated without affecting past leave history.`
       );
       setTransferTarget(null);
       await loadData();
@@ -1170,7 +1179,10 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           <input
             type="text"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setDisplayLimit(100);
+            }}
             placeholder="Search by PNO, Name, or Mobile..."
             className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
           />
@@ -1179,7 +1191,10 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
         <select
           aria-label="Filter by Unit"
           value={unitFilter}
-          onChange={(e) => setUnitFilter(e.target.value)}
+          onChange={(e) => {
+            setUnitFilter(e.target.value);
+            setDisplayLimit(100);
+          }}
           className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
         >
           <option value="ALL">All Units</option>
@@ -1193,7 +1208,10 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
         <select
           aria-label="Filter by Role"
           value={roleFilter}
-          onChange={(e) => setRoleFilter(e.target.value as RoleFilter)}
+          onChange={(e) => {
+            setRoleFilter(e.target.value as RoleFilter);
+            setDisplayLimit(100);
+          }}
           className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
         >
           <option value="ALL">All Roles</option>

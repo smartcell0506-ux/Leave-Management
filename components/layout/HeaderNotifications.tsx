@@ -10,6 +10,14 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { resolveMunshiCoveredUnits } from '@/lib/munshi/covered-units';
+import {
+  DEFAULT_SLA_CONFIG,
+  evaluatePendingSla,
+  parseSlaSettingsRows,
+  SLA_SETTING_KEYS,
+  type SlaConfig,
+} from '@/lib/sla';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 
@@ -33,22 +41,39 @@ async function loadRoleAlerts(
   const alerts: HeaderAlertItem[] = [];
 
   if (role === 'SUPER_ADMIN') {
-    const cutoff24Iso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const [overstayRes, overdueRes, badgeRes] = await Promise.all([
+    const [overstayRes, pendingRes, settingsRes, badgeRes] = await Promise.all([
       supabase
         .from('leave_applications')
         .select('id', { count: 'exact', head: true })
         .eq('status', 'OVERSTAY'),
       supabase
         .from('leave_applications')
-        .select('id', { count: 'exact', head: true })
+        .select('id, current_stage, current_level_assigned_at, stage_received_at')
         .eq('status', 'PENDING')
-        .lt('stage_received_at', cutoff24Iso),
+        .in('current_stage', [1, 2, 3])
+        .range(0, 999),
+      supabase
+        .from('system_settings')
+        .select('key, value')
+        .in('key', Object.values(SLA_SETTING_KEYS)),
       supabase.rpc('get_admin_pending_badge_counts'),
     ]);
 
+    const sla: SlaConfig = settingsRes.data
+      ? parseSlaSettingsRows(settingsRes.data)
+      : DEFAULT_SLA_CONFIG;
+    const nowMs = Date.now();
     const overstayCount = overstayRes.count ?? 0;
-    const overdueCount = overdueRes.count ?? 0;
+    const overdueCount = (pendingRes.data ?? []).filter(
+      (r) =>
+        evaluatePendingSla({
+          currentStage: r.current_stage,
+          assignedAtIso: r.current_level_assigned_at || r.stage_received_at,
+          nowMs,
+          sla,
+          language: 'en',
+        }).isOverdue
+    ).length;
     const badgeRow = (
       Array.isArray(badgeRes.data) ? badgeRes.data[0] : badgeRes.data
     ) as
@@ -78,8 +103,8 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'admin-overdue',
         severity: 'warning',
-        titleEn: `${overdueCount} File(s) Pending > 24h`,
-        titleHi: `${overdueCount} फ़ाइलें >24 घंटे से लंबित`,
+        titleEn: `${overdueCount} Overdue SLA File(s) (L1–L3)`,
+        titleHi: `${overdueCount} SLA समय-सीमा से अधिक लंबित फ़ाइलें`,
         detailEn: 'Review & send officer reminder in Control Room',
         detailHi: 'मास्टर कंट्रोल रूम से रिमाइंडर भेजें',
         href: '/admin/master-leaves',
@@ -118,39 +143,54 @@ async function loadRoleAlerts(
     );
     if (seatIds.length === 0) return alerts;
 
-    const { data: pendingApps } = await supabase
-      .from('leave_applications')
-      .select('id, stage_received_at')
-      .eq('status', 'PENDING')
-      .in('current_seat_id', seatIds);
+    const [{ data: pendingApps }, { data: settingsRows }] = await Promise.all([
+      supabase
+        .from('leave_applications')
+        .select('id, current_stage, current_level_assigned_at, stage_received_at')
+        .eq('status', 'PENDING')
+        .in('current_seat_id', seatIds),
+      supabase
+        .from('system_settings')
+        .select('key, value')
+        .in('key', Object.values(SLA_SETTING_KEYS)),
+    ]);
 
+    const sla: SlaConfig = settingsRows
+      ? parseSlaSettingsRows(settingsRows)
+      : DEFAULT_SLA_CONFIG;
     const rows = pendingApps ?? [];
     if (rows.length > 0) {
       const nowMs = Date.now();
-      const over24 = rows.filter(
-        (r) => nowMs - new Date(r.stage_received_at).getTime() > 24 * 3600000
-      ).length;
-      const over12 = rows.filter((r) => {
-        const hrs = (nowMs - new Date(r.stage_received_at).getTime()) / 3600000;
-        return hrs > 12 && hrs <= 24;
-      }).length;
+      let overdueCount = 0;
+      let warningCount = 0;
+      for (const r of rows) {
+        const res = evaluatePendingSla({
+          currentStage: r.current_stage,
+          assignedAtIso: r.current_level_assigned_at || r.stage_received_at,
+          nowMs,
+          sla,
+          language: 'en',
+        });
+        if (res.isOverdue) overdueCount += 1;
+        else if (res.isWarning) warningCount += 1;
+      }
 
       alerts.push({
         id: 'auth-pending',
-        severity: over24 > 0 ? 'critical' : over12 > 0 ? 'warning' : 'info',
+        severity: overdueCount > 0 ? 'critical' : warningCount > 0 ? 'warning' : 'info',
         titleEn: `${rows.length} Pending Leave Approval(s)`,
         titleHi: `${rows.length} लंबित अवकाश आवेदन`,
         detailEn:
-          over24 > 0
-            ? `${over24} critical (>24h) awaiting your action`
-            : over12 > 0
-              ? `${over12} approaching 24h SLA`
+          overdueCount > 0
+            ? `${overdueCount} overdue SLA awaiting your action`
+            : warningCount > 0
+              ? `${warningCount} approaching SLA limit`
               : 'Waiting at your authority seat(s)',
         detailHi:
-          over24 > 0
-            ? `${over24} अति आवश्यक (>24 घंटे) कार्यवाही हेतु लंबित`
-            : over12 > 0
-              ? `${over12} आवेदन 24 घंटे की सीमा के निकट`
+          overdueCount > 0
+            ? `${overdueCount} आवेदन SLA समय-सीमा से अधिक लंबित`
+            : warningCount > 0
+              ? `${warningCount} आवेदन SLA सीमा के निकट`
               : 'आपकी सीट पर निर्णय हेतु प्रतीक्षारत',
         href: '/authority/pending',
       });
@@ -179,17 +219,20 @@ async function loadRoleAlerts(
     return alerts;
   }
 
-  if (role === 'MUNSHI' && unitId) {
+  if (role === 'MUNSHI') {
+    const { coveredUnitIds } = await resolveMunshiCoveredUnits(userId, unitId);
+    if (coveredUnitIds.length === 0) return alerts;
+
     const [approvedRes, overstayRes] = await Promise.all([
       supabase
         .from('leave_applications')
         .select('id', { count: 'exact', head: true })
-        .eq('unit_id', unitId)
+        .in('unit_id', coveredUnitIds)
         .eq('status', 'APPROVED'),
       supabase
         .from('leave_applications')
         .select('id', { count: 'exact', head: true })
-        .eq('unit_id', unitId)
+        .in('unit_id', coveredUnitIds)
         .eq('status', 'OVERSTAY'),
     ]);
 
@@ -346,7 +389,7 @@ export function HeaderNotifications() {
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+        <div className="fixed inset-x-3 top-14 z-50 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:w-80">
           <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-2.5">
             <span className="text-xs font-semibold text-slate-800">
               {language === 'hi' ? 'सूचनाएँ (Alerts)' : 'Notifications'}

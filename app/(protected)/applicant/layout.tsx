@@ -12,7 +12,8 @@ export default async function ApplicantSectionLayout({
   if (
     profile?.is_active &&
     profile.role !== 'APPLICANT' &&
-    profile.role !== 'AUTHORITY'
+    profile.role !== 'AUTHORITY' &&
+    profile.role !== 'MUNSHI'
   ) {
     redirect(ROLE_DEFAULT_ROUTES[profile.role]);
   }

@@ -165,7 +165,7 @@ export default async function VerifyPassPage({
                   PNO Number
                 </p>
                 <p className="mt-0.5 font-mono font-semibold text-slate-900">
-                  {pass.pno_number}
+                  {pass.pno_number || 'Gazetted (No PNO)'}
                 </p>
               </div>
 
@@ -233,27 +233,6 @@ export default async function VerifyPassPage({
                   <p className="mt-0.5 font-mono text-xs font-semibold text-slate-800">
                     {pass.gd_departure_no}
                   </p>
-                </div>
-              )}
-
-              {(pass.leave_address || pass.contact_mobile) && (
-                <div className="sm:col-span-2 grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Leave Address
-                    </p>
-                    <p className="mt-0.5 text-xs font-medium text-slate-800">
-                      {pass.leave_address || '—'}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Contact Mobile
-                    </p>
-                    <p className="mt-0.5 font-mono text-xs font-medium text-slate-800">
-                      {pass.contact_mobile || '—'}
-                    </p>
-                  </div>
                 </div>
               )}
 

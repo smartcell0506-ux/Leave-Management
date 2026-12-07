@@ -58,11 +58,19 @@ async function handleEscalate(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { data: callerProfile } = await serverSupabase
-      .from('profiles')
-      .select('role, is_active, seat:seats(authority_level)')
-      .eq('id', user.id)
-      .maybeSingle();
+    const [{ data: callerProfile }, { data: heldL4Seats }] = await Promise.all([
+      serverSupabase
+        .from('profiles')
+        .select('role, is_active, seat:seats(authority_level)')
+        .eq('id', user.id)
+        .maybeSingle(),
+      serverSupabase
+        .from('seats')
+        .select('id')
+        .eq('authority_level', 4)
+        .or(`user_id.eq.${user.id},acting_user_id.eq.${user.id}`)
+        .limit(1),
+    ]);
 
     const seatRel = callerProfile?.seat as
       | { authority_level?: number }
@@ -72,11 +80,13 @@ async function handleEscalate(request: Request) {
     const authorityLevel = Array.isArray(seatRel)
       ? seatRel[0]?.authority_level
       : seatRel?.authority_level;
+    const holdsLevel4Seat =
+      authorityLevel === 4 || (Array.isArray(heldL4Seats) && heldL4Seats.length > 0);
 
     const isAuthorizedExecutive =
       Boolean(callerProfile?.is_active) &&
       (callerProfile?.role === 'SUPER_ADMIN' ||
-        (callerProfile?.role === 'AUTHORITY' && authorityLevel === 4));
+        (callerProfile?.role === 'AUTHORITY' && holdsLevel4Seat));
 
     if (!isAuthorizedExecutive) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });

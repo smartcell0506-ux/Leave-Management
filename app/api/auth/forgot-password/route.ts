@@ -17,19 +17,19 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = (await request.json()) as {
+    const body = (await request.json().catch(() => null)) as {
       pno_number?: string;
       mobile?: string;
       remarks?: string;
-    };
+    } | null;
 
-    const pno = (body.pno_number ?? '').trim();
-    const mobile10 = normalizeIndianPhone10(body.mobile);
-    const remarks = (body.remarks ?? '').trim() || null;
+    const identifier = (body?.pno_number ?? '').trim();
+    const mobile10 = normalizeIndianPhone10(body?.mobile);
+    const remarks = (body?.remarks ?? '').trim() || null;
 
-    if (!pno || pno.length < 4) {
+    if (!identifier || identifier.length < 3) {
       return NextResponse.json(
-        { error: 'Please enter a valid PNO Number or Office Code.' },
+        { error: 'Please enter a valid PNO Number or Office / Seat Code.' },
         { status: 400 }
       );
     }
@@ -45,12 +45,55 @@ export async function POST(request: Request) {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    const { data: matchedProfile } = await adminClient
+    const upperCode = identifier.toUpperCase();
+    const { data: pnoMatches } = await adminClient
       .from('profiles')
       .select('id, pno_number, mobile, cug_number, is_active')
-      .eq('pno_number', pno)
+      .ilike('pno_number', identifier)
       .eq('is_active', true)
-      .maybeSingle();
+      .limit(5);
+
+    let matchedProfile = ((pnoMatches ?? []) as Array<{
+      id: string;
+      pno_number: string | null;
+      mobile: string | null;
+      cug_number: string | null;
+      is_active: boolean;
+    }>).find((p) => (p.pno_number ?? '').trim().toUpperCase() === upperCode);
+
+    // Fallback: Gazetted Officers (null PNO) or authority seat login codes (e.g. CO_CITY, SSP)
+    if (!matchedProfile) {
+      const seatCodes = upperCode === 'SSP' ? ['SSP', 'SSP_AYODHYA'] : [upperCode];
+      const { data: seatMatch } = await adminClient
+        .from('seats')
+        .select('user_id, cug_number, current_officer_mobile')
+        .in('seat_code', seatCodes)
+        .not('user_id', 'is', null)
+        .limit(1)
+        .maybeSingle();
+
+      if (seatMatch?.user_id) {
+        const { data: holderProfile } = await adminClient
+          .from('profiles')
+          .select('id, pno_number, mobile, cug_number, is_active')
+          .eq('id', seatMatch.user_id)
+          .eq('is_active', true)
+          .maybeSingle();
+
+        if (holderProfile) {
+          matchedProfile = {
+            ...holderProfile,
+            cug_number:
+              holderProfile.cug_number ||
+              seatMatch.cug_number ||
+              seatMatch.current_officer_mobile ||
+              null,
+          };
+        }
+      }
+    }
+
+    const pno = matchedProfile?.pno_number?.trim() || upperCode;
 
     const storedMobile10 = normalizeIndianPhone10(matchedProfile?.mobile);
     const storedCug10 = normalizeIndianPhone10(matchedProfile?.cug_number);

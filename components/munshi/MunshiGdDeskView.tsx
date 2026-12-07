@@ -132,8 +132,8 @@ async function fetchMunshiDeskData(
 }> {
   const supabase = createClient();
 
-  // Non-blocking background sync so GD desk opens immediately
-  void Promise.all([
+  // Ensure overstay & midnight expiry sync completes before loading GD desk records
+  await Promise.all([
     supabase.rpc('flag_overstay_leaves'),
     supabase.rpc('expire_unactioned_leaves'),
   ]);
@@ -159,13 +159,16 @@ async function fetchMunshiDeskData(
     ...coveredUnitIds.map((id) => `and(to_unit_id.eq.${id},status.eq.APPROVED)`),
   ].join(',');
 
-  const [appsRes, ranksRes, unitStaff, transfersRes] = await Promise.all([
-    supabase
-      .from('leave_applications')
-      .select('*')
-      .in('unit_id', coveredUnitIds)
-      .in('status', ['APPROVED', 'DEPARTED', 'OVERSTAY', 'RETURNED'])
-      .order('start_date', { ascending: true }),
+  const [applications, ranksRes, unitStaff, transfersRes] = await Promise.all([
+    fetchAllRange<LeaveApplication>((from, to) =>
+      supabase
+        .from('leave_applications')
+        .select('*')
+        .in('unit_id', coveredUnitIds)
+        .in('status', ['APPROVED', 'DEPARTED', 'OVERSTAY', 'RETURNED'])
+        .order('start_date', { ascending: true })
+        .range(from, to)
+    ),
     supabase.from('ranks').select('id, name_en, name_hi, code'),
     fetchAllRange<UnitStaffSnippet>((from, to) =>
       supabase
@@ -181,14 +184,13 @@ async function fetchMunshiDeskData(
       .from('unit_transfer_requests')
       .select('*')
       .or(transferOrFilter)
-      .order('created_at', { ascending: false }),
+      .order('created_at', { ascending: false })
+      .range(0, 999),
   ]);
 
-  if (appsRes.error) throw appsRes.error;
   if (ranksRes.error) throw ranksRes.error;
   if (transfersRes.error) throw transfersRes.error;
 
-  const applications = (appsRes.data ?? []) as LeaveApplication[];
   const transferRequests = (transfersRes.data ?? []) as UnitTransferRequest[];
   const ranksById: Record<string, RankSnippet> = {};
   ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
@@ -204,15 +206,18 @@ async function fetchMunshiDeskData(
   );
 
   if (neededProfileIds.length > 0) {
-    const { data: profilesData, error: profilesError } = await supabase
-      .from('profiles')
-      .select('id, pno_number, full_name, rank_id, mobile')
-      .in('id', neededProfileIds);
+    for (let i = 0; i < neededProfileIds.length; i += 250) {
+      const batchIds = neededProfileIds.slice(i, i + 250);
+      const { data: profilesData, error: profilesError } = await supabase
+        .from('profiles')
+        .select('id, pno_number, full_name, rank_id, mobile')
+        .in('id', batchIds);
 
-    if (profilesError) throw profilesError;
-    ((profilesData ?? []) as ApplicantSnippet[]).forEach((p) => {
-      applicantsById[p.id] = p;
-    });
+      if (profilesError) throw profilesError;
+      ((profilesData ?? []) as ApplicantSnippet[]).forEach((p) => {
+        applicantsById[p.id] = p;
+      });
+    }
   }
 
   return {
@@ -2216,7 +2221,19 @@ export function MunshiGdDeskView() {
               Ayodhya Police · Daily Unit GD Leave Movement Sheet
             </p>
             <p className="mt-1 text-xs text-slate-600">
-              इकाई / Unit: <strong>{unitName || 'Assigned Unit'}</strong> · दिनांक / Date:{' '}
+              इकाई / Unit:{' '}
+              <strong>
+                {unitFilter !== 'ALL' && unitsById[unitFilter]
+                  ? language === 'hi'
+                    ? unitsById[unitFilter].name_hi
+                    : unitsById[unitFilter].name_en
+                  : coveredUnits.length > 0
+                    ? coveredUnits
+                        .map((u) => (language === 'hi' ? u.name_hi : u.name_en))
+                        .join(', ')
+                    : unitName || 'Assigned Unit'}
+              </strong>{' '}
+              · दिनांक / Date:{' '}
               <strong>{formatDisplayDate(getTodayIstYmd(), language)}</strong>
             </p>
           </div>
@@ -2250,16 +2267,21 @@ export function MunshiGdDeskView() {
               </tr>
             </thead>
             <tbody>
-              {applications
+              {unitScopedApps
                 .filter((a) => ['APPROVED', 'DEPARTED', 'OVERSTAY'].includes(a.status))
                 .map((app) => {
                   const applicant = applicantsById[app.applicant_id];
                   const rank = applicant?.rank_id ? ranksById[applicant.rank_id] : null;
+                  const unitObj = unitsById[app.unit_id];
                   return (
                     <tr key={app.id}>
                       <td className="border border-slate-300 px-2 py-1">
-                        <strong>{applicant?.full_name ?? '—'}</strong> ({applicant?.pno_number ?? '—'}
-                        {rank ? `, ${rank.code}` : ''})
+                        <strong>{applicant?.full_name ?? '—'}</strong> ({applicant?.pno_number || 'Gazetted'}
+                        {rank ? `, ${rank.code}` : ''}
+                        {unitFilter === 'ALL' && coveredUnits.length > 1 && unitObj
+                          ? ` · ${language === 'hi' ? unitObj.name_hi : unitObj.name_en}`
+                          : ''}
+                        )
                       </td>
                       <td className="border border-slate-300 px-2 py-1">
                         {app.leave_type} ({app.current_recommended_days}d) · {app.start_date} to {app.end_date}

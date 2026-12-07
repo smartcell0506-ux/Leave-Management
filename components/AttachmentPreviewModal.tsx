@@ -131,12 +131,44 @@ export function AttachmentPreviewModal({
                 className="mx-auto max-h-[80dvh] w-auto rounded-lg object-contain shadow-xs"
               />
             </div>
+          ) : hasImageError ? (
+            <div className="flex flex-col items-center justify-center rounded-xl border border-red-200 bg-white px-6 py-10 text-center">
+              <FileText className="h-10 w-10 text-red-500" />
+              <p className="mt-3 text-sm font-semibold text-slate-900">
+                {language === 'hi'
+                  ? 'दस्तावेज़ की छवि लोड नहीं हो सकी'
+                  : 'Unable to load document image'}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">{displayName}</p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFailedUrl(null);
+                    setLoadedUrl(null);
+                  }}
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C]"
+                >
+                  {language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}
+                </button>
+                <a
+                  href={downloadUrl}
+                  download={displayName}
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>
+                    {language === 'hi' ? 'डाउनलोड करें' : 'Download'}
+                  </span>
+                </a>
+              </div>
+            </div>
           ) : fileKind === 'pdf' ? (
             <div className="space-y-3">
               <iframe
                 src={previewUrl}
                 title={displayName}
-                className="h-[72dvh] w-full rounded-lg border border-slate-200 bg-white sm:h-[76dvh]"
+                className="h-[54dvh] w-full rounded-lg border border-slate-200 bg-white sm:h-[76dvh]"
               />
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs">
                 <span className="text-slate-600">

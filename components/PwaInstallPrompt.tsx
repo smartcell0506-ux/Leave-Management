@@ -190,7 +190,7 @@ export function PwaInstallPrompt() {
   }
 
   return (
-    <div className="no-print fixed right-3 bottom-20 left-3 z-40 sm:right-auto sm:bottom-5 sm:left-5 sm:w-[390px]">
+    <div className="no-print fixed right-3 bottom-20 left-3 z-40 sm:top-20 sm:right-5 sm:bottom-auto sm:left-auto sm:w-[370px]">
       {showAndroidBanner && deferredPrompt ? (
         <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl ring-1 ring-slate-900/5">
           <div className="flex items-start gap-3">

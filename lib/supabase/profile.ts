@@ -1,4 +1,6 @@
 import { cache } from 'react';
+import { createClient as createSupabaseAdmin } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient, isServerSupabaseConfigured } from '@/lib/supabase/server';
 import type { ProfileWithDetails, Seat } from '@/types/database';
 
@@ -13,22 +15,11 @@ export interface ServerAuthContext {
   profile: ProfileWithDetails | null;
 }
 
-export const getServerAuthContext = cache(async (): Promise<ServerAuthContext> => {
-  if (!isServerSupabaseConfigured()) {
-    return { userId: null, email: null, profile: null };
-  }
-
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser();
-
-  if (userError || !user) {
-    return { userId: null, email: null, profile: null };
-  }
-
-  const { data: profileData } = await supabase
+export async function loadProfileWithHeldSeats(
+  client: SupabaseClient,
+  userId: string
+): Promise<ProfileWithDetails | null> {
+  const { data: profileData, error: profileError } = await client
     .from('profiles')
     .select(
       `
@@ -48,15 +39,19 @@ export const getServerAuthContext = cache(async (): Promise<ServerAuthContext> =
       seat:seats (id, seat_code, title_en, title_hi, authority_level)
     `
     )
-    .eq('id', user.id)
+    .eq('id', userId)
     .maybeSingle();
 
+  if (profileError || !profileData) {
+    return null;
+  }
+
   let heldSeats: HeldSeatSnippet[] = [];
-  if (profileData && profileData.role === 'AUTHORITY') {
+  if (profileData.role === 'AUTHORITY') {
     const seatOr = profileData.seat_id
-      ? `id.eq.${profileData.seat_id},user_id.eq.${user.id},acting_user_id.eq.${user.id}`
-      : `user_id.eq.${user.id},acting_user_id.eq.${user.id}`;
-    const { data: heldSeatsData } = await supabase
+      ? `id.eq.${profileData.seat_id},user_id.eq.${userId},acting_user_id.eq.${userId}`
+      : `user_id.eq.${userId},acting_user_id.eq.${userId}`;
+    const { data: heldSeatsData } = await client
       .from('seats')
       .select('id, seat_code, title_en, title_hi, authority_level')
       .or(seatOr);
@@ -71,26 +66,57 @@ export const getServerAuthContext = cache(async (): Promise<ServerAuthContext> =
     });
   }
 
-  const rawSeat = profileData
-    ? Array.isArray(profileData.seat)
-      ? profileData.seat[0] ?? null
-      : profileData.seat ?? null
-    : null;
+  const rawSeat = Array.isArray(profileData.seat)
+    ? profileData.seat[0] ?? null
+    : profileData.seat ?? null;
   const resolvedSeat = rawSeat || heldSeats[0] || null;
 
-  const normalizedProfile = profileData
-    ? ({
-        ...profileData,
-        rank: Array.isArray(profileData.rank)
-          ? profileData.rank[0] ?? null
-          : profileData.rank ?? null,
-        unit: Array.isArray(profileData.unit)
-          ? profileData.unit[0] ?? null
-          : profileData.unit ?? null,
-        seat: resolvedSeat,
-        held_seats: heldSeats,
-      } as ProfileWithDetails)
-    : null;
+  return {
+    ...profileData,
+    rank: Array.isArray(profileData.rank)
+      ? profileData.rank[0] ?? null
+      : profileData.rank ?? null,
+    unit: Array.isArray(profileData.unit)
+      ? profileData.unit[0] ?? null
+      : profileData.unit ?? null,
+    seat: resolvedSeat,
+    held_seats: heldSeats,
+  } as ProfileWithDetails;
+}
+
+export async function loadProfileWithAdminFallback(
+  userClient: SupabaseClient,
+  userId: string
+): Promise<ProfileWithDetails | null> {
+  const fromUserClient = await loadProfileWithHeldSeats(userClient, userId);
+  if (fromUserClient) return fromUserClient;
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !serviceRoleKey) return null;
+
+  const adminClient = createSupabaseAdmin(supabaseUrl, serviceRoleKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+  return loadProfileWithHeldSeats(adminClient, userId);
+}
+
+export const getServerAuthContext = cache(async (): Promise<ServerAuthContext> => {
+  if (!isServerSupabaseConfigured()) {
+    return { userId: null, email: null, profile: null };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: userError,
+  } = await supabase.auth.getUser();
+
+  if (userError || !user) {
+    return { userId: null, email: null, profile: null };
+  }
+
+  const normalizedProfile = await loadProfileWithAdminFallback(supabase, user.id);
 
   return {
     userId: user.id,

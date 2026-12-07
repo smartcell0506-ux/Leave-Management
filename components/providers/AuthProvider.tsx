@@ -9,6 +9,7 @@ interface AuthContextValue {
   userId: string | null;
   email: string | null;
   profile: ProfileWithDetails | null;
+  profileError: boolean;
   isLoading: boolean;
   profileResolved: boolean;
   isSigningOut: boolean;
@@ -35,6 +36,7 @@ export function AuthProvider({
   const [userId, setUserId] = useState<string | null>(initialUserId);
   const [email, setEmail] = useState<string | null>(initialEmail);
   const [profile, setProfile] = useState<ProfileWithDetails | null>(initialProfile);
+  const [profileError, setProfileError] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(
     Boolean(initialUserId && !initialProfile)
   );
@@ -43,6 +45,7 @@ export function AuthProvider({
   );
   const [isSigningOut, setIsSigningOut] = useState(false);
   const isSigningOutRef = useRef(false);
+  const isRefreshingRef = useRef(false);
   const profileStateRef = useRef({
     userId: initialUserId,
     hasProfile: Boolean(initialProfile),
@@ -58,9 +61,13 @@ export function AuthProvider({
   }, [userId, profile, profileResolved]);
 
   const refreshProfile = useCallback(async () => {
-    if (!isSupabaseConfigured() || isSigningOutRef.current) return;
+    if (!isSupabaseConfigured() || isSigningOutRef.current || isRefreshingRef.current) {
+      return;
+    }
+    isRefreshingRef.current = true;
     setIsLoading(true);
     setProfileResolved(false);
+    setProfileError(false);
 
     try {
       const supabase = createClient();
@@ -80,7 +87,7 @@ export function AuthProvider({
       setUserId(user.id);
       setEmail(user.email ?? null);
 
-      const { data: profileData } = await supabase
+      const { data: profileData, error: clientError } = await supabase
         .from('profiles')
         .select(
           `
@@ -105,7 +112,7 @@ export function AuthProvider({
 
       if (isSigningOutRef.current) return;
 
-      if (profileData) {
+      if (!clientError && profileData) {
         let heldSeats: NonNullable<ProfileWithDetails['held_seats']> = [];
         if (profileData.role === 'AUTHORITY') {
           const seatOr = profileData.seat_id
@@ -144,10 +151,30 @@ export function AuthProvider({
           seat: resolvedSeat,
           held_seats: heldSeats,
         } as ProfileWithDetails);
-      } else {
-        setProfile(null);
+        return;
+      }
+
+      // Server-side resilient fallback (handles PostgREST reload or client join hiccups)
+      const meRes = await fetch('/api/auth/me', { cache: 'no-store' });
+      if (isSigningOutRef.current) return;
+
+      if (meRes.ok) {
+        const meJson = (await meRes.json()) as {
+          profile?: ProfileWithDetails | null;
+        };
+        if (meJson.profile) {
+          setProfile(meJson.profile);
+          return;
+        }
+      }
+
+      setProfileError(true);
+    } catch {
+      if (!isSigningOutRef.current) {
+        setProfileError(true);
       }
     } finally {
+      isRefreshingRef.current = false;
       if (!isSigningOutRef.current) {
         setIsLoading(false);
         setProfileResolved(true);
@@ -157,7 +184,9 @@ export function AuthProvider({
 
   useEffect(() => {
     if (initialUserId && !initialProfile) {
-      void refreshProfile();
+      queueMicrotask(() => {
+        void refreshProfile();
+      });
     }
   }, [initialUserId, initialProfile, refreshProfile]);
 
@@ -222,6 +251,7 @@ export function AuthProvider({
         userId,
         email,
         profile,
+        profileError,
         isLoading,
         profileResolved,
         isSigningOut,

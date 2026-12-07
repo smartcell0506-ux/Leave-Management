@@ -16,6 +16,7 @@ import {
   Loader2,
   LogOut,
   Menu,
+  RefreshCw,
   ShieldAlert,
   User as UserIcon,
   X,
@@ -260,11 +261,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const {
     userId,
     profile,
+    profileError,
     email,
     isLoading,
     profileResolved,
     isSigningOut,
     signOut,
+    refreshProfile,
   } = useAuth();
   const { language, toggleLanguage, t } = useLanguage();
 
@@ -532,12 +535,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     : null;
 
   const hasValidProfile = Boolean(profile && profile.is_active);
-  const showMissingProfileError =
-    Boolean(userId) &&
+  const showInactiveAccount =
+    Boolean(profile && !profile.is_active) &&
     !isLoading &&
     profileResolved &&
-    !isSigningOut &&
-    !hasValidProfile;
+    !isSigningOut;
+  const showSessionRetryCard =
+    Boolean(userId) &&
+    !profile &&
+    (profileError || profileResolved) &&
+    !isLoading &&
+    !isSigningOut;
   const hasRouteAccess =
     hasValidProfile && profile
       ? isRouteAllowedForProfile(
@@ -971,26 +979,63 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Page Body */}
         <main className="min-w-0 max-w-full flex-1 overflow-x-hidden p-3.5 pb-24 sm:p-6 md:pb-8 lg:p-8">
-          {showMissingProfileError ? (
+          {showInactiveAccount ? (
             <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-amber-200 bg-white p-8 text-center shadow-xs">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
                 <AlertTriangle className="h-6 w-6" />
               </div>
               <h1 className="mt-4 text-lg font-semibold text-slate-900">
-                {t.placeholders.profileMissingTitle}
+                {language === 'hi' ? 'खाता निष्क्रिय है' : 'Account Deactivated'}
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-slate-500">
-                {t.placeholders.profileMissingDesc}
+                {language === 'hi'
+                  ? 'आपका खाता वर्तमान में निष्क्रिय है। कृपया स्मार्ट सेल (सुपर एडमिन) से संपर्क करें।'
+                  : 'Your account is currently marked inactive. Please contact Smart Cell Ayodhya.'}
               </p>
               <button
                 type="button"
                 onClick={signOut}
                 disabled={isSigningOut}
-                className="mt-6 inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C]"
+                className="mt-6 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C]"
               >
                 <LogOut className="h-4 w-4" />
                 <span>{t.header.logout}</span>
               </button>
+            </div>
+          ) : showSessionRetryCard ? (
+            <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-[#0F2744]">
+                <RefreshCw className="h-6 w-6" />
+              </div>
+              <h1 className="mt-4 text-lg font-semibold text-slate-900">
+                {language === 'hi'
+                  ? 'सत्र रीफ़्रेश करें'
+                  : 'Unable to Sync Session'}
+              </h1>
+              <p className="mt-2 text-sm leading-relaxed text-slate-500">
+                {language === 'hi'
+                  ? 'नेटवर्क या सर्वर अद्यतन के कारण डेटा लोड नहीं हो सका। कृपया पुनः प्रयास करें।'
+                  : 'A temporary network or server refresh prevented loading your session. Please retry or sign in again.'}
+              </p>
+              <div className="mt-6 flex flex-col justify-center gap-2.5 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={() => void refreshProfile()}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C]"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  <span>{language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={signOut}
+                  disabled={isSigningOut}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span>{t.header.logout}</span>
+                </button>
+              </div>
             </div>
           ) : !hasRouteAccess && profile ? (
             <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">

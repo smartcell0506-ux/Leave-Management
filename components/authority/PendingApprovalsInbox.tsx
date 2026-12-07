@@ -7,7 +7,10 @@ import {
   ArrowRight,
   CheckCircle2,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
+  Clock,
   Eye,
   History,
   Loader2,
@@ -16,6 +19,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  SlidersHorizontal,
   Square,
   ThumbsUp,
   Users,
@@ -28,7 +32,6 @@ import { useToast } from '@/components/providers/ToastProvider';
 import { AttachmentViewButton } from '@/components/ui/AttachmentViewButton';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
-import { LeaveMotionCard } from '@/components/LeaveMotionCard';
 import {
   DEFAULT_SLA_CONFIG,
   evaluatePendingSla,
@@ -477,6 +480,7 @@ export function PendingApprovalsInbox() {
     'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMEND' | 'NOT_RECOMMENDED' | 'REJECT' | null
   >(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState(false);
 
   // Lightweight confirmation modal for fast direct card actions
   const [quickConfirm, setQuickConfirm] = useState<{
@@ -1153,8 +1157,13 @@ export function PendingApprovalsInbox() {
     ? addDaysToYmd(recalculatedEndDate, 1)
     : '';
 
+  const activeFilterCount =
+    (searchQuery.trim() ? 1 : 0) +
+    (unitFilter !== 'ALL' ? 1 : 0) +
+    (slaFilter !== 'ALL' ? 1 : 0);
+
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto max-w-6xl space-y-4 pb-8 md:pb-0 sm:space-y-6">
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
@@ -1251,62 +1260,104 @@ export function PendingApprovalsInbox() {
         </div>
       )}
 
-      {/* Inbox Search & SLA Filters */}
+      {/* Collapsible Mobile Filter Toggle + Inbox Search & SLA Filters */}
       {!isLoading && data && data.applications.length > 0 && (
-        <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs sm:grid-cols-3">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                language === 'hi'
-                  ? 'नाम या पीएनओ खोजें...'
-                  : 'Search applicant name or PNO...'
-              }
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-            />
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2 md:hidden">
+            <button
+              type="button"
+              onClick={() => setIsMobileFiltersOpen((prev) => !prev)}
+              aria-expanded={isMobileFiltersOpen}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#0F2744]" />
+              <span>{language === 'hi' ? 'फ़िल्टर व खोज' : 'Filters'}</span>
+              {activeFilterCount > 0 && (
+                <span className="rounded-full bg-[#0F2744] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {activeFilterCount}
+                </span>
+              )}
+              {isMobileFiltersOpen ? (
+                <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              )}
+            </button>
+
+            {activeFilterCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setUnitFilter('ALL');
+                  setSlaFilter('ALL');
+                }}
+                className="text-xs font-semibold text-[#0F2744] underline underline-offset-2"
+              >
+                {language === 'hi' ? 'साफ़ करें' : 'Clear'}
+              </button>
+            )}
           </div>
 
-          <select
-            aria-label="Filter by Unit"
-            value={unitFilter}
-            onChange={(e) => setUnitFilter(e.target.value)}
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+          <div
+            className={`${
+              isMobileFiltersOpen ? 'grid' : 'hidden'
+            } gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs md:grid md:grid-cols-3`}
           >
-            <option value="ALL">
-              {language === 'hi' ? 'सभी इकाइयाँ / थाने' : 'All Units / Thanas'}
-            </option>
-            {inboxUnitOptions.map((u) => (
-              <option key={u.id} value={u.id}>
-                {language === 'hi' ? u.name_hi : u.name_en}
-              </option>
-            ))}
-          </select>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  language === 'hi'
+                    ? 'नाम या पीएनओ खोजें...'
+                    : 'Search applicant name or PNO...'
+                }
+                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+              />
+            </div>
 
-          <select
-            aria-label="Filter by Pending Duration"
-            value={slaFilter}
-            onChange={(e) =>
-              setSlaFilter(e.target.value as 'ALL' | 'OVER_12H' | 'OVER_24H')
-            }
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-          >
-            <option value="ALL">
-              {language === 'hi' ? 'सभी अवधि (All SLA)' : 'All Pending Durations'}
-            </option>
-            <option value="OVER_12H">
-              {language === 'hi'
-                ? 'SLA चेतावनी / अतिदेय (L1–L3)'
-                : 'SLA Warning / Overdue (L1–L3)'}
-            </option>
-            <option value="OVER_24H">
-              {language === 'hi'
-                ? 'SLA अतिदेय (समय-सीमा पार)'
-                : 'SLA Overdue Only (L1–L3)'}
-            </option>
-          </select>
+            <select
+              aria-label="Filter by Unit"
+              value={unitFilter}
+              onChange={(e) => setUnitFilter(e.target.value)}
+              className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            >
+              <option value="ALL">
+                {language === 'hi' ? 'सभी इकाइयाँ / थाने' : 'All Units / Thanas'}
+              </option>
+              {inboxUnitOptions.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {language === 'hi' ? u.name_hi : u.name_en}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by Pending Duration"
+              value={slaFilter}
+              onChange={(e) =>
+                setSlaFilter(e.target.value as 'ALL' | 'OVER_12H' | 'OVER_24H')
+              }
+              className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            >
+              <option value="ALL">
+                {language === 'hi' ? 'सभी अवधि (All SLA)' : 'All Pending Durations'}
+              </option>
+              <option value="OVER_12H">
+                {language === 'hi'
+                  ? 'SLA चेतावनी / अतिदेय (L1–L3)'
+                  : 'SLA Warning / Overdue (L1–L3)'}
+              </option>
+              <option value="OVER_24H">
+                {language === 'hi'
+                  ? 'SLA अतिदेय (समय-सीमा पार)'
+                  : 'SLA Overdue Only (L1–L3)'}
+              </option>
+            </select>
+          </div>
         </div>
       )}
 
@@ -1425,7 +1476,6 @@ export function PendingApprovalsInbox() {
             const rank = applicant?.rank_id ? data.ranksById[applicant.rank_id] : null;
             const unit = data.unitsById[app.unit_id];
             const appLogs = data.logsByApp[app.id] ?? [];
-            const routing = data.routingByUnit[app.unit_id] ?? null;
             const isActingCard =
               Boolean(app.current_seat_id) &&
               data.actingSeatIds.includes(app.current_seat_id as string);
@@ -1436,176 +1486,274 @@ export function PendingApprovalsInbox() {
             const isChecked = selectedAppIds.includes(app.id);
             const cardPerms = getCardPermissions(app);
 
+            const stageShortLabel =
+              app.current_stage === 4
+                ? 'SSP'
+                : app.current_stage === 3
+                  ? 'Addl. SP'
+                  : app.current_stage === 2
+                    ? 'CO'
+                    : actingSeat?.seat_code?.startsWith('SHO_')
+                      ? 'SHO'
+                      : actingSeat?.title_en || 'L1';
+
+            const slaEval = evaluatePendingSla({
+              currentStage: app.current_stage,
+              assignedAtIso: app.current_level_assigned_at || app.stage_received_at,
+              nowMs,
+              sla: data.slaConfig,
+              language,
+            });
+            const compactElapsed =
+              slaEval.hours < 1
+                ? `${slaEval.minutes}m`
+                : slaEval.hours >= 48
+                  ? `${Math.floor(slaEval.hours / 24)}d`
+                  : `${slaEval.hours}h`;
+            const compactSlaText = slaEval.isUnlimited
+              ? `SSP · ${compactElapsed}`
+              : slaEval.isOverdue
+                ? `${compactElapsed} · Overdue`
+                : `${compactElapsed} / ${slaEval.limitHours}h`;
+
+            const permittedButtons: Array<{
+              key: 'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMENDED' | 'REJECT';
+              label: string;
+              className: string;
+              icon: React.ReactNode;
+            }> = [];
+
+            if (cardPerms.canApprove) {
+              permittedButtons.push({
+                key: 'APPROVE',
+                label: language === 'hi' ? 'स्वीकृत' : 'Approve (स्वीकृत)',
+                className: 'bg-emerald-600 hover:bg-emerald-700 text-white',
+                icon: <CheckCircle2 className="h-4 w-4 shrink-0" />,
+              });
+            }
+            if (cardPerms.hasNextLevel) {
+              permittedButtons.push({
+                key: 'RECOMMEND',
+                label: language === 'hi' ? 'संस्तुति' : 'Recommend (संस्तुति)',
+                className: 'bg-blue-600 hover:bg-blue-700 text-white',
+                icon: <ThumbsUp className="h-4 w-4 shrink-0" />,
+              });
+              permittedButtons.push({
+                key: 'NOT_RECOMMENDED',
+                label: language === 'hi' ? 'असंस्तुत' : 'Not Rec (असंस्तुत)',
+                className: 'bg-amber-500 hover:bg-amber-600 text-white',
+                icon: <AlertTriangle className="h-4 w-4 shrink-0" />,
+              });
+            }
+            if (cardPerms.canReject) {
+              permittedButtons.push({
+                key: 'REJECT',
+                label: language === 'hi' ? 'अस्वीकृत' : 'Reject (अस्वीकृत)',
+                className: 'bg-red-600 hover:bg-red-700 text-white',
+                icon: <XCircle className="h-4 w-4 shrink-0" />,
+              });
+            }
+
+            const lastLog =
+              appLogs.length > 0 ? appLogs[appLogs.length - 1] : null;
+            const lastWasNotRec =
+              lastLog?.action === 'NOT_RECOMMEND' ||
+              lastLog?.action === 'NOT_RECOMMENDED';
+
             return (
-              <div key={app.id} className="space-y-1">
-                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-600">
+              <article
+                key={app.id}
+                className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+              >
+                {/* Section 1: Card Top Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-4 py-2.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center">
                       <input
                         type="checkbox"
                         checked={isChecked}
                         onChange={() => toggleAppSelection(app.id)}
+                        aria-label={`Select leave application for ${applicant?.full_name ?? 'applicant'}`}
                         className="h-4 w-4 rounded border-slate-300 text-[#0F2744]"
                       />
-                      <span>{language === 'hi' ? 'चुनें' : 'Select'}</span>
                     </label>
 
-                    {app.current_seat_id &&
-                      (data.mySeats.length > 1 || isActingCard) &&
-                      actingSeat && (
-                        <span
-                          className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-[11px] font-semibold ${
-                            isActingCard
-                              ? 'border-indigo-200 bg-indigo-50 text-indigo-800'
-                              : 'border-[#0F2744]/20 bg-[#0F2744]/5 text-[#0F2744]'
-                          }`}
-                        >
-                          {isActingCard
-                            ? language === 'hi'
-                              ? 'अतिरिक्त प्रभार:'
-                              : 'Additional Charge:'
-                            : language === 'hi'
-                              ? 'पद:'
-                              : 'For:'}{' '}
-                          {language === 'hi' ? actingSeat.title_hi : actingSeat.title_en}
-                        </span>
-                      )}
+                    <span className="inline-flex items-center rounded-md border border-[#0F2744]/20 bg-[#0F2744]/5 px-2 py-0.5 text-xs font-bold text-[#0F2744]">
+                      {app.leave_type} · {app.current_recommended_days}{' '}
+                      {language === 'hi' ? 'दिन' : 'd'}
+                    </span>
 
-                    {overlap && overlap.overlapCount > 0 && (
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-0.5 text-[11px] font-semibold ${
-                          overlap.pct >= 20
-                            ? 'border-amber-300 bg-amber-50 text-amber-900'
-                            : 'border-sky-200 bg-sky-50 text-sky-800'
-                        }`}
-                      >
-                        <Users className="h-3 w-3" />
-                        <span>
-                          {language === 'hi'
-                            ? `समान तिथि अवकाश: ${overlap.overlapCount}/${overlap.totalStaff} (${overlap.pct}%)`
-                            : `Same-date away: ${overlap.overlapCount}/${overlap.totalStaff} (${overlap.pct}%)`}
-                          {overlap.sameRankCount > 0
-                            ? language === 'hi'
-                              ? ` · समान रैंक: ${overlap.sameRankCount}`
-                              : ` · Same rank: ${overlap.sameRankCount}`
-                            : ''}
-                        </span>
+                    <span className="inline-flex items-center rounded-md bg-[#0F2744] px-2 py-0.5 text-[11px] font-semibold text-white">
+                      {stageShortLabel}{' '}
+                      {language === 'hi' ? '[वर्तमान]' : '[Current]'}
+                    </span>
+
+                    {isActingCard && actingSeat && (
+                      <span className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800">
+                        {language === 'hi' ? 'अतिरिक्त:' : 'Acting:'}{' '}
+                        {actingSeat.seat_code}
                       </span>
                     )}
                   </div>
 
-                  {app.attachment_path && (
-                    <AttachmentViewButton
-                      attachmentPath={app.attachment_path}
-                      attachmentName={app.attachment_name}
-                      compact
-                    />
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span
+                      title={language === 'hi' ? slaEval.labelHi : slaEval.labelEn}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${slaEval.badgeClass}`}
+                    >
+                      <Clock className="h-3 w-3 shrink-0" />
+                      <span className="whitespace-nowrap">{compactSlaText}</span>
+                    </span>
+
+                    {app.attachment_path && (
+                      <AttachmentViewButton
+                        attachmentPath={app.attachment_path}
+                        attachmentName={app.attachment_name}
+                        iconOnly
+                      />
+                    )}
+                  </div>
+                </div>
+
+                {/* Section 2: Applicant, Dates & Reason */}
+                <div className="space-y-2.5 px-4 py-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base font-bold leading-snug text-slate-900">
+                        {applicant?.full_name ?? 'Unknown Applicant'}
+                      </h3>
+                      {rank && (
+                        <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                          {language === 'hi' ? rank.name_hi : rank.name_en} ({rank.code})
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-slate-500">
+                      <span className="font-mono text-slate-600">
+                        PNO: {applicant?.pno_number || '—'}
+                      </span>
+                      <span>·</span>
+                      <span>
+                        {unit ? (language === 'hi' ? unit.name_hi : unit.name_en) : '—'}
+                      </span>
+                      {overlap && overlap.overlapCount > 0 && (
+                        <>
+                          <span>·</span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                              overlap.pct >= 20
+                                ? 'bg-amber-100 text-amber-900'
+                                : 'bg-sky-50 text-sky-800'
+                            }`}
+                          >
+                            <Users className="h-3 w-3" />
+                            <span>
+                              {overlap.overlapCount}/{overlap.totalStaff} ({overlap.pct}%)
+                            </span>
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Date & Days Box */}
+                  <div className="rounded-xl border border-slate-100 bg-slate-50 p-2.5 text-sm">
+                    <p className="font-semibold text-slate-900">
+                      {formatDisplayDate(app.start_date, language)} →{' '}
+                      {formatDisplayDate(app.end_date, language)}
+                    </p>
+                    <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600">
+                      <span>
+                        {language === 'hi' ? 'आवेदित:' : 'Applied:'}{' '}
+                        <strong className="text-slate-900">
+                          {app.applied_days} {language === 'hi' ? 'दिन' : 'd'}
+                        </strong>
+                      </span>
+                      <span className="text-slate-300">|</span>
+                      <span
+                        className={
+                          app.current_recommended_days < app.applied_days
+                            ? 'font-semibold text-amber-700'
+                            : 'font-semibold text-emerald-700'
+                        }
+                      >
+                        {language === 'hi' ? 'अनुशंसित:' : 'Recommended:'}{' '}
+                        {app.current_recommended_days} {language === 'hi' ? 'दिन' : 'd'}
+                      </span>
+                    </p>
+                  </div>
+
+                  {/* Compact 2-line Reason */}
+                  <p className="line-clamp-2 rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2 text-sm text-slate-700">
+                    {app.reason}
+                  </p>
+
+                  {/* Prior Not Recommended Alert inside Card (if forwarded with NOT_RECOMMENDED) */}
+                  {lastWasNotRec && lastLog && (
+                    <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+                      <span className="line-clamp-2">
+                        <strong>
+                          {language === 'hi'
+                            ? 'असंस्तुत टिप्पणी:'
+                            : 'Not Recommended:'}
+                        </strong>{' '}
+                        {lastLog.remarks || lastLog.actor_name}
+                      </span>
+                    </div>
                   )}
                 </div>
 
-                <LeaveMotionCard
-                  application={app}
-                  applicantName={applicant?.full_name ?? 'Unknown Applicant'}
-                  pnoNumber={applicant?.pno_number}
-                  rank={rank}
-                  unit={unit}
-                  routing={routing}
-                  seatsById={data.seatsById}
-                  logs={appLogs}
-                  nowMs={nowMs}
-                  language={language}
-                  slaConfig={data.slaConfig}
-                  footerActions={
-                    <div className="space-y-2.5">
-                      {/* Row 1: Secondary Details / Drawer Button */}
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* Section 3: Well-Arranged Action Footer */}
+                <div className="space-y-2.5 border-t border-slate-100 bg-slate-50/50 px-4 py-3">
+                  {/* Row 1: Full-width Secondary Button */}
+                  <button
+                    type="button"
+                    onClick={() => openReviewModal(app)}
+                    className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-[#0F2744]"
+                  >
+                    <Eye className="h-3.5 w-3.5 shrink-0" />
+                    <span className="whitespace-nowrap">
+                      {language === 'hi'
+                        ? 'विवरण व इतिहास देखें (Review Details)'
+                        : 'Review Details & History (विवरण देखें)'}
+                    </span>
+                  </button>
+
+                  {/* Row 2: Rule-Driven Color-Coded Action Grid */}
+                  {permittedButtons.length > 0 && (
+                    <div
+                      className={`grid gap-2.5 ${
+                        permittedButtons.length === 1
+                          ? 'grid-cols-1'
+                          : permittedButtons.length === 3
+                            ? 'grid-cols-2 sm:grid-cols-3'
+                            : permittedButtons.length === 4
+                              ? 'grid-cols-2 sm:grid-cols-4'
+                              : 'grid-cols-2'
+                      }`}
+                    >
+                      {permittedButtons.map((btn, idx) => (
                         <button
+                          key={btn.key}
                           type="button"
-                          onClick={() => openReviewModal(app)}
-                          className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-[#0F2744]/40 hover:bg-slate-50 hover:text-[#0F2744] sm:w-auto"
+                          onClick={() => openQuickConfirm(app, btn.key)}
+                          className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap shadow-2xs transition-colors ${
+                            btn.className
+                          } ${
+                            permittedButtons.length === 3 && idx === 2
+                              ? 'col-span-2 sm:col-span-1'
+                              : ''
+                          }`}
                         >
-                          <Eye className="h-3.5 w-3.5" />
-                          <span>
-                            {language === 'hi'
-                              ? 'विवरण देखें (Review / Details)'
-                              : 'Review / Details'}
-                          </span>
+                          {btn.icon}
+                          <span>{btn.label}</span>
                         </button>
-
-                        {cardPerms.hasNextLevel && cardPerms.nextTargetSeat && (
-                          <span className="text-[11px] font-medium text-slate-500">
-                            {language === 'hi' ? 'अग्रेषण:' : 'Next:'}{' '}
-                            <strong className="text-slate-700">
-                              {language === 'hi'
-                                ? cardPerms.nextTargetSeat.title_hi
-                                : cardPerms.nextTargetSeat.title_en}
-                            </strong>
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Row 2: Rule-Driven Direct Action Buttons */}
-                      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-                        {cardPerms.canApprove && (
-                          <button
-                            type="button"
-                            onClick={() => openQuickConfirm(app, 'APPROVE')}
-                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-700 sm:flex-1"
-                          >
-                            <CheckCircle2 className="h-4 w-4 shrink-0" />
-                            <span>
-                              {language === 'hi' ? 'स्वीकृत (Approve)' : 'Approve (स्वीकृत)'}
-                            </span>
-                          </button>
-                        )}
-
-                        {cardPerms.hasNextLevel && (
-                          <button
-                            type="button"
-                            onClick={() => openQuickConfirm(app, 'RECOMMEND')}
-                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-blue-700 sm:flex-1"
-                          >
-                            <ThumbsUp className="h-4 w-4 shrink-0" />
-                            <span>
-                              {language === 'hi'
-                                ? 'संस्तुति (Recommend)'
-                                : 'Recommend (संस्तुति)'}
-                            </span>
-                          </button>
-                        )}
-
-                        {cardPerms.hasNextLevel && (
-                          <button
-                            type="button"
-                            onClick={() => openQuickConfirm(app, 'NOT_RECOMMENDED')}
-                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-amber-600 sm:flex-1"
-                          >
-                            <AlertTriangle className="h-4 w-4 shrink-0" />
-                            <span>
-                              {language === 'hi'
-                                ? 'असंस्तुत (Not Rec)'
-                                : 'Not Recommend (असंस्तुत)'}
-                            </span>
-                          </button>
-                        )}
-
-                        {cardPerms.canReject && (
-                          <button
-                            type="button"
-                            onClick={() => openQuickConfirm(app, 'REJECT')}
-                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-red-700 sm:flex-1"
-                          >
-                            <XCircle className="h-4 w-4 shrink-0" />
-                            <span>
-                              {language === 'hi' ? 'अस्वीकृत (Reject)' : 'Reject (अस्वीकृत)'}
-                            </span>
-                          </button>
-                        )}
-                      </div>
+                      ))}
                     </div>
-                  }
-                />
-              </div>
+                  )}
+                </div>
+              </article>
             );
           })}
         </div>

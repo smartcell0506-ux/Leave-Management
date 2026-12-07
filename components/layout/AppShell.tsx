@@ -583,7 +583,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-screen max-w-full overflow-x-hidden bg-slate-50 text-slate-900">
+    <div className="flex min-h-[100dvh] w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900">
       {/* Mobile Drawer Backdrop */}
       {isMobileMenuOpen && (
         <div
@@ -978,7 +978,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Page Body */}
-        <main className="min-w-0 max-w-full flex-1 overflow-x-hidden p-3.5 pb-24 sm:p-6 md:pb-8 lg:p-8">
+        <main className="min-w-0 max-w-full flex-1 overflow-x-clip p-3.5 pb-32 sm:p-6 md:pb-8 lg:p-8">
           {showInactiveAccount ? (
             <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-amber-200 bg-white p-8 text-center shadow-xs">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-amber-50 text-amber-600">

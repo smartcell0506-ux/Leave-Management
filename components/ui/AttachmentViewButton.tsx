@@ -11,6 +11,7 @@ interface AttachmentViewButtonProps {
   attachmentName?: string | null;
   bucketName?: string;
   compact?: boolean;
+  iconOnly?: boolean;
 }
 
 export function AttachmentViewButton({
@@ -18,6 +19,7 @@ export function AttachmentViewButton({
   attachmentName,
   bucketName = 'leave-attachments',
   compact = false,
+  iconOnly = false,
 }: AttachmentViewButtonProps) {
   const { language } = useLanguage();
   const toast = useToast();
@@ -56,9 +58,16 @@ export function AttachmentViewButton({
       type="button"
       onClick={handleOpen}
       disabled={isOpening}
-      title={attachmentName || 'View supporting document'}
-      className={`inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 font-semibold text-indigo-800 transition-colors hover:bg-indigo-100 disabled:opacity-60 ${
-        compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-xs'
+      title={attachmentName || (language === 'hi' ? 'संलग्नक देखें' : 'View Attachment')}
+      aria-label={
+        attachmentName || (language === 'hi' ? 'संलग्नक देखें' : 'View Attachment')
+      }
+      className={`inline-flex items-center justify-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 font-semibold text-indigo-800 transition-colors hover:bg-indigo-100 disabled:opacity-60 ${
+        iconOnly
+          ? 'h-7 w-7 p-0 text-xs'
+          : compact
+            ? 'px-2 py-1 text-[11px]'
+            : 'px-2.5 py-1.5 text-xs'
       }`}
     >
       {isOpening ? (
@@ -66,9 +75,11 @@ export function AttachmentViewButton({
       ) : (
         <Paperclip className="h-3.5 w-3.5" />
       )}
-      <span className="max-w-[140px] truncate">
-        {language === 'hi' ? 'संलग्नक देखें' : 'View Attachment'}
-      </span>
+      {!iconOnly && (
+        <span className="max-w-[140px] truncate">
+          {language === 'hi' ? 'संलग्नक देखें' : 'View Attachment'}
+        </span>
+      )}
     </button>
   );
 }

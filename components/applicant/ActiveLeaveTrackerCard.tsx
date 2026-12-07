@@ -9,6 +9,7 @@ import {
   Clock,
   PlaneTakeoff,
   Printer,
+  RefreshCw,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -44,6 +45,8 @@ interface ActiveLeaveTrackerCardProps {
   onOpenPass: (applicationId: string) => void;
   onRequestWithdraw: (application: LeaveApplication) => void;
   onRequestCancel: (application: LeaveApplication) => void;
+  onRefresh?: () => void;
+  isRefreshing?: boolean;
 }
 
 const LIVE_STATUS_LABELS: Record<
@@ -92,6 +95,8 @@ export function ActiveLeaveTrackerCard({
   onOpenPass,
   onRequestWithdraw,
   onRequestCancel,
+  onRefresh,
+  isRefreshing = false,
 }: ActiveLeaveTrackerCardProps) {
   const [isTimelineExpanded, setIsTimelineExpanded] = useState(false);
 
@@ -167,12 +172,28 @@ export function ActiveLeaveTrackerCard({
           </span>
         </div>
 
-        <span
-          className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${statusMeta.pillClass}`}
-        >
-          <span className="h-2 w-2 rounded-full bg-current" />
-          <span>{language === 'hi' ? statusMeta.hi : statusMeta.en}</span>
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${statusMeta.pillClass}`}
+          >
+            <span className="h-2 w-2 rounded-full bg-current" />
+            <span>{language === 'hi' ? statusMeta.hi : statusMeta.en}</span>
+          </span>
+
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={isRefreshing}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-[#0F2744]/30 hover:bg-slate-50 hover:text-[#0F2744] disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+              />
+              <span>{language === 'hi' ? 'रिफ्रेश' : 'Refresh'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Live "Currently At" Banner */}

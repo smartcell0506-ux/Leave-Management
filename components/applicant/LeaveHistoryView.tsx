@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Eye,
   FilePlus2,
   History,
   Printer,
+  RefreshCw,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -18,37 +19,24 @@ import { ApplicantLeaveModals } from '@/components/applicant/ApplicantLeaveModal
 import {
   cancelApprovedApplication,
   canWithdrawApplication,
-  fetchApplicantHistoryData,
   getApplicantSeatLabel,
-  type SeatSummary,
   STATUS_BADGE_STYLES,
   withdrawPendingApplication,
 } from '@/components/applicant/applicant-leave-utils';
+import { useApplicantLeaveSync } from '@/components/applicant/useApplicantLeaveSync';
 import {
   formatDisplayDate,
   formatTimestampIst,
   getPendingDuration,
 } from '@/lib/leave-schedule';
-import type {
-  ApprovalLog,
-  LeaveApplication,
-  LeaveRule,
-  RoutingMatrix,
-} from '@/types/database';
+import type { LeaveApplication } from '@/types/database';
 
 export function LeaveHistoryView() {
   const { profile } = useAuth();
   const { language } = useLanguage();
   const toast = useToast();
 
-  const [applications, setApplications] = useState<LeaveApplication[]>([]);
-  const [logsByApp, setLogsByApp] = useState<Record<string, ApprovalLog[]>>({});
-  const [seatsById, setSeatsById] = useState<Record<string, SeatSummary>>({});
-  const [routingByUnitId, setRoutingByUnitId] = useState<Record<string, RoutingMatrix>>({});
-  const [rules, setRules] = useState<LeaveRule[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
-
   const [trackingApp, setTrackingApp] = useState<LeaveApplication | null>(null);
   const [withdrawTarget, setWithdrawTarget] = useState<LeaveApplication | null>(null);
   const [isWithdrawing, setIsWithdrawing] = useState(false);
@@ -56,13 +44,33 @@ export function LeaveHistoryView() {
   const [cancelReason, setCancelReason] = useState('');
   const [isCancelling, setIsCancelling] = useState(false);
   const [passAppId, setPassAppId] = useState<string | null>(null);
-  const languageRef = useRef(language);
   const profileId = profile?.id ?? null;
   const profileRankId = profile?.rank_id ?? null;
 
-  useEffect(() => {
-    languageRef.current = language;
-  }, [language]);
+  const handleSyncApplications = useCallback((latestApps: LeaveApplication[]) => {
+    setTrackingApp((prev) =>
+      prev ? latestApps.find((a) => a.id === prev.id) ?? prev : null
+    );
+  }, []);
+
+  const {
+    applications,
+    setApplications,
+    logsByApp,
+    seatsById,
+    routingByUnitId,
+    rules,
+    isLoading,
+    isRefreshing,
+    handleManualRefresh,
+  } = useApplicantLeaveSync({
+    profileId,
+    profileRankId,
+    language,
+    loadErrorTitleEn: 'Failed to load leave history',
+    loadErrorTitleHi: 'अवकाश इतिहास लोड करने में त्रुटि',
+    onSyncApplications: handleSyncApplications,
+  });
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -70,38 +78,6 @@ export function LeaveHistoryView() {
     }, 60000);
     return () => window.clearInterval(timer);
   }, []);
-
-  useEffect(() => {
-    if (!profileId) return;
-    let cancelled = false;
-
-    fetchApplicantHistoryData(profileId, profileRankId)
-      .then((res) => {
-        if (cancelled) return;
-        setApplications(res.applications);
-        setLogsByApp(res.logsByApp);
-        setSeatsById(res.seatsById);
-        setRoutingByUnitId(res.routingByUnitId);
-        setRules(res.rules);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          toast.error(
-            languageRef.current === 'hi'
-              ? 'अवकाश इतिहास लोड करने में त्रुटि'
-              : 'Failed to load leave history',
-            err instanceof Error ? err.message : undefined
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [profileId, profileRankId, toast]);
 
   const summary = useMemo(() => {
     const total = applications.length;
@@ -195,13 +171,27 @@ export function LeaveHistoryView() {
           </div>
         </div>
 
-        <Link
-          href="/applicant/apply"
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
-        >
-          <FilePlus2 className="h-4 w-4" />
-          <span>{language === 'hi' ? 'नया आवेदन' : 'Apply for Leave'}</span>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleManualRefresh}
+            disabled={isLoading || isRefreshing}
+            className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-2xs transition-colors hover:border-[#0F2744]/30 hover:bg-slate-50 hover:text-[#0F2744] disabled:opacity-60"
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`}
+            />
+            <span>{language === 'hi' ? 'रिफ्रेश' : 'Refresh'}</span>
+          </button>
+
+          <Link
+            href="/applicant/apply"
+            className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
+          >
+            <FilePlus2 className="h-4 w-4" />
+            <span>{language === 'hi' ? 'नया आवेदन' : 'Apply for Leave'}</span>
+          </Link>
+        </div>
       </div>
 
       {/* Summary Cards */}

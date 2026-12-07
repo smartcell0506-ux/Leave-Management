@@ -9,6 +9,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import { formatDisplayDate } from '@/lib/leave-schedule';
+import {
+  DEFAULT_SLA_CONFIG,
+  evaluatePendingSla,
+  type SlaConfig,
+} from '@/lib/sla';
 import type { Language } from '@/lib/i18n/translations';
 import type {
   ApprovalLog,
@@ -38,37 +43,9 @@ export interface LeaveMotionCardProps {
   logs: ApprovalLog[];
   nowMs: number;
   language: Language;
+  slaConfig?: Pick<SlaConfig, 'l1Hours' | 'l2Hours' | 'l3Hours'>;
   onSelect?: () => void;
   actionLabel?: string;
-}
-
-function getSlaStatus(receivedIso: string, nowMs: number) {
-  const receivedMs = new Date(receivedIso).getTime();
-  const diffMs = Number.isNaN(receivedMs) ? 0 : Math.max(0, nowMs - receivedMs);
-  const totalMinutes = Math.floor(diffMs / 60000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  const exactHours = diffMs / (1000 * 60 * 60);
-
-  if (exactHours > 24) {
-    return {
-      badgeClass: 'border-red-200 bg-red-50 text-red-700',
-      labelEn: `Overdue (>24h · ${hours}h ${minutes}m)`,
-      labelHi: `अतिदेय (>24h · ${hours}घं ${minutes}मि)`,
-    };
-  }
-  if (exactHours >= 18) {
-    return {
-      badgeClass: 'border-amber-200 bg-amber-50 text-amber-800',
-      labelEn: `${hours}h ${minutes}m held`,
-      labelHi: `${hours}घं ${minutes}मि से लंबित`,
-    };
-  }
-  return {
-    badgeClass: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-    labelEn: `${hours}h ${minutes}m held`,
-    labelHi: `${hours}घं ${minutes}मि से लंबित`,
-  };
 }
 
 function getShortRoleLabel(
@@ -93,10 +70,18 @@ export function LeaveMotionCard({
   logs,
   nowMs,
   language,
+  slaConfig,
   onSelect,
   actionLabel,
 }: LeaveMotionCardProps) {
-  const sla = getSlaStatus(application.stage_received_at, nowMs);
+  const sla = evaluatePendingSla({
+    currentStage: application.current_stage,
+    assignedAtIso:
+      application.current_level_assigned_at || application.stage_received_at,
+    nowMs,
+    sla: slaConfig ?? DEFAULT_SLA_CONFIG,
+    language,
+  });
 
   const journeyLevels: { stage: AuthorityLevel; seatId: string }[] = [];
   if (routing) {

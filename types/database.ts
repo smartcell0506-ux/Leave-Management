@@ -130,6 +130,7 @@ export interface LeaveApplication {
   current_stage: AuthorityLevel;
   current_seat_id: string | null;
   stage_received_at: string;
+  current_level_assigned_at?: string | null;
   status: ApplicationStatus;
   gd_departure_no: string | null;
   gd_return_no: string | null;
@@ -230,6 +231,14 @@ export interface ForceDiscrepancyReport {
   created_at: string;
 }
 
+export interface SystemSetting {
+  key: string;
+  value: string;
+  description: string | null;
+  updated_at: string;
+  updated_by: string | null;
+}
+
 export type BlackoutEnforcementMode = 'BLOCK_NON_MEDICAL' | 'WARN';
 
 export interface BlackoutPeriod {
@@ -289,4 +298,12 @@ export interface PasswordResetRequest {
   resolved_by: string | null;
   resolved_at: string | null;
   created_at: string;
+}
+
+export interface SystemSetting {
+  key: string;
+  value: string;
+  description: string | null;
+  updated_at: string;
+  updated_by: string | null;
 }

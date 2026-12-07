@@ -28,6 +28,13 @@ import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { LeaveMotionCard } from '@/components/LeaveMotionCard';
 import {
+  DEFAULT_SLA_CONFIG,
+  evaluatePendingSla,
+  parseSlaSettingsRows,
+  SLA_SETTING_KEYS,
+  type SlaConfig,
+} from '@/lib/sla';
+import {
   addDaysToYmd,
   calculateEndDate,
   formatDisplayDate,
@@ -74,6 +81,7 @@ interface PendingInboxData {
   routingByUnit: Record<string, RoutingMatrix>;
   rules: LeaveRule[];
   logsByApp: Record<string, ApprovalLog[]>;
+  slaConfig: SlaConfig;
   unitStaffTotalByUnit: Record<string, number>;
   activeLeavesByUnit: Record<
     string,
@@ -261,12 +269,13 @@ async function fetchPendingInboxData(
       routingByUnit: {},
       rules: [],
       logsByApp: {},
+      slaConfig: DEFAULT_SLA_CONFIG,
       unitStaffTotalByUnit: {},
       activeLeavesByUnit: {},
     };
   }
 
-  const [appsRes, ranksRes, unitsRes, seatsRes, rulesRes, routingRes] =
+  const [appsRes, ranksRes, unitsRes, seatsRes, rulesRes, routingRes, settingsRes] =
     await Promise.all([
       supabase
         .from('leave_applications')
@@ -282,6 +291,15 @@ async function fetchPendingInboxData(
         .range(0, 999),
       supabase.from('leave_rules').select('*').eq('is_active', true),
       supabase.from('routing_matrix').select('*').range(0, 999),
+      supabase
+        .from('system_settings')
+        .select('key, value')
+        .in('key', [
+          SLA_SETTING_KEYS.L1_HOURS,
+          SLA_SETTING_KEYS.L2_HOURS,
+          SLA_SETTING_KEYS.L3_HOURS,
+          SLA_SETTING_KEYS.BREACH_ACTION,
+        ]),
     ]);
 
   if (appsRes.error) throw appsRes.error;
@@ -416,6 +434,11 @@ async function fetchPendingInboxData(
     routingByUnit,
     rules: (rulesRes.data ?? []) as LeaveRule[],
     logsByApp,
+    slaConfig: parseSlaSettingsRows(
+      settingsRes.error
+        ? null
+        : ((settingsRes.data ?? []) as Array<{ key: string; value: string }>)
+    ),
     unitStaffTotalByUnit,
     activeLeavesByUnit,
   };
@@ -667,12 +690,21 @@ export function PendingApprovalsInbox() {
       }
       if (unitFilter !== 'ALL' && app.unit_id !== unitFilter) return false;
       if (slaFilter !== 'ALL') {
-        const receivedMs = new Date(app.stage_received_at).getTime();
-        const hours = Number.isNaN(receivedMs)
-          ? 0
-          : (nowMs - receivedMs) / (1000 * 60 * 60);
-        if (slaFilter === 'OVER_24H' && hours <= 24) return false;
-        if (slaFilter === 'OVER_12H' && hours <= 12) return false;
+        const evaluated = evaluatePendingSla({
+          currentStage: app.current_stage,
+          assignedAtIso: app.current_level_assigned_at || app.stage_received_at,
+          nowMs,
+          sla: data.slaConfig,
+          language,
+        });
+        if (slaFilter === 'OVER_24H' && !evaluated.isOverdue) return false;
+        if (
+          slaFilter === 'OVER_12H' &&
+          !evaluated.isOverdue &&
+          !evaluated.isWarning
+        ) {
+          return false;
+        }
       }
       if (q) {
         const applicant = data.applicantsById[app.applicant_id];
@@ -685,7 +717,7 @@ export function PendingApprovalsInbox() {
       }
       return true;
     });
-  }, [data, searchQuery, activeChargeFilter, unitFilter, slaFilter, nowMs]);
+  }, [data, searchQuery, activeChargeFilter, unitFilter, slaFilter, nowMs, language]);
 
   const inboxUnitOptions = useMemo(() => {
     if (!data) return [];
@@ -1046,10 +1078,14 @@ export function PendingApprovalsInbox() {
               {language === 'hi' ? 'सभी अवधि (All SLA)' : 'All Pending Durations'}
             </option>
             <option value="OVER_12H">
-              {language === 'hi' ? '12 घंटे से अधिक लंबित' : 'Pending > 12 Hours'}
+              {language === 'hi'
+                ? 'SLA चेतावनी / अतिदेय (L1–L3)'
+                : 'SLA Warning / Overdue (L1–L3)'}
             </option>
             <option value="OVER_24H">
-              {language === 'hi' ? '24 घंटे से अधिक (अतिदेय)' : 'Pending > 24 Hours (Overdue)'}
+              {language === 'hi'
+                ? 'SLA अतिदेय (समय-सीमा पार)'
+                : 'SLA Overdue Only (L1–L3)'}
             </option>
           </select>
         </div>
@@ -1258,6 +1294,7 @@ export function PendingApprovalsInbox() {
                   logs={appLogs}
                   nowMs={nowMs}
                   language={language}
+                  slaConfig={data.slaConfig}
                   onSelect={() => openReviewModal(app)}
                 />
               </div>

@@ -29,6 +29,13 @@ import {
   formatTimestampIst,
   getTodayIstYmd,
 } from '@/lib/leave-schedule';
+import {
+  DEFAULT_SLA_CONFIG,
+  evaluatePendingSla,
+  parseSlaSettingsRows,
+  SLA_SETTING_KEYS,
+  type SlaConfig,
+} from '@/lib/sla';
 import type {
   ApplicationStatus,
   ApprovalLog,
@@ -66,6 +73,7 @@ type DashboardAppSnippet = Pick<
   | 'current_stage'
   | 'current_seat_id'
   | 'stage_received_at'
+  | 'current_level_assigned_at'
   | 'return_deadline_at'
   | 'gd_departure_no'
   | 'gd_return_no'
@@ -82,6 +90,7 @@ interface ExecutiveDashboardData {
     ApprovalLog,
     'id' | 'application_id' | 'actor_seat_id' | 'action' | 'created_at'
   >[];
+  slaConfig: SlaConfig;
 }
 
 function escapeCsvCell(value: string | number | null | undefined): string {
@@ -102,7 +111,7 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
     supabase.rpc('expire_unactioned_leaves'),
   ]);
 
-  const [unitsRes, profiles, ranksRes, seatsRes, applications, approvalLogs] =
+  const [unitsRes, profiles, ranksRes, seatsRes, applications, approvalLogs, settingsRes] =
     await Promise.all([
       supabase
         .from('units')
@@ -127,7 +136,7 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
         supabase
           .from('leave_applications')
           .select(
-            'id, applicant_id, unit_id, leave_type, applied_days, current_recommended_days, start_date, end_date, status, current_stage, current_seat_id, stage_received_at, return_deadline_at, gd_departure_no, gd_return_no, created_at'
+            'id, applicant_id, unit_id, leave_type, applied_days, current_recommended_days, start_date, end_date, status, current_stage, current_seat_id, stage_received_at, current_level_assigned_at, return_deadline_at, gd_departure_no, gd_return_no, created_at'
           )
           .order('created_at', { ascending: false })
           .range(from, to)
@@ -148,6 +157,15 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
           .order('created_at', { ascending: true })
           .range(from, to)
       ),
+      supabase
+        .from('system_settings')
+        .select('key, value')
+        .in('key', [
+          SLA_SETTING_KEYS.L1_HOURS,
+          SLA_SETTING_KEYS.L2_HOURS,
+          SLA_SETTING_KEYS.L3_HOURS,
+          SLA_SETTING_KEYS.BREACH_ACTION,
+        ]),
     ]);
 
   if (unitsRes.error) throw unitsRes.error;
@@ -171,6 +189,11 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
     seatsById,
     applications,
     approvalLogs,
+    slaConfig: parseSlaSettingsRows(
+      settingsRes.error
+        ? null
+        : ((settingsRes.data ?? []) as Array<{ key: string; value: string }>)
+    ),
   };
 }
 
@@ -317,13 +340,20 @@ export function AdminDashboardView() {
 
   const kpis = useMemo(() => {
     const apps = data?.applications ?? [];
+    const sla = data?.slaConfig ?? DEFAULT_SLA_CONFIG;
     const onLeave = apps.filter((a) => a.status === 'DEPARTED').length;
     const overstay = apps.filter((a) => a.status === 'OVERSTAY').length;
     const pendingApps = apps.filter((a) => a.status === 'PENDING');
-    const overduePending = pendingApps.filter((a) => {
-      const receivedMs = new Date(a.stage_received_at).getTime();
-      return !Number.isNaN(receivedMs) && nowMs - receivedMs > 24 * 60 * 60 * 1000;
-    });
+    const overduePending = pendingApps.filter(
+      (a) =>
+        evaluatePendingSla({
+          currentStage: a.current_stage,
+          assignedAtIso: a.current_level_assigned_at || a.stage_received_at,
+          nowMs,
+          sla,
+          language,
+        }).isOverdue
+    );
     const departingToday = apps.filter(
       (a) =>
         a.status === 'APPROVED' &&
@@ -343,7 +373,7 @@ export function AdminDashboardView() {
       returningToday,
       movementsToday: departingToday + returningToday,
     };
-  }, [data, nowMs, todayYmd, tomorrowYmd]);
+  }, [data, nowMs, todayYmd, tomorrowYmd, language]);
 
   const overstayItems = useMemo(() => {
     return (data?.applications ?? [])
@@ -463,18 +493,28 @@ export function AdminDashboardView() {
   }, [data, todayYmd, language]);
 
   const overduePendingItems = useMemo(() => {
+    const sla = data?.slaConfig ?? DEFAULT_SLA_CONFIG;
     return (data?.applications ?? [])
       .filter((a) => a.status === 'PENDING')
       .map((app) => {
-        const receivedMs = new Date(app.stage_received_at).getTime();
-        const hoursHeld = Number.isNaN(receivedMs)
-          ? 0
-          : Math.floor((nowMs - receivedMs) / 3600000);
-        return { app, hoursHeld };
+        const slaEval = evaluatePendingSla({
+          currentStage: app.current_stage,
+          assignedAtIso: app.current_level_assigned_at || app.stage_received_at,
+          nowMs,
+          sla,
+          language,
+        });
+        return {
+          app,
+          hoursHeld: slaEval.hours,
+          exactHours: slaEval.exactHours,
+          limitHours: slaEval.limitHours,
+          isOverdue: slaEval.isOverdue,
+        };
       })
-      .filter((item) => item.hoursHeld >= 24)
-      .sort((a, b) => b.hoursHeld - a.hoursHeld);
-  }, [data, nowMs]);
+      .filter((item) => item.isOverdue)
+      .sort((a, b) => b.exactHours - a.exactHours);
+  }, [data, nowMs, language]);
 
   const unitRows = useMemo(() => {
     const units = data?.units ?? [];
@@ -658,8 +698,8 @@ export function AdminDashboardView() {
             )}
             <span>
               {language === 'hi'
-                ? '24घं एस्केलेशन व ओवरस्टे सिंक चलाएं'
-                : 'Run 24h Escalation & Overstay Sync'}
+                ? 'SLA एस्केलेशन व ओवरस्टे सिंक चलाएं'
+                : 'Run SLA Escalation & Overstay Sync'}
             </span>
           </button>
 
@@ -755,8 +795,8 @@ export function AdminDashboardView() {
             {isLoading
               ? '—'
               : language === 'hi'
-                ? `>24 घंटे अतिदेय: ${kpis.overduePendingCount}`
-                : `>24h Overdue: ${kpis.overduePendingCount}`}
+                ? `SLA अतिदेय (L1–L3): ${kpis.overduePendingCount}`
+                : `SLA Overdue (L1–L3): ${kpis.overduePendingCount}`}
           </p>
         </div>
 
@@ -1016,8 +1056,8 @@ export function AdminDashboardView() {
               <Clock className="h-4 w-4 text-amber-600" />
               <h2 className="text-sm font-semibold text-slate-900">
                 {language === 'hi'
-                  ? '24 घंटे से अधिक लंबित फ़ाइलें'
-                  : 'Pending Files Stuck > 24 Hours'}
+                  ? 'SLA सीमा से अधिक लंबित फ़ाइलें (L1–L3)'
+                  : 'Pending Files Exceeding SLA (L1–L3)'}
               </h2>
             </div>
             <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
@@ -1033,17 +1073,19 @@ export function AdminDashboardView() {
                 <CheckCircle2 className="h-4 w-4 text-emerald-500" />
                 <span>
                   {language === 'hi'
-                    ? 'कोई लंबित फ़ाइल 24 घंटे से अधिक रुकी नहीं है।'
-                    : 'No pending applications stuck beyond 24 hours.'}
+                    ? 'L1–L3 स्तर पर कोई फ़ाइल निर्धारित SLA सीमा से अधिक लंबित नहीं है (SSP स्तर असीमित है)।'
+                    : 'No L1–L3 pending applications exceed configured SLA limits (L4 SSP is unlimited).'}
                 </span>
               </div>
             ) : (
-              overduePendingItems.map(({ app, hoursHeld }) => {
+              overduePendingItems.map(({ app, hoursHeld, limitHours }) => {
                 const person = profilesById[app.applicant_id];
                 const unit = unitsById[app.unit_id];
                 const seat = app.current_seat_id
                   ? data?.seatsById[app.current_seat_id]
                   : null;
+                const autoEscalateActive =
+                  data?.slaConfig.breachAction === 'AUTO_ESCALATE';
 
                 return (
                   <div
@@ -1072,24 +1114,24 @@ export function AdminDashboardView() {
                         </strong>
                       </p>
                     </div>
-                    <div className="flex flex-col items-end gap-1 shrink-0">
-                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-bold text-amber-800">
-                        {hoursHeld}h held
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <span className="rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 font-bold text-red-700">
+                        {hoursHeld}h / {limitHours ?? '∞'}h SLA
                       </span>
                       <span
                         className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                          app.current_stage < 4
+                          autoEscalateActive
                             ? 'bg-sky-50 text-sky-700'
-                            : 'bg-slate-100 text-slate-600'
+                            : 'bg-amber-50 text-amber-800'
                         }`}
                       >
-                        {app.current_stage < 4
+                        {autoEscalateActive
                           ? language === 'hi'
                             ? 'एस्केलेशन पात्र'
                             : 'Auto-Escalate Eligible'
                           : language === 'hi'
-                            ? 'अंतिम स्तर (SSP)'
-                            : 'Final Stage (SSP)'}
+                            ? 'केवल अलर्ट मोड'
+                            : 'Alert Only Mode'}
                       </span>
                     </div>
                   </div>

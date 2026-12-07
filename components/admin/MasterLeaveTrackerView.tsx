@@ -32,6 +32,13 @@ import {
   formatTimestampIst,
   getTodayIstYmd,
 } from '@/lib/leave-schedule';
+import {
+  DEFAULT_SLA_CONFIG,
+  evaluatePendingSla,
+  parseSlaSettingsRows,
+  SLA_SETTING_KEYS,
+  type SlaConfig,
+} from '@/lib/sla';
 import type {
   ApplicationStatus,
   ApprovalAction,
@@ -72,6 +79,7 @@ interface MasterLeaveData {
   seatsById: Record<string, Seat>;
   routingByUnitId: Record<string, RoutingMatrix>;
   logsByApp: Record<string, ApprovalLog[]>;
+  slaConfig: SlaConfig;
 }
 
 const STATUS_BADGE_STYLES: Record<ApplicationStatus, string> = {
@@ -104,41 +112,6 @@ const LEVEL_SHORT_LABELS: Record<AuthorityLevel, string> = {
   4: 'Level 4: SSP',
 };
 
-function getPendingMetrics(receivedIso: string, nowMs: number): {
-  exactHours: number;
-  hours: number;
-  badgeText: string;
-  badgeClass: string;
-} {
-  const receivedMs = new Date(receivedIso).getTime();
-  const diffMs = Number.isNaN(receivedMs) ? 0 : Math.max(0, nowMs - receivedMs);
-  const exactHours = diffMs / (1000 * 60 * 60);
-  const hours = Math.floor(exactHours);
-
-  if (exactHours > 24) {
-    return {
-      exactHours,
-      hours,
-      badgeText: `${hours}h Overdue`,
-      badgeClass: 'border-red-300 bg-red-50 text-red-700',
-    };
-  }
-  if (exactHours > 12) {
-    return {
-      exactHours,
-      hours,
-      badgeText: `${hours}h Warning`,
-      badgeClass: 'border-amber-300 bg-amber-50 text-amber-800',
-    };
-  }
-  return {
-    exactHours,
-    hours,
-    badgeText: `${hours}h`,
-    badgeClass: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-  };
-}
-
 function normalizeTenDigitIndianMobile(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const digits = raw.replace(/\D/g, '');
@@ -155,30 +128,40 @@ async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
     supabase.rpc('expire_unactioned_leaves'),
   ]);
 
-  const [applications, unitsRes, ranksRes, seatsRes, routingRes] = await Promise.all([
-    fetchAllRange<LeaveApplication>((from, to) =>
+  const [applications, unitsRes, ranksRes, seatsRes, routingRes, settingsRes] =
+    await Promise.all([
+      fetchAllRange<LeaveApplication>((from, to) =>
+        supabase
+          .from('leave_applications')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .range(from, to)
+      ),
       supabase
-        .from('leave_applications')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .range(from, to)
-    ),
-    supabase
-      .from('units')
-      .select('id, name_en, name_hi, unit_type, is_active, created_at')
-      .eq('is_active', true)
-      .order('unit_type', { ascending: true })
-      .order('name_en', { ascending: true })
-      .range(0, 999),
-    supabase.from('ranks').select('id, name_en, name_hi, code'),
-    supabase
-      .from('seats')
-      .select('id, seat_code, title_en, title_hi, authority_level, current_officer_name, current_officer_mobile, cug_number, user_id, acting_user_id, created_at, updated_at')
-      .order('authority_level', { ascending: true })
-      .order('seat_code', { ascending: true })
-      .range(0, 999),
-    supabase.from('routing_matrix').select('*').range(0, 999),
-  ]);
+        .from('units')
+        .select('id, name_en, name_hi, unit_type, is_active, created_at')
+        .eq('is_active', true)
+        .order('unit_type', { ascending: true })
+        .order('name_en', { ascending: true })
+        .range(0, 999),
+      supabase.from('ranks').select('id, name_en, name_hi, code'),
+      supabase
+        .from('seats')
+        .select('id, seat_code, title_en, title_hi, authority_level, current_officer_name, current_officer_mobile, cug_number, user_id, acting_user_id, created_at, updated_at')
+        .order('authority_level', { ascending: true })
+        .order('seat_code', { ascending: true })
+        .range(0, 999),
+      supabase.from('routing_matrix').select('*').range(0, 999),
+      supabase
+        .from('system_settings')
+        .select('key, value')
+        .in('key', [
+          SLA_SETTING_KEYS.L1_HOURS,
+          SLA_SETTING_KEYS.L2_HOURS,
+          SLA_SETTING_KEYS.L3_HOURS,
+          SLA_SETTING_KEYS.BREACH_ACTION,
+        ]),
+    ]);
 
   if (unitsRes.error) throw unitsRes.error;
   if (ranksRes.error) throw ranksRes.error;
@@ -273,6 +256,11 @@ async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
     seatsById,
     routingByUnitId,
     logsByApp,
+    slaConfig: parseSlaSettingsRows(
+      settingsRes.error
+        ? null
+        : ((settingsRes.data ?? []) as Array<{ key: string; value: string }>)
+    ),
   };
 }
 
@@ -406,22 +394,30 @@ export function MasterLeaveTrackerView() {
     };
   }, [journeyAppId]);
 
+  const activeSla = data?.slaConfig ?? DEFAULT_SLA_CONFIG;
+
   const summary = useMemo(() => {
     const apps = data?.applications ?? [];
     let totalPending = 0;
-    let pendingOver12h = 0;
-    let pendingOver24h = 0;
+    let pendingWarning = 0;
+    let pendingOverdue = 0;
     let departed = 0;
     let overstay = 0;
 
     for (const app of apps) {
       if (app.status === 'PENDING') {
         totalPending += 1;
-        const { exactHours } = getPendingMetrics(app.stage_received_at, nowMs);
-        if (exactHours > 24) {
-          pendingOver24h += 1;
-        } else if (exactHours > 12) {
-          pendingOver12h += 1;
+        const slaEval = evaluatePendingSla({
+          currentStage: app.current_stage,
+          assignedAtIso: app.current_level_assigned_at || app.stage_received_at,
+          nowMs,
+          sla: activeSla,
+          language,
+        });
+        if (slaEval.isOverdue) {
+          pendingOverdue += 1;
+        } else if (slaEval.isWarning) {
+          pendingWarning += 1;
         }
       } else if (app.status === 'DEPARTED') {
         departed += 1;
@@ -432,12 +428,12 @@ export function MasterLeaveTrackerView() {
 
     return {
       totalPending,
-      pendingOver12h,
-      pendingOver24h,
+      pendingOver12h: pendingWarning,
+      pendingOver24h: pendingOverdue,
       departed,
       overstay,
     };
-  }, [data, nowMs]);
+  }, [data, nowMs, activeSla, language]);
 
   const filteredApplications = useMemo(() => {
     if (!data) return [];
@@ -447,13 +443,25 @@ export function MasterLeaveTrackerView() {
       if (kpiSlice === 'PENDING' && app.status !== 'PENDING') return false;
       if (kpiSlice === 'PENDING_12H') {
         if (app.status !== 'PENDING') return false;
-        const { exactHours } = getPendingMetrics(app.stage_received_at, nowMs);
-        if (exactHours <= 12 || exactHours > 24) return false;
+        const slaEval = evaluatePendingSla({
+          currentStage: app.current_stage,
+          assignedAtIso: app.current_level_assigned_at || app.stage_received_at,
+          nowMs,
+          sla: data.slaConfig,
+          language,
+        });
+        if (!slaEval.isWarning) return false;
       }
       if (kpiSlice === 'PENDING_24H') {
         if (app.status !== 'PENDING') return false;
-        const { exactHours } = getPendingMetrics(app.stage_received_at, nowMs);
-        if (exactHours <= 24) return false;
+        const slaEval = evaluatePendingSla({
+          currentStage: app.current_stage,
+          assignedAtIso: app.current_level_assigned_at || app.stage_received_at,
+          nowMs,
+          sla: data.slaConfig,
+          language,
+        });
+        if (!slaEval.isOverdue) return false;
       }
       if (kpiSlice === 'DEPARTED' && app.status !== 'DEPARTED') return false;
       if (kpiSlice === 'OVERSTAY' && app.status !== 'OVERSTAY') return false;
@@ -480,6 +488,7 @@ export function MasterLeaveTrackerView() {
     data,
     kpiSlice,
     nowMs,
+    language,
     statusFilter,
     levelFilter,
     seatFilter,
@@ -512,7 +521,13 @@ export function MasterLeaveTrackerView() {
 
     const applicant = data.applicantsById[app.applicant_id];
     const unit = data.unitsById[app.unit_id];
-    const metrics = getPendingMetrics(app.stage_received_at, nowMs);
+    const metrics = evaluatePendingSla({
+      currentStage: app.current_stage,
+      assignedAtIso: app.current_level_assigned_at || app.stage_received_at,
+      nowMs,
+      sla: data.slaConfig,
+      language: 'en',
+    });
     const addressee = seat.current_officer_name
       ? `${seat.current_officer_name} (${seat.title_en})`
       : seat.title_en;
@@ -782,14 +797,18 @@ export function MasterLeaveTrackerView() {
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-800">
-              Pending &gt; 12 Hours
+              {language === 'hi' ? 'SLA चेतावनी (L1–L3)' : 'SLA Warning (L1–L3)'}
             </span>
             <BellRing className="h-4 w-4 text-amber-600" />
           </div>
           <p className="mt-2 text-2xl font-bold text-amber-900">
             {summary.pendingOver12h}
           </p>
-          <p className="mt-0.5 text-[11px] text-amber-700">Warning (12h – 24h)</p>
+          <p className="mt-0.5 text-[11px] text-amber-700">
+            {language === 'hi'
+              ? 'समय-सीमा के निकट (L4 असीमित)'
+              : 'Approaching limit (75%+)'}
+          </p>
         </button>
 
         <button
@@ -805,7 +824,7 @@ export function MasterLeaveTrackerView() {
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-red-800">
-              {language === 'hi' ? '24 घंटे से अधिक लंबित' : 'Pending > 24 Hours'}
+              {language === 'hi' ? 'SLA अतिदेय (L1–L3)' : 'SLA Overdue (L1–L3)'}
             </span>
             <AlertTriangle className="h-4 w-4 text-red-600" />
           </div>
@@ -813,7 +832,7 @@ export function MasterLeaveTrackerView() {
             {summary.pendingOver24h}
           </p>
           <p className="mt-0.5 text-[11px] text-red-600">
-            {language === 'hi' ? 'अतिगंभीर / विलंबित' : 'Critical / Overdue'}
+            L1:{activeSla.l1Hours}h · L2:{activeSla.l2Hours}h · L3:{activeSla.l3Hours}h (L4: ∞)
           </p>
         </button>
 
@@ -1045,8 +1064,15 @@ export function MasterLeaveTrackerView() {
                   ).length;
 
                   const isPending = app.status === 'PENDING';
-                  const pendingMetrics = isPending
-                    ? getPendingMetrics(app.stage_received_at, nowMs)
+                  const pendingSla = isPending
+                    ? evaluatePendingSla({
+                        currentStage: app.current_stage,
+                        assignedAtIso:
+                          app.current_level_assigned_at || app.stage_received_at,
+                        nowMs,
+                        sla: data?.slaConfig ?? DEFAULT_SLA_CONFIG,
+                        language,
+                      })
                     : null;
                   const seatPhone =
                     seat?.current_officer_mobile || seat?.cug_number || null;
@@ -1055,7 +1081,7 @@ export function MasterLeaveTrackerView() {
                     <tr
                       key={app.id}
                       className={`align-top transition-colors hover:bg-slate-50/70 ${
-                        isPending && pendingMetrics && pendingMetrics.exactHours > 24
+                        isPending && pendingSla?.isOverdue
                           ? 'bg-red-50/25'
                           : app.status === 'OVERSTAY'
                             ? 'bg-rose-50/25'
@@ -1116,12 +1142,12 @@ export function MasterLeaveTrackerView() {
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span
                                 className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${
-                                  pendingMetrics?.badgeClass ??
+                                  pendingSla?.badgeClass ??
                                   'border-slate-200 bg-slate-100 text-slate-700'
                                 }`}
                               >
                                 <Clock className="h-3 w-3" />
-                                <span>{pendingMetrics?.badgeText}</span>
+                                <span>{pendingSla?.compactText}</span>
                               </span>
                               <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
                                 {LEVEL_SHORT_LABELS[app.current_stage]}
@@ -1279,6 +1305,7 @@ export function MasterLeaveTrackerView() {
                     logs={logs}
                     nowMs={nowMs}
                     language={language}
+                    slaConfig={data.slaConfig}
                   />
 
                   {journeyApp.attachment_path && (

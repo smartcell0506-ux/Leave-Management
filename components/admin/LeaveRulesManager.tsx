@@ -5,7 +5,9 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
+  Clock,
   Edit2,
+  Infinity as InfinityIcon,
   Loader2,
   Plus,
   Save,
@@ -20,6 +22,15 @@ import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { formatDisplayDate, getTodayIstYmd } from '@/lib/leave-schedule';
+import {
+  DEFAULT_SLA_CONFIG,
+  parsePositiveHours,
+  parseSlaSettingsRows,
+  SLA_QUICK_CHIPS,
+  SLA_SETTING_KEYS,
+  type SlaBreachAction,
+  type SlaConfig,
+} from '@/lib/sla';
 import type {
   BlackoutEnforcementMode,
   BlackoutPeriod,
@@ -58,9 +69,10 @@ async function fetchRulesAndRanks(): Promise<{
   draftMap: Record<string, RuleDraft>;
   blackouts: BlackoutPeriod[];
   units: Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'>[];
+  slaConfig: SlaConfig;
 }> {
   const supabase = createClient();
-  const [ranksRes, rulesRes, blackoutRes, unitsRes] = await Promise.all([
+  const [ranksRes, rulesRes, blackoutRes, unitsRes, settingsRes] = await Promise.all([
     supabase
       .from('ranks')
       .select('*')
@@ -76,6 +88,15 @@ async function fetchRulesAndRanks(): Promise<{
       .select('id, name_en, name_hi, unit_type')
       .eq('is_active', true)
       .order('name_en', { ascending: true }),
+    supabase
+      .from('system_settings')
+      .select('key, value')
+      .in('key', [
+        SLA_SETTING_KEYS.L1_HOURS,
+        SLA_SETTING_KEYS.L2_HOURS,
+        SLA_SETTING_KEYS.L3_HOURS,
+        SLA_SETTING_KEYS.BREACH_ACTION,
+      ]),
   ]);
 
   if (ranksRes.error) throw ranksRes.error;
@@ -99,6 +120,12 @@ async function fetchRulesAndRanks(): Promise<{
     };
   });
 
+  const slaConfig = parseSlaSettingsRows(
+    settingsRes.error
+      ? null
+      : ((settingsRes.data ?? []) as Array<{ key: string; value: string }>)
+  );
+
   return {
     ranks: loadedRanks,
     rules: loadedRules,
@@ -108,6 +135,7 @@ async function fetchRulesAndRanks(): Promise<{
       Unit,
       'id' | 'name_en' | 'name_hi' | 'unit_type'
     >[],
+    slaConfig,
   };
 }
 
@@ -136,6 +164,16 @@ export function LeaveRulesManager() {
   const [isRanksOpen, setIsRanksOpen] = useState(true);
   const [togglingRankId, setTogglingRankId] = useState<string | null>(null);
   const [savingRuleKey, setSavingRuleKey] = useState<string | null>(null);
+
+  // Configurable SLA Rules (L1, L2, L3 ONLY; L4 SSP strictly Unlimited)
+  const [savedSla, setSavedSla] = useState<SlaConfig>(DEFAULT_SLA_CONFIG);
+  const [slaL1Hours, setSlaL1Hours] = useState<number>(DEFAULT_SLA_CONFIG.l1Hours);
+  const [slaL2Hours, setSlaL2Hours] = useState<number>(DEFAULT_SLA_CONFIG.l2Hours);
+  const [slaL3Hours, setSlaL3Hours] = useState<number>(DEFAULT_SLA_CONFIG.l3Hours);
+  const [slaBreachAction, setSlaBreachAction] = useState<SlaBreachAction>(
+    DEFAULT_SLA_CONFIG.breachAction
+  );
+  const [isSavingSla, setIsSavingSla] = useState(false);
 
   // Add / Edit Rule Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -167,6 +205,11 @@ export function LeaveRulesManager() {
       setDrafts(data.draftMap);
       setBlackouts(data.blackouts);
       setUnits(data.units);
+      setSavedSla(data.slaConfig);
+      setSlaL1Hours(data.slaConfig.l1Hours);
+      setSlaL2Hours(data.slaConfig.l2Hours);
+      setSlaL3Hours(data.slaConfig.l3Hours);
+      setSlaBreachAction(data.slaConfig.breachAction);
     } catch (err) {
       toast.error(
         'Failed to load leave rules',
@@ -187,6 +230,11 @@ export function LeaveRulesManager() {
           setDrafts(data.draftMap);
           setBlackouts(data.blackouts);
           setUnits(data.units);
+          setSavedSla(data.slaConfig);
+          setSlaL1Hours(data.slaConfig.l1Hours);
+          setSlaL2Hours(data.slaConfig.l2Hours);
+          setSlaL3Hours(data.slaConfig.l3Hours);
+          setSlaBreachAction(data.slaConfig.breachAction);
         }
       })
       .catch((err) => {
@@ -240,6 +288,103 @@ export function LeaveRulesManager() {
     }
     return null;
   }
+
+  async function handleSaveSlaSettings() {
+    if (
+      !Number.isInteger(slaL1Hours) ||
+      slaL1Hours < 1 ||
+      !Number.isInteger(slaL2Hours) ||
+      slaL2Hours < 1 ||
+      !Number.isInteger(slaL3Hours) ||
+      slaL3Hours < 1
+    ) {
+      toast.error(
+        language === 'hi' ? 'अमान्य समय सीमा' : 'Invalid SLA Hours',
+        language === 'hi'
+          ? 'स्तर 1, 2 और 3 के लिए कम से कम 1 घंटा (पूर्णांक) दर्ज करें।'
+          : 'Please enter positive whole hours (at least 1h) for Level 1, Level 2, and Level 3.'
+      );
+      return;
+    }
+
+    const cleanL1 = parsePositiveHours(slaL1Hours, 24);
+    const cleanL2 = parsePositiveHours(slaL2Hours, 24);
+    const cleanL3 = parsePositiveHours(slaL3Hours, 24);
+
+    setIsSavingSla(true);
+    try {
+      const supabase = createClient();
+      const nowIso = new Date().toISOString();
+      const payload = [
+        {
+          key: SLA_SETTING_KEYS.L1_HOURS,
+          value: String(cleanL1),
+          description: 'Level 1 (SHO / Branch Incharge) pending approval time limit in hours',
+          updated_at: nowIso,
+          updated_by: profile?.id ?? null,
+        },
+        {
+          key: SLA_SETTING_KEYS.L2_HOURS,
+          value: String(cleanL2),
+          description: 'Level 2 (CO) pending approval time limit in hours',
+          updated_at: nowIso,
+          updated_by: profile?.id ?? null,
+        },
+        {
+          key: SLA_SETTING_KEYS.L3_HOURS,
+          value: String(cleanL3),
+          description: 'Level 3 (Addl. SP) pending approval time limit in hours',
+          updated_at: nowIso,
+          updated_by: profile?.id ?? null,
+        },
+        {
+          key: SLA_SETTING_KEYS.BREACH_ACTION,
+          value: slaBreachAction,
+          description:
+            'SLA breach action: ALERT_ONLY or AUTO_ESCALATE (L4 SSP always unlimited)',
+          updated_at: nowIso,
+          updated_by: profile?.id ?? null,
+        },
+      ];
+
+      const { error } = await supabase
+        .from('system_settings')
+        .upsert(payload, { onConflict: 'key' });
+
+      if (error) throw error;
+
+      const nextConfig: SlaConfig = {
+        l1Hours: cleanL1,
+        l2Hours: cleanL2,
+        l3Hours: cleanL3,
+        breachAction: slaBreachAction,
+      };
+      setSavedSla(nextConfig);
+      setSlaL1Hours(cleanL1);
+      setSlaL2Hours(cleanL2);
+      setSlaL3Hours(cleanL3);
+
+      toast.success(
+        language === 'hi' ? 'SLA नियम सुरक्षित किए गए' : 'SLA Rules Saved',
+        language === 'hi'
+          ? `L1: ${cleanL1}घं · L2: ${cleanL2}घं · L3: ${cleanL3}घं · L4 SSP: असीमित`
+          : `L1: ${cleanL1}h · L2: ${cleanL2}h · L3: ${cleanL3}h · L4 SSP: Unlimited`
+      );
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'SLA नियम सुरक्षित करने में त्रुटि' : 'Failed to save SLA rules',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setIsSavingSla(false);
+    }
+  }
+
+  const isSlaDirty =
+    slaL1Hours !== savedSla.l1Hours ||
+    slaL2Hours !== savedSla.l2Hours ||
+    slaL3Hours !== savedSla.l3Hours ||
+    slaBreachAction !== savedSla.breachAction;
 
   async function handleToggleRankActive(rank: Rank) {
     setTogglingRankId(rank.id);
@@ -613,6 +758,210 @@ export function LeaveRulesManager() {
           <span>{language === 'hi' ? 'नियम जोड़ें / बदलें' : 'Add / Edit Rule'}</span>
         </button>
       </div>
+
+      {/* Approval Time Limit (SLA) Rules Card — Strictly L1, L2, L3 ONLY; L4 SSP Unlimited */}
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+        <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#0F2744]/15 bg-[#0F2744]/5 text-[#0F2744]">
+              <Clock className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                {language === 'hi'
+                  ? 'निस्तारण समय-सीमा (SLA) नियम'
+                  : 'Approval Time Limit (SLA) Rules'}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {language === 'hi'
+                  ? 'स्तर 1, 2 और 3 अधिकारियों के लिए लंबित समय-सीमा तय करें (SSP स्तर असीमित रहेगा)'
+                  : 'Configure pending action time limits for Levels 1–3 only (Level 4 SSP has Unlimited Time)'}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSaveSlaSettings}
+            disabled={isSavingSla || !isSlaDirty}
+            className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold shadow-2xs transition-colors ${
+              isSlaDirty
+                ? 'bg-[#0F2744] text-white hover:bg-[#16365C]'
+                : 'border border-slate-200 bg-slate-100 text-slate-400 disabled:opacity-60'
+            }`}
+          >
+            {isSavingSla ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Save className="h-3.5 w-3.5" />
+            )}
+            <span>{language === 'hi' ? 'SLA नियम सेव करें' : 'Save SLA Rules'}</span>
+          </button>
+        </div>
+
+        <div className="space-y-4 p-5">
+          <div className="grid gap-3 lg:grid-cols-4">
+            {[
+              {
+                level: 1,
+                titleEn: 'Level 1 (SHO / Branch Incharge)',
+                titleHi: 'स्तर 1 (SHO / शाखा प्रभारी)',
+                value: slaL1Hours,
+                setter: setSlaL1Hours,
+              },
+              {
+                level: 2,
+                titleEn: 'Level 2 (CO)',
+                titleHi: 'स्तर 2 (क्षेत्राधिकारी / CO)',
+                value: slaL2Hours,
+                setter: setSlaL2Hours,
+              },
+              {
+                level: 3,
+                titleEn: 'Level 3 (Addl. SP)',
+                titleHi: 'स्तर 3 (अपर पुलिस अधीक्षक / Addl. SP)',
+                value: slaL3Hours,
+                setter: setSlaL3Hours,
+              },
+            ].map((item) => (
+              <div
+                key={item.level}
+                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/60 p-3.5"
+              >
+                <div>
+                  <span className="inline-flex rounded-md border border-[#0F2744]/15 bg-white px-2 py-0.5 text-[10px] font-bold text-[#0F2744]">
+                    L{item.level}
+                  </span>
+                  <p className="mt-1.5 text-xs font-semibold text-slate-900">
+                    {language === 'hi' ? item.titleHi : item.titleEn}
+                  </p>
+                </div>
+
+                <div className="mt-3 space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={720}
+                      value={item.value || ''}
+                      onChange={(e) => item.setter(Number(e.target.value))}
+                      aria-label={item.titleEn}
+                      className="min-h-[38px] w-24 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                    />
+                    <span className="text-xs font-medium text-slate-600">
+                      {language === 'hi' ? 'घंटे (Hours)' : 'hours'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {SLA_QUICK_CHIPS.map((hrs) => {
+                      const active = item.value === hrs;
+                      return (
+                        <button
+                          key={hrs}
+                          type="button"
+                          onClick={() => item.setter(hrs)}
+                          className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                            active
+                              ? 'border-[#0F2744] bg-[#0F2744] text-white'
+                              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                          }`}
+                        >
+                          {hrs}h
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            ))}
+
+            {/* Level 4 (SSP) Read-Only Unlimited Card */}
+            <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-100/70 p-3.5">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                    L4
+                  </span>
+                  <InfinityIcon className="h-4 w-4 text-slate-500" />
+                </div>
+                <p className="mt-1.5 text-xs font-semibold text-slate-900">
+                  {language === 'hi' ? 'स्तर 4 (वरिष्ठ पुलिस अधीक्षक / SSP)' : 'Level 4 (SSP)'}
+                </p>
+              </div>
+
+              <div className="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
+                <p className="text-xs font-bold text-slate-800">
+                  Unlimited (No Time Limit / कोई समय-सीमा नहीं)
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {language === 'hi'
+                    ? 'SSP डेस्क पर लंबित फ़ाइलें कभी भी अतिदेय या स्वतः एस्केलेट नहीं होतीं।'
+                    : 'Files at SSP Desk are never marked overdue or auto-escalated.'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Breach Action Toggle */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <p className="text-xs font-semibold text-slate-900">
+              {language === 'hi'
+                ? 'समय-सीमा (SLA) पूर्ण होने पर कार्रवाई'
+                : 'Action When L1 / L2 / L3 SLA Exceeded'}
+            </p>
+            <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setSlaBreachAction('ALERT_ONLY')}
+                className={`rounded-xl border p-3 text-left transition-all ${
+                  slaBreachAction === 'ALERT_ONLY'
+                    ? 'border-[#0F2744] bg-white ring-2 ring-[#0F2744]/15'
+                    : 'border-slate-200 bg-white/70 hover:border-slate-300'
+                }`}
+              >
+                <p className="text-xs font-bold text-slate-900">
+                  {language === 'hi'
+                    ? 'केवल अलर्ट और हाइलाइट दिखाएं (Alert Only)'
+                    : 'Alert & Highlight Overdue Only'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {language === 'hi'
+                    ? 'फ़ाइल उसी अधिकारी के पास रहेगी और लाल ओवरड्यू बैज के साथ दिखेगी।'
+                    : 'Keep file on current officer desk and highlight with red Overdue SLA badge.'}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSlaBreachAction('AUTO_ESCALATE')}
+                className={`rounded-xl border p-3 text-left transition-all ${
+                  slaBreachAction === 'AUTO_ESCALATE'
+                    ? 'border-[#0F2744] bg-white ring-2 ring-[#0F2744]/15'
+                    : 'border-slate-200 bg-white/70 hover:border-slate-300'
+                }`}
+              >
+                <p className="text-xs font-bold text-slate-900">
+                  {language === 'hi'
+                    ? 'अगले स्तर पर स्वतः एस्केलेट करें (L1→L2, L2→L3, L3→L4)'
+                    : 'Auto-Escalate to Next Level (L1→L2, L2→L3, L3→L4 if required)'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {language === 'hi'
+                    ? 'केवल सक्रिय भविष्य/आज की तिथियों वाले आवेदन अगले स्तर पर बढ़ेंगे; SSP स्तर असीमित रहेगा।'
+                    : 'Automatically advances pending active-date files to the next seat; never escalates L4 SSP.'}
+                </p>
+              </button>
+            </div>
+
+            <p className="mt-2.5 text-[11px] text-slate-500">
+              {language === 'hi'
+                ? 'नोट: मध्यरात्रि स्वतः निरस्तीकरण (Midnight Auto-Expiry) नियम पूर्ववत प्रभावी रहेगा — प्रस्थान तिथि निकलने पर किसी भी स्तर (L1–L4) का लंबित आवेदन स्वतः निरस्त (EXPIRED) हो जाएगा।'
+                : 'Note: Midnight Auto-Expiry strictly takes priority — if a leave start date passes without approval/departure at any level (L1–L4), the application expires automatically at midnight.'}
+            </p>
+          </div>
+        </div>
+      </section>
 
       {/* Collapsible Festival / VVIP Blackout Periods Section */}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">

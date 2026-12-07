@@ -1,14 +1,15 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Loader2, MessageCircle, Printer, X } from 'lucide-react';
+import { Download, Loader2, MessageCircle, Printer, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
+import html2canvas from 'html2canvas';
+import { jsPDF } from 'jspdf';
 import { createClient } from '@/lib/supabase/client';
 import { useToast } from '@/components/providers/ToastProvider';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 import {
   addDaysToYmd,
-  buildWhatsAppPassShareUrl,
   formatDisplayDate,
   formatShortDate,
   formatTimestampIst,
@@ -19,6 +20,92 @@ import type { PublicLeavePass } from '@/types/database';
 interface LeavePassModalProps {
   applicationId: string | null;
   onClose: () => void;
+}
+
+const COLOR_STYLE_PROPS = [
+  'color',
+  'backgroundColor',
+  'borderTopColor',
+  'borderRightColor',
+  'borderBottomColor',
+  'borderLeftColor',
+  'outlineColor',
+  'textDecorationColor',
+  'caretColor',
+] as const;
+
+function resolveColorToRgba(
+  probeCtx: CanvasRenderingContext2D,
+  rawColor: string
+): string | null {
+  if (
+    !rawColor ||
+    rawColor === 'transparent' ||
+    rawColor === 'none' ||
+    /^rgba?\(\s*\d+/i.test(rawColor)
+  ) {
+    return null;
+  }
+
+  probeCtx.clearRect(0, 0, 1, 1);
+  probeCtx.fillStyle = '#000000';
+  probeCtx.fillStyle = rawColor;
+  probeCtx.fillRect(0, 0, 1, 1);
+  const pixel = probeCtx.getImageData(0, 0, 1, 1).data;
+  const alpha = Math.round((pixel[3] / 255) * 1000) / 1000;
+  return `rgba(${pixel[0]}, ${pixel[1]}, ${pixel[2]}, ${alpha})`;
+}
+
+async function capturePassCanvas(passElement: HTMLElement): Promise<HTMLCanvasElement> {
+  return html2canvas(passElement, {
+    scale: 2,
+    useCORS: true,
+    backgroundColor: '#ffffff',
+    logging: false,
+    windowWidth: 960,
+    onclone: (clonedDoc, clonedElement) => {
+      const probeCanvas = clonedDoc.createElement('canvas');
+      probeCanvas.width = 1;
+      probeCanvas.height = 1;
+      const probeCtx = probeCanvas.getContext('2d');
+      const win = clonedDoc.defaultView;
+
+      // Ensure crisp fixed capture width on small mobile viewports
+      clonedElement.style.width = '760px';
+      clonedElement.style.maxWidth = '760px';
+      clonedElement.style.boxSizing = 'border-box';
+      clonedElement.style.backgroundColor = '#ffffff';
+      clonedElement.style.boxShadow = 'none';
+
+      if (!probeCtx || !win) return;
+
+      const nodes: HTMLElement[] = [
+        clonedDoc.documentElement,
+        clonedDoc.body,
+        clonedElement,
+        ...Array.from(clonedElement.querySelectorAll<HTMLElement>('*')),
+      ];
+
+      for (const node of nodes) {
+        const computed = win.getComputedStyle(node);
+        for (const prop of COLOR_STYLE_PROPS) {
+          const val = computed[prop];
+          if (val && /oklch|oklab|lab\(|lch\(|color-mix|color\(/i.test(val)) {
+            const safeRgba = resolveColorToRgba(probeCtx, val);
+            if (safeRgba) {
+              node.style[prop] = safeRgba;
+            }
+          }
+        }
+        if (
+          computed.boxShadow &&
+          /oklch|oklab|lab\(|lch\(|color-mix|color\(/i.test(computed.boxShadow)
+        ) {
+          node.style.boxShadow = 'none';
+        }
+      }
+    },
+  });
 }
 
 async function fetchPublicPassData(applicationId: string): Promise<PublicLeavePass | null> {
@@ -46,6 +133,8 @@ function LeavePassModalBody({
 }) {
   const toast = useToast();
   const onCloseRef = useRef(onClose);
+  const passRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
@@ -54,6 +143,8 @@ function LeavePassModalBody({
     id: string;
     pass: PublicLeavePass | null;
   } | null>(null);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [isSharingImage, setIsSharingImage] = useState(false);
 
   const originUrl =
     process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') ||
@@ -100,68 +191,198 @@ function LeavePassModalBody({
     ? `${originUrl || 'https://leave.ayodhyapolice.in'}/verify-pass/${pass.application_id}`
     : '';
 
+  const pnoFileSlug = pass
+    ? (pass.pno_number || pass.application_id.slice(0, 8)).replace(
+        /[^a-zA-Z0-9_-]/g,
+        ''
+      )
+    : 'pass';
+
   const depDayYmd = pass ? addDaysToYmd(pass.start_date, -1) : '';
   const retDayYmd = pass ? addDaysToYmd(pass.end_date, 1) : '';
 
+  const cleanApprovedByTitle = pass
+    ? (
+        pass.approved_by_seat_title ||
+        (pass.approving_seat_hi
+          ? `${pass.approving_seat_en ?? ''} / ${pass.approving_seat_hi}`
+          : pass.approving_seat_en || '—')
+      )
+        .replace(/^(स्वीकृतकर्ता अधिकारी\s*(\(Approved By\))?:\s*)/i, '')
+        .trim()
+    : '—';
+
+  async function handleDownloadPdf() {
+    if (!pass || !passRef.current || isGeneratingPdf) return;
+    setIsGeneratingPdf(true);
+    try {
+      const canvas = await capturePassCanvas(passRef.current);
+      const imgData = canvas.toDataURL('image/png');
+      const pdf = new jsPDF('p', 'mm', 'a4');
+
+      const maxWidthMm = 190;
+      const maxHeightMm = 277;
+      let renderWidth = maxWidthMm;
+      let renderHeight = (canvas.height * renderWidth) / canvas.width;
+
+      if (renderHeight > maxHeightMm) {
+        renderHeight = maxHeightMm;
+        renderWidth = (canvas.width * renderHeight) / canvas.height;
+      }
+
+      const offsetX = (210 - renderWidth) / 2;
+      const offsetY = 10;
+
+      pdf.addImage(imgData, 'PNG', offsetX, offsetY, renderWidth, renderHeight);
+      pdf.save(`Ayodhya-Police-Leave-Pass-${pnoFileSlug}.pdf`);
+
+      toast.success(
+        'PDF Downloaded',
+        `Ayodhya-Police-Leave-Pass-${pnoFileSlug}.pdf saved.`
+      );
+    } catch (err) {
+      toast.error(
+        'Failed to generate PDF',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  }
+
+  async function handleShareWhatsAppImage() {
+    if (!pass || !passRef.current || isSharingImage) return;
+    setIsSharingImage(true);
+    try {
+      const canvas = await capturePassCanvas(passRef.current);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/png')
+      );
+      if (!blob) {
+        throw new Error('Could not create Leave Pass image.');
+      }
+
+      const fileName = `Leave-Pass-${pnoFileSlug}.png`;
+      const imageFile = new File([blob], fileName, { type: 'image/png' });
+
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [imageFile] })
+      ) {
+        try {
+          await navigator.share({ files: [imageFile] });
+        } catch (shareErr) {
+          if (
+            shareErr instanceof Error &&
+            shareErr.name === 'AbortError'
+          ) {
+            return;
+          }
+          throw shareErr;
+        }
+        return;
+      }
+
+      // Desktop fallback: download pure PNG image so user can attach directly in WhatsApp
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(objectUrl);
+
+      toast.success(
+        'Leave Pass image downloaded — ab aap WhatsApp par attach karke bhej sakte hain.'
+      );
+    } catch (err) {
+      toast.error(
+        'Failed to share Leave Pass image',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setIsSharingImage(false);
+    }
+  }
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 backdrop-blur-[1px] sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-2 backdrop-blur-[1px] sm:p-6 print:static print:bg-transparent print:p-0 print:backdrop-blur-none"
       role="dialog"
       aria-modal="true"
       aria-label="Official Leave Pass"
       onClick={onClose}
     >
       <div
-        className="max-h-[94vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-slate-100 shadow-2xl"
+        className="max-h-[94dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-slate-100 shadow-2xl print:max-h-none print:overflow-visible print:border-0 print:bg-white print:shadow-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Action Bar (hidden when printing) */}
-        <div className="no-print sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3.5">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900">
+        <div className="no-print sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3 sm:px-5">
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-semibold text-slate-900">
               Official Leave Pass (अवकाश प्रमाण-पत्र)
             </h2>
-            <p className="text-xs text-slate-500">
-              A4 Print-Ready Pass with Live QR Verification
+            <p className="truncate text-xs text-slate-500">
+              Single-Page A4 Pass with QR Verification
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {pass && (
-              <a
-                href={buildWhatsAppPassShareUrl({
-                  mobile: pass.contact_mobile,
-                  applicantName: pass.applicant_name,
-                  pnoNumber: pass.pno_number,
-                  leaveType: pass.leave_type,
-                  startDate: pass.start_date,
-                  endDate: pass.end_date,
-                  approvedDays: pass.approved_days,
-                  approvedByTitle:
-                    pass.approved_by_seat_title || pass.approving_seat_en,
-                  verifyUrl,
-                })}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+              <button
+                type="button"
+                disabled={isSharingImage || isLoading}
+                onClick={handleShareWhatsAppImage}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-50"
               >
-                <MessageCircle className="h-4 w-4" />
-                <span className="hidden sm:inline">Share on WhatsApp</span>
-              </a>
+                {isSharingImage ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <MessageCircle className="h-4 w-4" />
+                )}
+                <span className="hidden sm:inline">
+                  Share on WhatsApp (व्हाट्सएप पर शेयर करें)
+                </span>
+                <span className="sm:hidden">WhatsApp</span>
+              </button>
             )}
+
+            <button
+              type="button"
+              disabled={!pass || isLoading || isGeneratingPdf}
+              onClick={handleDownloadPdf}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {isGeneratingPdf ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              <span>
+                {isGeneratingPdf
+                  ? 'Generating PDF...'
+                  : 'Download PDF (PDF सेव करें)'}
+              </span>
+            </button>
+
             <button
               type="button"
               disabled={!pass || isLoading}
               onClick={() => window.print()}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-50"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0F2744] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#16365C] disabled:opacity-50"
             >
               <Printer className="h-4 w-4" />
-              <span>Print / Save as PDF</span>
+              <span className="hidden sm:inline">Print (प्रिंट)</span>
+              <span className="sm:hidden">Print</span>
             </button>
+
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
               aria-label="Close Leave Pass"
             >
               <X className="h-4 w-4" />
@@ -169,8 +390,8 @@ function LeavePassModalBody({
           </div>
         </div>
 
-        {/* Printable A4 Sheet */}
-        <div className="p-4 sm:p-6">
+        {/* Printable A4 Sheet Wrapper */}
+        <div className="p-3 sm:p-6 print:p-0">
           {isLoading ? (
             <div className="flex min-h-[360px] flex-col items-center justify-center rounded-xl bg-white p-8 text-slate-500">
               <Loader2 className="h-6 w-6 animate-spin text-[#0F2744]" />
@@ -181,9 +402,13 @@ function LeavePassModalBody({
               Leave Pass is only available for approved applications.
             </div>
           ) : (
-            <div className="print-leave-pass-root mx-auto rounded-xl border-2 border-[#0F2744] bg-white p-6 text-slate-900 shadow-sm sm:p-8">
+            <div
+              id="official-leave-pass"
+              ref={passRef}
+              className="print-leave-pass-root mx-auto rounded-xl border-2 border-[#0F2744] bg-white p-5 text-slate-900 shadow-sm sm:p-6"
+            >
               {/* Official Header */}
-              <div className="flex flex-col items-center border-b-2 border-[#0F2744] pb-5 text-center sm:flex-row sm:justify-between sm:text-left print:flex-row print:items-center print:justify-between print:text-left">
+              <div className="flex flex-col items-center border-b-2 border-[#0F2744] pb-4 text-center sm:flex-row sm:justify-between sm:text-left print:flex-row print:items-center print:justify-between print:text-left">
                 <div className="flex flex-col items-center gap-3 sm:flex-row print:flex-row">
                   <EmblemPlaceholder size="lg" label="Ayodhya Police Emblem" />
                   <div>
@@ -220,8 +445,8 @@ function LeavePassModalBody({
               </div>
 
               {/* Details Grid */}
-              <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 print:mt-5 print:grid-cols-2">
-                <div className="rounded-lg border border-slate-300 px-3.5 py-2.5">
+              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 print:grid-cols-2">
+                <div className="rounded-lg border border-slate-300 px-3.5 py-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                     कार्मिक का नाम / Personnel Name
                   </p>
@@ -230,7 +455,7 @@ function LeavePassModalBody({
                   </p>
                 </div>
 
-                <div className="rounded-lg border border-slate-300 px-3.5 py-2.5">
+                <div className="rounded-lg border border-slate-300 px-3.5 py-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                     पीएनओ संख्या / PNO Number
                   </p>
@@ -239,7 +464,7 @@ function LeavePassModalBody({
                   </p>
                 </div>
 
-                <div className="rounded-lg border border-slate-300 px-3.5 py-2.5">
+                <div className="rounded-lg border border-slate-300 px-3.5 py-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                     पद / Rank
                   </p>
@@ -250,7 +475,7 @@ function LeavePassModalBody({
                   </p>
                 </div>
 
-                <div className="rounded-lg border border-slate-300 px-3.5 py-2.5">
+                <div className="rounded-lg border border-slate-300 px-3.5 py-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                     इकाई / थाना (Unit / Thana)
                   </p>
@@ -259,7 +484,7 @@ function LeavePassModalBody({
                   </p>
                 </div>
 
-                <div className="rounded-lg border border-slate-300 px-3.5 py-2.5">
+                <div className="rounded-lg border border-slate-300 px-3.5 py-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                     अवकाश प्रकार एवं स्वीकृत दिन / Leave &amp; Days
                   </p>
@@ -269,7 +494,7 @@ function LeavePassModalBody({
                   </p>
                 </div>
 
-                <div className="rounded-lg border border-slate-300 px-3.5 py-2.5">
+                <div className="rounded-lg border border-slate-300 px-3.5 py-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                     अवकाश अवधि / Leave Period
                   </p>
@@ -279,7 +504,7 @@ function LeavePassModalBody({
                   </p>
                 </div>
 
-                <div className="rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2.5">
+                <div className="rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                     रवानगी पात्रता / Departure Eligible
                   </p>
@@ -289,7 +514,7 @@ function LeavePassModalBody({
                   </p>
                 </div>
 
-                <div className="rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2.5">
+                <div className="rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                     आमद की अंतिम समय-सीमा / Return Deadline
                   </p>
@@ -299,7 +524,7 @@ function LeavePassModalBody({
                   </p>
                 </div>
 
-                <div className="rounded-lg border border-slate-300 px-3.5 py-2.5">
+                <div className="rounded-lg border border-slate-300 px-3.5 py-2 sm:col-span-2 print:col-span-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                     जीडी रवानगी / आमद संख्या (GD Entry No.)
                   </p>
@@ -310,7 +535,7 @@ function LeavePassModalBody({
                 </div>
 
                 {(pass.leave_address || pass.contact_mobile) && (
-                  <div className="grid gap-3 rounded-lg border border-slate-300 px-3.5 py-2.5 sm:col-span-2 sm:grid-cols-2 print:col-span-2 print:grid-cols-2">
+                  <div className="grid gap-3 rounded-lg border border-slate-300 px-3.5 py-2 sm:col-span-2 sm:grid-cols-2 print:col-span-2 print:grid-cols-2">
                     <div>
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                         अवकाश पता / Leave Address
@@ -330,31 +555,26 @@ function LeavePassModalBody({
                   </div>
                 )}
 
-                <div className="rounded-lg border border-slate-300 px-3.5 py-2.5 sm:col-span-2 print:col-span-2">
+                <div className="rounded-lg border border-slate-300 px-3.5 py-2 sm:col-span-2 print:col-span-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                     स्वीकृतकर्ता अधिकारी / Approved By
                   </p>
                   <p className="mt-0.5 text-xs font-bold text-slate-900">
-                    स्वीकृतकर्ता अधिकारी (Approved By):{' '}
-                    {pass.approved_by_seat_title ||
-                      (pass.approving_seat_hi
-                        ? `${pass.approving_seat_en ?? ''} / ${pass.approving_seat_hi}`
-                        : pass.approving_seat_en || '—')}{' '}
-                    ({pass.approving_officer_name || '—'})
-                    {pass.approved_at
-                      ? ` — दिनांक ${formatTimestampIst(pass.approved_at, 'hi')}`
+                    {cleanApprovedByTitle}
+                    {pass.approving_officer_name
+                      ? ` (${pass.approving_officer_name})`
                       : ''}
                   </p>
                 </div>
               </div>
 
               {/* QR Code + Signatory Block */}
-              <div className="mt-7 flex flex-col items-center justify-between gap-6 border-t border-slate-300 pt-6 sm:flex-row sm:items-end print:mt-6 print:flex-row print:items-end print:justify-between">
-                <div className="flex items-center gap-4">
+              <div className="mt-5 flex flex-col items-center justify-between gap-5 border-t border-slate-300 pt-5 sm:flex-row sm:items-end print:flex-row print:items-end print:justify-between">
+                <div className="flex items-center gap-3.5">
                   <div className="rounded-lg border border-slate-300 bg-white p-2">
                     <QRCodeSVG
                       value={verifyUrl}
-                      size={96}
+                      size={92}
                       level="M"
                       bgColor="#FFFFFF"
                       fgColor="#0F2744"
@@ -365,9 +585,6 @@ function LeavePassModalBody({
                       Scan QR to Verify Authenticity
                     </p>
                     <p>ऑनलाइन सत्यापन हेतु QR कोड स्कैन करें।</p>
-                    <p className="mt-1 break-all font-mono text-[9px] text-slate-400">
-                      {verifyUrl}
-                    </p>
                   </div>
                 </div>
 
@@ -392,7 +609,7 @@ function LeavePassModalBody({
               </div>
 
               {/* Footer */}
-              <div className="mt-6 border-t border-slate-200 pt-3 text-center">
+              <div className="mt-4 border-t border-slate-200 pt-2.5 text-center">
                 <p className="text-[11px] font-medium text-slate-500">
                   © Ayodhya Police | Design &amp; Developed by Smart Cell Ayodhya
                 </p>

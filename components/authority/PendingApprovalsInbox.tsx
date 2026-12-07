@@ -1607,6 +1607,7 @@ export function PendingApprovalsInbox() {
 
                     {app.attachment_path && (
                       <AttachmentViewButton
+                        leaveId={app.id}
                         attachmentPath={app.attachment_path}
                         attachmentName={app.attachment_name}
                         iconOnly
@@ -2021,6 +2022,7 @@ export function PendingApprovalsInbox() {
                 </p>
                 {reviewApp.attachment_path && (
                   <AttachmentViewButton
+                    leaveId={reviewApp.id}
                     attachmentPath={reviewApp.attachment_path}
                     attachmentName={reviewApp.attachment_name}
                     compact

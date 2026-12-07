@@ -366,6 +366,7 @@ export function ActiveLeaveTrackerCard({
                     {application.attachment_name || 'Document'}
                   </span>
                   <AttachmentViewButton
+                    leaveId={application.id}
                     attachmentPath={application.attachment_path}
                     attachmentName={application.attachment_name}
                     compact

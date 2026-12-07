@@ -62,6 +62,18 @@ function MobileBottomNav({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get('tab');
+  const currentRouteKey = `${pathname}${tabParam ? `?tab=${tabParam}` : ''}`;
+  const [pendingNav, setPendingNav] = useState<{
+    href: string;
+    fromKey: string;
+  } | null>(null);
+
+  const pendingHref =
+    pendingNav &&
+    pendingNav.fromKey === currentRouteKey &&
+    pendingNav.href !== currentRouteKey
+      ? pendingNav.href
+      : null;
 
   const tabs: MobileBottomTab[] = useMemo(() => {
     if (role === 'APPLICANT') {
@@ -216,43 +228,63 @@ function MobileBottomNav({
   ]);
 
   return (
-    <nav
-      aria-label="Mobile Bottom Navigation"
-      className="no-print pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden"
-    >
-      <div className="grid grid-cols-4 gap-1 px-1.5 py-1">
-        {tabs.map((tab) => {
-          const active = tab.isActive(pathname, tabParam);
-          return (
-            <Link
-              key={tab.id}
-              href={tab.href}
-              prefetch={false}
-              className={`relative flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-center transition-colors ${
-                active
-                  ? 'bg-[#0F2744]/8 text-[#0F2744]'
-                  : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <div className="relative">
-                <NavIcon
-                  name={tab.icon}
-                  className={`h-5 w-5 ${active ? 'text-[#0F2744]' : 'text-slate-500'}`}
-                />
-                {typeof tab.badge === 'number' && tab.badge > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 py-0.2 text-[9px] font-bold text-[#0F2744]">
-                    {tab.badge > 99 ? '99+' : tab.badge}
-                  </span>
-                )}
-              </div>
-              <span className="max-w-full truncate text-[11px] font-semibold leading-none">
-                {tab.label}
-              </span>
-            </Link>
-          );
-        })}
-      </div>
-    </nav>
+    <>
+      {pendingHref && (
+        <div
+          aria-hidden="true"
+          className="no-print fixed inset-x-0 top-0 z-[80] h-0.5 overflow-hidden bg-slate-200/70 md:hidden"
+        >
+          <div className="h-full w-2/3 animate-pulse bg-gradient-to-r from-[#0F2744] via-sky-500 to-[#0F2744]" />
+        </div>
+      )}
+
+      <nav
+        aria-label="Mobile Bottom Navigation"
+        className="no-print pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden"
+      >
+        <div className="grid grid-cols-4 gap-1 px-1.5 py-1">
+          {tabs.map((tab) => {
+            const routeActive = tab.isActive(pathname, tabParam);
+            const isNavigatingHere = pendingHref === tab.href;
+            const active = pendingHref ? isNavigatingHere : routeActive;
+            return (
+              <Link
+                key={tab.id}
+                href={tab.href}
+                prefetch={true}
+                onClick={() => {
+                  if (tab.href !== currentRouteKey) {
+                    setPendingNav({ href: tab.href, fromKey: currentRouteKey });
+                  }
+                }}
+                className={`relative flex min-h-[54px] touch-manipulation select-none flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-center transition-all active:scale-95 ${
+                  active
+                    ? 'bg-[#0F2744]/8 text-[#0F2744]'
+                    : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <div className="relative">
+                  <NavIcon
+                    name={tab.icon}
+                    className={`h-5 w-5 ${active ? 'text-[#0F2744]' : 'text-slate-500'} ${
+                      isNavigatingHere ? 'animate-pulse' : ''
+                    }`}
+                  />
+                  {typeof tab.badge === 'number' && tab.badge > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 py-0.2 text-[9px] font-bold text-[#0F2744]">
+                      {tab.badge > 99 ? '99+' : tab.badge}
+                    </span>
+                  )}
+                </div>
+                <span className="max-w-full truncate text-[11px] font-semibold leading-none">
+                  {tab.label}
+                </span>
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
+    </>
   );
 }
 

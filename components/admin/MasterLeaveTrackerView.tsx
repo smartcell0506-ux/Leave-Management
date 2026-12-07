@@ -1315,6 +1315,7 @@ export function MasterLeaveTrackerView() {
                         {journeyApp.attachment_name || 'Supporting Document'}
                       </span>
                       <AttachmentViewButton
+                        leaveId={journeyApp.id}
                         attachmentPath={journeyApp.attachment_path}
                         attachmentName={journeyApp.attachment_name}
                         compact

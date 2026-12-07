@@ -297,6 +297,7 @@ export function ApplicantLeaveModals({
                         {trackingApp.attachment_name || 'Supporting Document'}
                       </span>
                       <AttachmentViewButton
+                        leaveId={trackingApp.id}
                         attachmentPath={trackingApp.attachment_path}
                         attachmentName={trackingApp.attachment_name}
                         compact

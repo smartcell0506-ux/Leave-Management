@@ -22,34 +22,82 @@ interface LeavePassModalProps {
   onClose: () => void;
 }
 
-const COLOR_STYLE_PROPS = [
+const COLOR_STYLE_KEBAB_PROPS = [
   'color',
-  'backgroundColor',
-  'borderTopColor',
-  'borderRightColor',
-  'borderBottomColor',
-  'borderLeftColor',
-  'outlineColor',
-  'textDecorationColor',
-  'caretColor',
+  'background-color',
+  'border-top-color',
+  'border-right-color',
+  'border-bottom-color',
+  'border-left-color',
+  'outline-color',
+  'text-decoration-color',
+  'caret-color',
+  'column-rule-color',
+  'fill',
+  'stroke',
 ] as const;
+
+const SHADOW_OR_IMAGE_PROPS = [
+  'box-shadow',
+  'text-shadow',
+  'background-image',
+] as const;
+
+const UNSUPPORTED_COLOR_PATTERN =
+  /oklch|oklab|\blab\(|\blch\(|color-mix|\bcolor\(/i;
+
+const TAILWIND_SRGB_FALLBACK_CSS = `
+  :root, *, *::before, *::after {
+    --color-white: #ffffff !important;
+    --color-black: #000000 !important;
+    --color-slate-50: #f8fafc !important;
+    --color-slate-100: #f1f5f9 !important;
+    --color-slate-200: #e2e8f0 !important;
+    --color-slate-300: #cbd5e1 !important;
+    --color-slate-400: #94a3b8 !important;
+    --color-slate-500: #64748b !important;
+    --color-slate-600: #475569 !important;
+    --color-slate-700: #334155 !important;
+    --color-slate-800: #1e293b !important;
+    --color-slate-900: #0f172a !important;
+    --color-emerald-50: #ecfdf5 !important;
+    --color-emerald-200: #a7f3d0 !important;
+    --color-emerald-400: #34d399 !important;
+    --color-emerald-600: #059669 !important;
+    --color-emerald-700: #047857 !important;
+    --color-emerald-800: #065f46 !important;
+    --color-amber-50: #fffbeb !important;
+    --color-amber-400: #fbbf24 !important;
+    --color-amber-500: #f59e0b !important;
+    --color-amber-800: #92400e !important;
+    --color-red-50: #fef2f2 !important;
+    --color-red-400: #f87171 !important;
+    --color-red-800: #991b1b !important;
+    --tw-shadow-color: rgba(15, 23, 42, 0.08) !important;
+    --tw-ring-color: rgba(15, 23, 42, 0.1) !important;
+  }
+`;
 
 function resolveColorToRgba(
   probeCtx: CanvasRenderingContext2D,
   rawColor: string
 ): string | null {
+  const trimmed = rawColor.trim();
   if (
-    !rawColor ||
-    rawColor === 'transparent' ||
-    rawColor === 'none' ||
-    /^rgba?\(\s*\d+/i.test(rawColor)
+    !trimmed ||
+    trimmed === 'transparent' ||
+    trimmed === 'none' ||
+    trimmed === 'currentcolor' ||
+    trimmed === 'inherit' ||
+    /^rgba?\(\s*\d+/i.test(trimmed) ||
+    /^#[0-9a-f]{3,8}$/i.test(trimmed)
   ) {
     return null;
   }
 
   probeCtx.clearRect(0, 0, 1, 1);
   probeCtx.fillStyle = '#000000';
-  probeCtx.fillStyle = rawColor;
+  probeCtx.fillStyle = trimmed;
   probeCtx.fillRect(0, 0, 1, 1);
   const pixel = probeCtx.getImageData(0, 0, 1, 1).data;
   const alpha = Math.round((pixel[3] / 255) * 1000) / 1000;
@@ -57,6 +105,11 @@ function resolveColorToRgba(
 }
 
 async function capturePassCanvas(passElement: HTMLElement): Promise<HTMLCanvasElement> {
+  const probeCanvas = document.createElement('canvas');
+  probeCanvas.width = 1;
+  probeCanvas.height = 1;
+  const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+
   return html2canvas(passElement, {
     scale: 2,
     useCORS: true,
@@ -64,44 +117,45 @@ async function capturePassCanvas(passElement: HTMLElement): Promise<HTMLCanvasEl
     logging: false,
     windowWidth: 960,
     onclone: (clonedDoc, clonedElement) => {
-      const probeCanvas = clonedDoc.createElement('canvas');
-      probeCanvas.width = 1;
-      probeCanvas.height = 1;
-      const probeCtx = probeCanvas.getContext('2d');
+      if (clonedDoc.head) {
+        const srgbStyle = clonedDoc.createElement('style');
+        srgbStyle.textContent = TAILWIND_SRGB_FALLBACK_CSS;
+        clonedDoc.head.appendChild(srgbStyle);
+      }
+
       const win = clonedDoc.defaultView;
 
       // Ensure crisp fixed capture width on small mobile viewports
-      clonedElement.style.width = '760px';
-      clonedElement.style.maxWidth = '760px';
-      clonedElement.style.boxSizing = 'border-box';
-      clonedElement.style.backgroundColor = '#ffffff';
-      clonedElement.style.boxShadow = 'none';
+      clonedElement.style.setProperty('width', '760px', 'important');
+      clonedElement.style.setProperty('max-width', '760px', 'important');
+      clonedElement.style.setProperty('box-sizing', 'border-box', 'important');
+      clonedElement.style.setProperty('background-color', '#ffffff', 'important');
+      clonedElement.style.setProperty('box-shadow', 'none', 'important');
 
       if (!probeCtx || !win) return;
 
-      const nodes: HTMLElement[] = [
-        clonedDoc.documentElement,
-        clonedDoc.body,
-        clonedElement,
-        ...Array.from(clonedElement.querySelectorAll<HTMLElement>('*')),
-      ];
+      const allElements = Array.from(clonedDoc.querySelectorAll('*'));
+      for (const el of allElements) {
+        const styleTarget = (el as HTMLElement).style;
+        if (!styleTarget || typeof styleTarget.setProperty !== 'function') {
+          continue;
+        }
 
-      for (const node of nodes) {
-        const computed = win.getComputedStyle(node);
-        for (const prop of COLOR_STYLE_PROPS) {
-          const val = computed[prop];
-          if (val && /oklch|oklab|lab\(|lch\(|color-mix|color\(/i.test(val)) {
+        const computed = win.getComputedStyle(el);
+
+        for (const prop of COLOR_STYLE_KEBAB_PROPS) {
+          const val = computed.getPropertyValue(prop);
+          if (val && UNSUPPORTED_COLOR_PATTERN.test(val)) {
             const safeRgba = resolveColorToRgba(probeCtx, val);
-            if (safeRgba) {
-              node.style[prop] = safeRgba;
-            }
+            styleTarget.setProperty(prop, safeRgba ?? 'transparent', 'important');
           }
         }
-        if (
-          computed.boxShadow &&
-          /oklch|oklab|lab\(|lch\(|color-mix|color\(/i.test(computed.boxShadow)
-        ) {
-          node.style.boxShadow = 'none';
+
+        for (const prop of SHADOW_OR_IMAGE_PROPS) {
+          const val = computed.getPropertyValue(prop);
+          if (val && val !== 'none' && UNSUPPORTED_COLOR_PATTERN.test(val)) {
+            styleTarget.setProperty(prop, 'none', 'important');
+          }
         }
       }
     },

@@ -39,6 +39,7 @@ const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   APPROVE: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   RECOMMEND: 'border-sky-200 bg-sky-50 text-sky-700',
   NOT_RECOMMEND: 'border-amber-200 bg-amber-50 text-amber-800',
+  NOT_RECOMMENDED: 'border-amber-300 bg-amber-50 text-amber-800',
   REJECT: 'border-red-200 bg-red-50 text-red-700',
   AUTO_ESCALATE: 'border-purple-200 bg-purple-50 text-purple-700',
   AUTO_EXPIRE: 'border-orange-200 bg-orange-50 text-orange-800',
@@ -266,7 +267,18 @@ export function ActionHistoryView() {
       if (chargeFilter !== 'ALL' && row.log.actor_seat_id !== chargeFilter) {
         return false;
       }
-      if (actionFilter !== 'ALL' && row.log.action !== actionFilter) return false;
+      if (actionFilter !== 'ALL') {
+        if (actionFilter === 'NOT_RECOMMEND') {
+          if (
+            row.log.action !== 'NOT_RECOMMEND' &&
+            row.log.action !== 'NOT_RECOMMENDED'
+          ) {
+            return false;
+          }
+        } else if (row.log.action !== actionFilter) {
+          return false;
+        }
+      }
       if (!q) return true;
       const name = row.applicant?.full_name.toLowerCase() ?? '';
       const pno = (row.applicant?.pno_number ?? '').toLowerCase();
@@ -483,7 +495,11 @@ export function ActionHistoryView() {
                           'border-indigo-200 bg-indigo-50 text-indigo-700'
                         }`}
                       >
-                        {log.action}
+                        {log.action === 'NOT_RECOMMEND' || log.action === 'NOT_RECOMMENDED'
+                          ? language === 'hi'
+                            ? 'असंस्तुत (Not Recommended)'
+                            : 'Not Recommended'
+                          : log.action}
                       </span>
                       {heldSeats.length > 1 && actorSeat && (
                         <p className="mt-1 text-[11px] font-medium text-indigo-700">

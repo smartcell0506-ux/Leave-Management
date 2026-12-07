@@ -31,6 +31,7 @@ export const STATUS_BADGE_STYLES: Record<ApplicationStatus, string> = {
 export const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   RECOMMEND: 'border-sky-200 bg-sky-50 text-sky-700',
   NOT_RECOMMEND: 'border-amber-200 bg-amber-50 text-amber-800',
+  NOT_RECOMMENDED: 'border-amber-300 bg-amber-50 text-amber-800',
   APPROVE: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   REJECT: 'border-red-200 bg-red-50 text-red-700',
   AUTO_ESCALATE: 'border-purple-200 bg-purple-50 text-purple-700',
@@ -478,8 +479,12 @@ export function buildLiveProgressSteps(params: {
           : `With ${seat?.title_en ?? 'Authority'}`;
     } else if (matchingLog) {
       status = 'completed';
-      if (matchingLog.action === 'NOT_RECOMMEND') {
-        badgeText = language === 'hi' ? 'असंस्तुत / अग्रेषित' : 'Not Rec.';
+      if (
+        matchingLog.action === 'NOT_RECOMMEND' ||
+        matchingLog.action === 'NOT_RECOMMENDED'
+      ) {
+        badgeText =
+          language === 'hi' ? 'असंस्तुत (Not Recommended)' : 'Not Recommended';
       } else if (matchingLog.action === 'RECOMMEND') {
         badgeText = `${matchingLog.days_recommended ?? app.current_recommended_days}d Rec.`;
       } else if (matchingLog.action === 'APPROVE') {

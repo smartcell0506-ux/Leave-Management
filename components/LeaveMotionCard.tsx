@@ -2,6 +2,7 @@
 
 import React from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Clock,
@@ -232,7 +233,9 @@ export function LeaveMotionCard({
             const isApproved = matchingLog?.action === 'APPROVE';
             const isRejected = matchingLog?.action === 'REJECT';
             const isRec = matchingLog?.action === 'RECOMMEND';
-            const isNotRec = matchingLog?.action === 'NOT_RECOMMEND';
+            const isNotRec =
+              matchingLog?.action === 'NOT_RECOMMEND' ||
+              matchingLog?.action === 'NOT_RECOMMENDED';
             const isSkipped =
               !matchingLog && !isCurrent && step.stage < application.current_stage;
 
@@ -254,7 +257,10 @@ export function LeaveMotionCard({
               statusTag = `[Recommended ${matchingLog.days_recommended ?? application.current_recommended_days}d]`;
             } else if (isNotRec) {
               pillStyle = 'border-amber-300 bg-amber-50 text-amber-800';
-              statusTag = `[Not Rec ${matchingLog.days_recommended ?? application.current_recommended_days}d]`;
+              statusTag =
+                language === 'hi'
+                  ? `[असंस्तुत ${matchingLog.days_recommended ?? application.current_recommended_days}d]`
+                  : `[Not Recommended ${matchingLog.days_recommended ?? application.current_recommended_days}d]`;
             } else if (isSkipped) {
               pillStyle = 'border-purple-200 bg-purple-50 text-purple-700';
               statusTag = '[Skipped/Esc]';
@@ -271,6 +277,7 @@ export function LeaveMotionCard({
                   className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-semibold ${pillStyle}`}
                 >
                   {isApproved && <CheckCircle2 className="h-3 w-3" />}
+                  {isNotRec && <AlertTriangle className="h-3 w-3" />}
                   {isRejected && <XCircle className="h-3 w-3" />}
                   <span>{shortLabel}</span>
                   {statusTag && <span className="font-medium">{statusTag}</span>}

@@ -151,6 +151,7 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
             'APPROVE',
             'RECOMMEND',
             'NOT_RECOMMEND',
+            'NOT_RECOMMENDED',
             'REJECT',
             'AUTO_ESCALATE',
           ])

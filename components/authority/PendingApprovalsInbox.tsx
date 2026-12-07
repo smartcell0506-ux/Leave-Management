@@ -15,7 +15,7 @@ import {
   Search,
   ShieldAlert,
   Square,
-  ThumbsDown,
+  ThumbsUp,
   Users,
   XCircle,
 } from 'lucide-react';
@@ -115,6 +115,7 @@ const PAST_STATUS_BADGE: Record<string, string> = {
 const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   RECOMMEND: 'border-sky-200 bg-sky-50 text-sky-700',
   NOT_RECOMMEND: 'border-amber-200 bg-amber-50 text-amber-800',
+  NOT_RECOMMENDED: 'border-amber-300 bg-amber-50 text-amber-800',
   APPROVE: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   REJECT: 'border-red-200 bg-red-50 text-red-700',
   AUTO_ESCALATE: 'border-purple-200 bg-purple-50 text-purple-700',
@@ -471,7 +472,7 @@ export function PendingApprovalsInbox() {
   const [remarks, setRemarks] = useState<string>('');
   const [remarksError, setRemarksError] = useState<string | null>(null);
   const [actingAction, setActingAction] = useState<
-    'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMEND' | 'REJECT' | null
+    'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMEND' | 'NOT_RECOMMENDED' | 'REJECT' | null
   >(null);
 
   const [pastHistoryState, setPastHistoryState] = useState<{
@@ -741,14 +742,24 @@ export function PendingApprovalsInbox() {
       (authorityLimitInfo.hasRule &&
         parsedDays <= authorityLimitInfo.maxApprovalDays));
 
+  const hasNextLevel =
+    Boolean(reviewApp && activeReviewSeat) &&
+    (activeReviewSeat?.authority_level ?? 4) < 4 &&
+    Boolean(nextForwardingSeat);
+
   const canForward =
     Boolean(reviewApp && activeReviewSeat) &&
     reviewApp?.applicant_id !== profile?.id &&
-    (activeReviewSeat?.authority_level ?? 4) < 4 &&
+    hasNextLevel &&
+    !daysBoundaryError;
+
+  const canReject =
+    Boolean(reviewApp) &&
+    reviewApp?.applicant_id !== profile?.id &&
     !daysBoundaryError;
 
   async function executeAction(
-    action: 'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMEND' | 'REJECT'
+    action: 'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMEND' | 'NOT_RECOMMENDED' | 'REJECT'
   ) {
     if (!reviewApp) return;
     if (reviewApp.applicant_id === profile?.id) {
@@ -768,7 +779,12 @@ export function PendingApprovalsInbox() {
     }
 
     const trimmedRemarks = remarks.trim();
-    if ((action === 'NOT_RECOMMEND' || action === 'REJECT') && !trimmedRemarks) {
+    if (
+      (action === 'NOT_RECOMMEND' ||
+        action === 'NOT_RECOMMENDED' ||
+        action === 'REJECT') &&
+      !trimmedRemarks
+    ) {
       setRemarksError(
         language === 'hi'
           ? 'असंस्तुति या अस्वीकृति के लिए टिप्पणी अनिवार्य है।'
@@ -779,15 +795,19 @@ export function PendingApprovalsInbox() {
 
     setActingAction(action);
     try {
-      const supabase = createClient();
-      const { error } = await supabase.rpc('process_leave_action', {
-        p_application_id: reviewApp.id,
-        p_action: action,
-        p_days: parsedDays,
-        p_remarks: trimmedRemarks || null,
+      const response = await fetch(`/api/leaves/${reviewApp.id}/action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          days: parsedDays,
+          remarks: trimmedRemarks || null,
+        }),
       });
-
-      if (error) throw error;
+      const json = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        throw new Error(json.error || 'Action failed');
+      }
 
       const actionLabel =
         action === 'APPROVE'
@@ -1652,7 +1672,11 @@ export function PendingApprovalsInbox() {
                               ACTION_BADGE_STYLES[log.action]
                             }`}
                           >
-                            {log.action}
+                            {log.action === 'NOT_RECOMMEND' || log.action === 'NOT_RECOMMENDED'
+                              ? language === 'hi'
+                                ? 'असंस्तुत (Not Recommended)'
+                                : 'Not Recommended'
+                              : log.action}
                             {log.days_recommended ? ` · ${log.days_recommended}d` : ''}
                           </span>
                         </div>
@@ -1708,8 +1732,9 @@ export function PendingApprovalsInbox() {
               <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
                 <span>
-                  Limit exceeded (Max {authorityLimitInfo.maxApprovalDays} days). Please
-                  Recommend &amp; Forward to senior authority.
+                  {language === 'hi'
+                    ? `अधिकतम स्वीकृति सीमा (${authorityLimitInfo.maxApprovalDays} दिन) से अधिक। कृपया संस्तुति या असंस्तुति कर वरिष्ठ अधिकारी को अग्रेषित करें।`
+                    : `Limit exceeded (Max ${authorityLimitInfo.maxApprovalDays} days). Please Recommend or Not Recommend & Forward to senior authority.`}
                 </span>
               </div>
             )}
@@ -1729,71 +1754,69 @@ export function PendingApprovalsInbox() {
               </div>
             )}
 
-            {/* Action Buttons */}
-            <div className="grid gap-2.5 border-t border-slate-100 pt-4 sm:grid-cols-2">
-              <button
-                type="button"
-                disabled={!canApprove || Boolean(actingAction)}
-                title={
-                  exceedsOfficerLimit
-                    ? `Limit exceeded (Max ${authorityLimitInfo.maxApprovalDays} days). Please Recommend & Forward to senior authority.`
-                    : undefined
-                }
-                onClick={() => executeAction('APPROVE')}
-                className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 sm:w-auto"
-              >
-                {actingAction === 'APPROVE' ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="h-4 w-4" />
-                )}
-                <span>APPROVE (स्वीकृत करें)</span>
-              </button>
+            {/* Rule-Based Color-Coded Action Buttons */}
+            <div className="flex flex-col gap-2.5 border-t border-slate-100 pt-4 sm:flex-row sm:flex-wrap">
+              {canApprove && (
+                <button
+                  type="button"
+                  disabled={Boolean(actingAction)}
+                  onClick={() => executeAction('APPROVE')}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:flex-1"
+                >
+                  {actingAction === 'APPROVE' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4" />
+                  )}
+                  <span>Approve (स्वीकृत करें)</span>
+                </button>
+              )}
 
-              {(activeReviewSeat?.authority_level ?? 4) < 4 && (
+              {hasNextLevel && (
                 <button
                   type="button"
                   disabled={!canForward || Boolean(actingAction)}
                   onClick={() => executeAction('RECOMMEND')}
-                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#16365C] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:flex-1"
                 >
                   {actingAction === 'RECOMMEND' ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
-                    <ArrowRight className="h-4 w-4" />
+                    <ThumbsUp className="h-4 w-4" />
                   )}
-                  <span>RECOMMEND &amp; FORWARD (संस्तुति कर अग्रेषित करें)</span>
+                  <span>Recommend (संस्तुति / अग्रसारित)</span>
                 </button>
               )}
 
-              {(activeReviewSeat?.authority_level ?? 4) < 4 && (
+              {hasNextLevel && (
                 <button
                   type="button"
                   disabled={!canForward || Boolean(actingAction)}
-                  onClick={() => executeAction('NOT_RECOMMEND')}
-                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+                  onClick={() => executeAction('NOT_RECOMMENDED')}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:flex-1"
                 >
-                  {actingAction === 'NOT_RECOMMEND' ? (
+                  {actingAction === 'NOT_RECOMMENDED' ||
+                  actingAction === 'NOT_RECOMMEND' ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
-                    <ThumbsDown className="h-4 w-4" />
+                    <AlertTriangle className="h-4 w-4" />
                   )}
-                  <span>NOT RECOMMEND &amp; FORWARD (असंस्तुति कर अग्रेषित करें)</span>
+                  <span>Not Recommend (असंस्तुत / अग्रसारित)</span>
                 </button>
               )}
 
               <button
                 type="button"
-                disabled={Boolean(daysBoundaryError) || Boolean(actingAction)}
+                disabled={!canReject || Boolean(actingAction)}
                 onClick={() => executeAction('REJECT')}
-                className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-red-600 px-4 py-2.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:flex-1"
               >
                 {actingAction === 'REJECT' ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
                   <XCircle className="h-4 w-4" />
                 )}
-                <span>REJECT (अस्वीकृत करें)</span>
+                <span>Reject (अस्वीकृत करें)</span>
               </button>
             </div>
           </div>

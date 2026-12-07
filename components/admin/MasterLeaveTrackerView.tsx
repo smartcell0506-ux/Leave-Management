@@ -96,6 +96,7 @@ const STATUS_BADGE_STYLES: Record<ApplicationStatus, string> = {
 const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   RECOMMEND: 'border-sky-200 bg-sky-50 text-sky-700',
   NOT_RECOMMEND: 'border-amber-200 bg-amber-50 text-amber-800',
+  NOT_RECOMMENDED: 'border-amber-300 bg-amber-50 text-amber-800',
   APPROVE: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   REJECT: 'border-red-200 bg-red-50 text-red-700',
   AUTO_ESCALATE: 'border-purple-200 bg-purple-50 text-purple-700',
@@ -1365,7 +1366,12 @@ export function MasterLeaveTrackerView() {
                                       ACTION_BADGE_STYLES[log.action]
                                     }`}
                                   >
-                                    {log.action}
+                                    {log.action === 'NOT_RECOMMEND' ||
+                                    log.action === 'NOT_RECOMMENDED'
+                                      ? language === 'hi'
+                                        ? 'असंस्तुत / Not Recommended'
+                                        : 'Not Recommended'
+                                      : log.action}
                                   </span>
                                   <span className="font-semibold text-slate-900">
                                     {log.actor_name}

@@ -256,7 +256,11 @@ export function ApprovalLogsTimeline({
                     ACTION_BADGE_STYLES[log.action]
                   }`}
                 >
-                  {log.action}
+                  {log.action === 'NOT_RECOMMEND' || log.action === 'NOT_RECOMMENDED'
+                    ? language === 'hi'
+                      ? 'असंस्तुत (Not Recommended)'
+                      : 'Not Recommended'
+                    : log.action}
                 </span>
               </div>
             </div>

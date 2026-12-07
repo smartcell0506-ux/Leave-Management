@@ -19,6 +19,7 @@ export type ApplicationStatus =
 export type ApprovalAction =
   | 'RECOMMEND'
   | 'NOT_RECOMMEND'
+  | 'NOT_RECOMMENDED'
   | 'APPROVE'
   | 'REJECT'
   | 'AUTO_ESCALATE'

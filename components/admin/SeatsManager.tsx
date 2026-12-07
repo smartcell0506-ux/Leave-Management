@@ -92,7 +92,7 @@ async function fetchSeatsAndOfficers(): Promise<{
         `
         id, pno_number, full_name, mobile, cug_number, role, seat_id, is_active,
         rank:ranks (id, name_en, name_hi, code),
-        unit:units (id, name_en, name_hi)
+        unit:units!profiles_unit_id_fkey (id, name_en, name_hi)
       `
       )
       .eq('is_active', true)
@@ -106,7 +106,7 @@ async function fetchSeatsAndOfficers(): Promise<{
             `
             id, pno_number, full_name, mobile, cug_number, role, seat_id, is_active,
             rank:ranks (id, name_en, name_hi, code),
-            unit:units (id, name_en, name_hi)
+            unit:units!profiles_unit_id_fkey (id, name_en, name_hi)
           `
           )
           .in('id', linkedIds)

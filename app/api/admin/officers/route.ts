@@ -127,7 +127,7 @@ export async function GET(request: Request) {
     const selectCols = `
       id, pno_number, full_name, mobile, cug_number, role, seat_id, is_active,
       rank:ranks (id, name_en, name_hi, code, is_gazetted),
-      unit:units (id, name_en, name_hi)
+      unit:units!profiles_unit_id_fkey (id, name_en, name_hi)
     `;
 
     let rows: RawOfficerProfileRow[] = [];

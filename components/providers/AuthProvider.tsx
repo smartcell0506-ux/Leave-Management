@@ -103,7 +103,7 @@ export function AuthProvider({
         created_at,
         updated_at,
         rank:ranks (id, name_en, name_hi, code),
-        unit:units (id, name_en, name_hi, unit_type),
+        unit:units!profiles_unit_id_fkey (id, name_en, name_hi, unit_type),
         seat:seats (id, seat_code, title_en, title_hi, authority_level)
       `
         )

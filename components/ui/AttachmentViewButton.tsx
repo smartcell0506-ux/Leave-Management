@@ -58,7 +58,10 @@ export function AttachmentViewButton({
         throw error ?? new Error('Unable to generate attachment link.');
       }
 
-      window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+      setPreviewState({
+        previewUrl: data.signedUrl,
+        downloadUrl: data.signedUrl,
+      });
     } catch (err) {
       toast.error(
         language === 'hi'

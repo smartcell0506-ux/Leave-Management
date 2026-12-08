@@ -213,6 +213,10 @@ export async function POST(request: Request) {
         .eq('id', seat.id);
 
       if (updateSeatError) {
+        if (!existedInAuth) {
+          await adminClient.from('profiles').delete().eq('id', authUserId);
+          await adminClient.auth.admin.deleteUser(authUserId);
+        }
         failed.push({
           seat_code: seat.seat_code,
           error: updateSeatError.message,

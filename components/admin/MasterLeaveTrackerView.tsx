@@ -178,13 +178,13 @@ async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
     .map((a) => a.id);
 
   const profileChunks: string[][] = [];
-  for (let i = 0; i < applicantIds.length; i += 400) {
-    profileChunks.push(applicantIds.slice(i, i + 400));
+  for (let i = 0; i < applicantIds.length; i += 150) {
+    profileChunks.push(applicantIds.slice(i, i + 150));
   }
 
   const reminderLogChunks: string[][] = [];
-  for (let i = 0; i < pendingAppIds.length; i += 400) {
-    reminderLogChunks.push(pendingAppIds.slice(i, i + 400));
+  for (let i = 0; i < pendingAppIds.length; i += 150) {
+    reminderLogChunks.push(pendingAppIds.slice(i, i + 150));
   }
 
   const [profileChunkResults, logChunkResults] = await Promise.all([
@@ -544,7 +544,6 @@ export function MasterLeaveTrackerView() {
     ].join('\n');
 
     const whatsappUrl = `https://wa.me/91${phone10}?text=${encodeURIComponent(message)}`;
-    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
 
     setRemindingAppId(app.id);
     try {
@@ -566,6 +565,8 @@ export function MasterLeaveTrackerView() {
         .single();
 
       if (logError) throw logError;
+
+      window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
 
       if (insertedLog) {
         const savedLog = insertedLog as ApprovalLog;
@@ -1090,13 +1091,15 @@ export function MasterLeaveTrackerView() {
                       }`}
                     >
                       {/* Applicant */}
-                      <td className="px-4 py-3.5">
+                      <td className="sticky left-0 z-10 bg-white px-4 py-3.5 md:static md:bg-transparent">
                         <p className="text-sm font-semibold text-slate-900">
                           {applicant?.full_name || 'Unknown Personnel'}
                         </p>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
-                            PNO: {applicant?.pno_number || '—'}
+                            {applicant
+                              ? `PNO: ${applicant.pno_number || 'Gazetted'}`
+                              : '—'}
                           </span>
                           {rank && (
                             <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700">

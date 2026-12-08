@@ -159,11 +159,12 @@ async function fetchApplicantFormContext(
   if (routing) {
     const firstTarget = findFirstRoutingSeat(routing, seatOrHeldIds);
     if (firstTarget) {
-      const { data: seatData } = await supabase
+      const { data: seatData, error: firstSeatErr } = await supabase
         .from('seats')
         .select('id, seat_code, title_en, title_hi, authority_level')
         .eq('id', firstTarget.seatId)
         .maybeSingle();
+      if (firstSeatErr) throw firstSeatErr;
       firstSeat = (seatData ?? null) as SeatTitle | null;
     }
   }
@@ -197,6 +198,7 @@ export function ApplyLeaveForm() {
   const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [selectedLeaveType, setSelectedLeaveType] = useState<LeaveType | ''>('');
   const [startDate, setStartDate] = useState<string>(() => getTomorrowIstYmd());
@@ -245,6 +247,7 @@ export function ApplyLeaveForm() {
     )
       .then((res) => {
         if (cancelled) return;
+        setLoadError(null);
         setRules(res.rules);
         setRouting(res.routing);
         setFirstSeat(res.firstSeat);
@@ -261,11 +264,13 @@ export function ApplyLeaveForm() {
       })
       .catch((err) => {
         if (!cancelled) {
+          const msg = err instanceof Error ? err.message : 'Unable to load leave configuration.';
+          setLoadError(msg);
           toast.error(
             languageRef.current === 'hi'
               ? 'डेटा लोड करने में त्रुटि'
               : 'Failed to load leave rules',
-            err instanceof Error ? err.message : undefined
+            msg
           );
         }
       })
@@ -723,6 +728,26 @@ export function ApplyLeaveForm() {
             <div className="h-11 animate-pulse rounded-xl bg-slate-100" />
           </div>
           <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
+        </div>
+      ) : loadError ? (
+        <div
+          role="alert"
+          className="rounded-2xl border border-red-200 bg-white p-6 text-center shadow-2xs"
+        >
+          <AlertTriangle className="mx-auto h-7 w-7 text-red-600" />
+          <p className="mt-2 text-sm font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'अवकाश नियम लोड करने में त्रुटि'
+              : 'Unable to Load Leave Rules'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C]"
+          >
+            <span>{language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}</span>
+          </button>
         </div>
       ) : (
         <>

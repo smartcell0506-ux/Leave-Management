@@ -18,6 +18,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
@@ -99,33 +100,35 @@ async function fetchTransferAndDiscrepancyData(): Promise<{
 }> {
   const supabase = createClient();
 
-  const [transfersRes, reportsRes, ticketsRes, ranksRes, unitsRes] =
+  const [transfers, reports, passwordTickets, ranksRes, unitsRes] =
     await Promise.all([
-      supabase
-        .from('unit_transfer_requests')
-        .select('*')
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('force_discrepancy_reports')
-        .select('*')
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('password_reset_requests')
-        .select('*')
-        .order('created_at', { ascending: false }),
+      fetchAllRange<UnitTransferRequest>((from, to) =>
+        supabase
+          .from('unit_transfer_requests')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .range(from, to)
+      ),
+      fetchAllRange<ForceDiscrepancyReport>((from, to) =>
+        supabase
+          .from('force_discrepancy_reports')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .range(from, to)
+      ),
+      fetchAllRange<PasswordResetRequest>((from, to) =>
+        supabase
+          .from('password_reset_requests')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .range(from, to)
+      ),
       supabase.from('ranks').select('id, name_en, name_hi, code'),
-      supabase.from('units').select('id, name_en, name_hi, unit_type'),
+      supabase.from('units').select('id, name_en, name_hi, unit_type').range(0, 999),
     ]);
 
-  if (transfersRes.error) throw transfersRes.error;
-  if (reportsRes.error) throw reportsRes.error;
-  if (ticketsRes.error) throw ticketsRes.error;
   if (ranksRes.error) throw ranksRes.error;
   if (unitsRes.error) throw unitsRes.error;
-
-  const transfers = (transfersRes.data ?? []) as UnitTransferRequest[];
-  const reports = (reportsRes.data ?? []) as ForceDiscrepancyReport[];
-  const passwordTickets = (ticketsRes.data ?? []) as PasswordResetRequest[];
 
   const ranksById: Record<string, RankSnippet> = {};
   ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
@@ -149,15 +152,17 @@ async function fetchTransferAndDiscrepancyData(): Promise<{
 
   const profilesById: Record<string, PersonSnippet> = {};
   if (profileIds.length > 0) {
-    const { data: profilesData, error: profilesError } = await supabase
-      .from('profiles')
-      .select('id, pno_number, full_name, rank_id, seat_id')
-      .in('id', profileIds);
+    for (let i = 0; i < profileIds.length; i += 150) {
+      const { data: profilesData, error: profilesError } = await supabase
+        .from('profiles')
+        .select('id, pno_number, full_name, rank_id, seat_id')
+        .in('id', profileIds.slice(i, i + 150));
 
-    if (profilesError) throw profilesError;
-    ((profilesData ?? []) as PersonSnippet[]).forEach((p) => {
-      profilesById[p.id] = p;
-    });
+      if (profilesError) throw profilesError;
+      ((profilesData ?? []) as PersonSnippet[]).forEach((p) => {
+        profilesById[p.id] = p;
+      });
+    }
   }
 
   return {

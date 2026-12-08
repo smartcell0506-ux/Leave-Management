@@ -67,10 +67,20 @@ export function useApplicantLeaveSync(params: {
     errorHiRef.current = loadErrorTitleHi;
   }, [loadErrorTitleEn, loadErrorTitleHi]);
 
+  const pendingSyncRef = useRef<SyncSource | null>(null);
+  const syncNowRef = useRef<(source: SyncSource) => Promise<void>>(
+    async () => undefined
+  );
+
   const syncNow = useCallback(
     async (source: SyncSource) => {
       if (!profileId) return;
-      if (inFlightRef.current && source !== 'manual') return;
+      if (inFlightRef.current) {
+        if (source === 'manual' || !pendingSyncRef.current) {
+          pendingSyncRef.current = source;
+        }
+        return;
+      }
 
       inFlightRef.current = true;
       if (source === 'manual') {
@@ -91,13 +101,13 @@ export function useApplicantLeaveSync(params: {
           toast.success(
             languageRef.current === 'hi'
               ? 'स्टेटस अपडेट हो गया'
-              : 'Status updated / स्टेटस अपडेट हो गया'
+              : 'Status updated'
           );
         } else if (source === 'realtime') {
           toast.info(
             languageRef.current === 'hi'
-              ? 'आपके अवकाश स्टेटस में नया अपडेट आया है (Leave status updated)'
-              : 'आपके अवकाश स्टेटस में नया अपडेट आया है (Leave status updated)'
+              ? 'आपके अवकाश स्टेटस में नया अपडेट आया है'
+              : 'Leave status updated'
           );
         }
       } catch (err) {
@@ -113,10 +123,19 @@ export function useApplicantLeaveSync(params: {
         if (source === 'manual') {
           setIsRefreshing(false);
         }
+        const queued = pendingSyncRef.current;
+        if (queued) {
+          pendingSyncRef.current = null;
+          void syncNowRef.current(queued);
+        }
       }
     },
     [profileId, profileRankId, toast]
   );
+
+  useEffect(() => {
+    syncNowRef.current = syncNow;
+  }, [syncNow]);
 
   useEffect(() => {
     if (!profileId) return;
@@ -143,7 +162,14 @@ export function useApplicantLeaveSync(params: {
       })
       .finally(() => {
         inFlightRef.current = false;
-        if (isMounted) setIsLoading(false);
+        if (isMounted) {
+          setIsLoading(false);
+          const queued = pendingSyncRef.current;
+          if (queued) {
+            pendingSyncRef.current = null;
+            void syncNow(queued);
+          }
+        }
       });
 
     // Subscribe to Supabase Realtime postgres_changes on leave_applications for this user
@@ -173,7 +199,11 @@ export function useApplicantLeaveSync(params: {
           }
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && isMounted) {
+          void syncNow('focus');
+        }
+      });
 
     function handleResumeSync() {
       if (!isMounted) return;

@@ -29,8 +29,10 @@ export function AdminAuditLogsView() {
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [entityFilter, setEntityFilter] = useState('ALL');
+  const [logLimit, setLogLimit] = useState(200);
+  const [hasMoreLogs, setHasMoreLogs] = useState(false);
 
-  const loadLogs = useCallback(async () => {
+  const loadLogs = useCallback(async (limitCount: number = logLimit) => {
     setIsLoading(true);
     try {
       const supabase = createClient();
@@ -38,9 +40,11 @@ export function AdminAuditLogsView() {
         .from('admin_audit_logs')
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(500);
+        .limit(limitCount + 1);
       if (error) throw error;
-      setLogs((data ?? []) as AdminAuditLog[]);
+      const rows = (data ?? []) as AdminAuditLog[];
+      setHasMoreLogs(rows.length > limitCount);
+      setLogs(rows.slice(0, limitCount));
     } catch (err) {
       toast.error(
         'Failed to load audit logs',
@@ -49,7 +53,7 @@ export function AdminAuditLogsView() {
     } finally {
       setIsLoading(false);
     }
-  }, [toast]);
+  }, [logLimit, toast]);
 
   useEffect(() => {
     if (!profile || profile.role !== 'SUPER_ADMIN') return;
@@ -62,12 +66,14 @@ export function AdminAuditLogsView() {
           .from('admin_audit_logs')
           .select('*')
           .order('created_at', { ascending: false })
-          .limit(500);
+          .limit(logLimit + 1);
         if (cancelled) return;
         if (error) {
           toast.error('Failed to load audit logs', error.message);
         } else {
-          setLogs((data ?? []) as AdminAuditLog[]);
+          const rows = (data ?? []) as AdminAuditLog[];
+          setHasMoreLogs(rows.length > logLimit);
+          setLogs(rows.slice(0, logLimit));
         }
       } finally {
         if (!cancelled) setIsLoading(false);
@@ -77,7 +83,7 @@ export function AdminAuditLogsView() {
     return () => {
       cancelled = true;
     };
-  }, [profile, toast]);
+  }, [profile, logLimit, toast]);
 
   const entityTypes = useMemo(
     () => Array.from(new Set(logs.map((l) => l.entity_type))).sort(),
@@ -163,7 +169,7 @@ export function AdminAuditLogsView() {
           <button
             type="button"
             disabled={isLoading}
-            onClick={loadLogs}
+            onClick={() => void loadLogs()}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -214,9 +220,36 @@ export function AdminAuditLogsView() {
             : 'No audit log entries match the current filter.'}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+        <div className="space-y-3 pb-24 md:pb-8">
+          {/* Mobile Cards */}
+          <div className="space-y-2.5 md:hidden">
+            {filteredLogs.map((log) => (
+              <div
+                key={log.id}
+                className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs space-y-1.5 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="rounded border border-[#0F2744]/20 bg-[#0F2744]/5 px-2 py-0.5 font-mono text-[10px] font-bold text-[#0F2744]">
+                    {log.action_type}
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    {formatTimestampIst(log.created_at, language)}
+                  </span>
+                </div>
+                <p className="font-semibold text-slate-900">
+                  {log.target_label || log.entity_type}
+                </p>
+                <p className="text-slate-600">{log.details || '—'}</p>
+                <p className="text-[11px] text-slate-500">
+                  {language === 'hi' ? 'कर्ता:' : 'By:'} {log.actor_name}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs md:block">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
               <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="px-4 py-3.5">
@@ -262,8 +295,22 @@ export function AdminAuditLogsView() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+              </table>
+            </div>
           </div>
+
+          {hasMoreLogs && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => setLogLimit((prev) => prev + 200)}
+                disabled={isLoading}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              >
+                {language === 'hi' ? 'और लॉग लोड करें (+200)' : 'Load More Logs (+200)'}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

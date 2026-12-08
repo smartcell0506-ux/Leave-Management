@@ -45,10 +45,17 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = (await request.json()) as {
+    const body = (await request.json().catch(() => null)) as {
       user_id?: string;
       new_password?: string;
-    };
+    } | null;
+
+    if (!body) {
+      return NextResponse.json(
+        { error: 'Invalid JSON request body.' },
+        { status: 400 }
+      );
+    }
 
     const targetUserId = (body.user_id ?? '').trim();
     const newPassword = body.new_password ?? '';

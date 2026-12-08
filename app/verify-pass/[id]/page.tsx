@@ -212,7 +212,9 @@ export default async function VerifyPassPage({
                   Departure Eligible
                 </p>
                 <p className="mt-0.5 text-xs font-semibold text-emerald-700">
-                  After {formatShortDate(depDayYmd, 'en')}, 12:00 PM IST
+                  {pass.departure_eligible_at
+                    ? `After ${formatTimestampIst(pass.departure_eligible_at, 'en')}`
+                    : `After ${formatShortDate(depDayYmd, 'en')}, 12:00 PM IST`}
                 </p>
               </div>
 

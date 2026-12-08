@@ -177,13 +177,16 @@ export function UnitLeaveCalendar({ entries }: UnitLeaveCalendarProps) {
 
                 {dayItems.length > 0 && (
                   <span
-                    className={`w-full truncate rounded px-1.5 py-0.5 text-center text-[10px] font-bold ${
+                    className={`w-full truncate rounded px-1 py-0.5 text-center text-[10px] font-bold ${
                       hasOverstay
                         ? 'bg-rose-100 text-rose-800'
                         : 'bg-sky-100 text-sky-800'
                     }`}
                   >
-                    {dayItems.length} {language === 'hi' ? 'अवकाश' : 'away'}
+                    <span className="sm:hidden">{dayItems.length}</span>
+                    <span className="hidden sm:inline">
+                      {dayItems.length} {language === 'hi' ? 'अवकाश' : 'away'}
+                    </span>
                   </span>
                 )}
               </button>

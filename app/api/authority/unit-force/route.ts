@@ -3,6 +3,9 @@ import { createClient as createSupabaseAdmin } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
 import type { DiscrepancyIssueType } from '@/types/database';
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function makeAdminClient(supabaseUrl: string, serviceRoleKey: string) {
   return createSupabaseAdmin(supabaseUrl, serviceRoleKey, {
     auth: {
@@ -23,28 +26,14 @@ async function resolveAuthorityUnitIds(
 ): Promise<string[]> {
   const unitIdSet = new Set<string>();
 
-  // Priority 1: Check routing_matrix where level_1_seat_id matches caller's assigned seat_id
-  if (caller.seat_id) {
-    const { data: primaryRoutingRows } = await adminClient
-      .from('routing_matrix')
-      .select('unit_id')
-      .eq('level_1_seat_id', caller.seat_id)
-      .limit(1);
-
-    const firstRow = Array.isArray(primaryRoutingRows)
-      ? (primaryRoutingRows[0] as { unit_id?: string | null } | undefined)
-      : undefined;
-    if (firstRow?.unit_id) {
-      unitIdSet.add(firstRow.unit_id);
-    }
-  }
-
-  // Also check any Level 1 seats held directly or as acting user
+  // Check Level 1 seats held directly or via acting charge (strictly authority_level = 1)
   const seatOrParts = [
     caller.seat_id ? `id.eq.${caller.seat_id}` : null,
     `user_id.eq.${caller.id}`,
     `acting_user_id.eq.${caller.id}`,
   ].filter(Boolean);
+
+  let holdsLevel1Seat = false;
 
   if (seatOrParts.length > 0) {
     const { data: heldSeats } = await adminClient
@@ -58,6 +47,7 @@ async function resolveAuthorityUnitIds(
     );
 
     if (heldSeatIds.length > 0) {
+      holdsLevel1Seat = true;
       const { data: routingRows } = await adminClient
         .from('routing_matrix')
         .select('unit_id')
@@ -69,8 +59,8 @@ async function resolveAuthorityUnitIds(
     }
   }
 
-  // Priority 2 (Fallback): Immediately fall back to caller's profile unit_id
-  if (unitIdSet.size === 0 && caller.unit_id) {
+  // Fallback to caller's unit_id ONLY when caller actually holds a Level 1 seat
+  if (unitIdSet.size === 0 && holdsLevel1Seat && caller.unit_id) {
     unitIdSet.add(caller.unit_id);
   }
 
@@ -162,8 +152,6 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    const resolvedUnitIds = await resolveAuthorityUnitIds(adminClient, caller);
-
     let units: Array<{
       id: string;
       name_en: string;
@@ -171,28 +159,34 @@ export async function GET(request: Request) {
       unit_type: string;
     }> = [];
 
-    if (resolvedUnitIds.length > 0) {
-      const { data: unitsData, error: unitsError } = await adminClient
-        .from('units')
-        .select('id, name_en, name_hi, unit_type')
-        .in('id', resolvedUnitIds)
-        .order('name_en', { ascending: true });
-
-      if (unitsError) {
-        return NextResponse.json(
-          { error: unitsError.message },
-          { status: 400 }
-        );
-      }
-      units = (unitsData ?? []) as typeof units;
-    } else if (caller.role === 'SUPER_ADMIN') {
-      const { data: allUnitsData } = await adminClient
+    if (caller.role === 'SUPER_ADMIN') {
+      const { data: allUnitsData, error: allUnitsErr } = await adminClient
         .from('units')
         .select('id, name_en, name_hi, unit_type')
         .eq('is_active', true)
         .order('name_en', { ascending: true })
         .range(0, 999);
+      if (allUnitsErr) {
+        return NextResponse.json({ error: allUnitsErr.message }, { status: 400 });
+      }
       units = (allUnitsData ?? []) as typeof units;
+    } else {
+      const resolvedUnitIds = await resolveAuthorityUnitIds(adminClient, caller);
+      if (resolvedUnitIds.length > 0) {
+        const { data: unitsData, error: unitsError } = await adminClient
+          .from('units')
+          .select('id, name_en, name_hi, unit_type')
+          .in('id', resolvedUnitIds)
+          .order('name_en', { ascending: true });
+
+        if (unitsError) {
+          return NextResponse.json(
+            { error: unitsError.message },
+            { status: 400 }
+          );
+        }
+        units = (unitsData ?? []) as typeof units;
+      }
     }
 
     if (units.length === 0) {
@@ -208,6 +202,9 @@ export async function GET(request: Request) {
 
     const url = new URL(request.url);
     const requestedUnitId = url.searchParams.get('unitId')?.trim() || '';
+    if (requestedUnitId && !UUID_REGEX.test(requestedUnitId)) {
+      return NextResponse.json({ error: 'Invalid unitId.' }, { status: 400 });
+    }
     const allowedSet = new Set(units.map((u) => u.id));
     const preferredFromProfile =
       caller.unit_id && allowedSet.has(caller.unit_id) ? caller.unit_id : '';
@@ -373,7 +370,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    const body = (await request.json()) as ReportDiscrepancyBody;
+    const body = (await request.json().catch(() => null)) as ReportDiscrepancyBody | null;
+    if (!body) {
+      return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+    }
     const unitId = (body.unit_id ?? '').trim();
     const issueType = body.issue_type;
     const pnoOrName = (body.pno_or_name ?? '').trim();
@@ -381,6 +381,7 @@ export async function POST(request: Request) {
 
     if (
       !unitId ||
+      !UUID_REGEX.test(unitId) ||
       !issueType ||
       !VALID_ISSUE_TYPES.includes(issueType) ||
       !pnoOrName ||

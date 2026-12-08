@@ -10,10 +10,16 @@ export default async function AdminSectionLayout({
   const { profile } = await getServerAuthContext();
 
   if (profile?.is_active) {
+    const seats = [
+      ...(profile.held_seats ?? []),
+      ...(profile.seat ? [profile.seat] : []),
+    ];
     const isSspOrHeadClerk =
       profile.role === 'AUTHORITY' &&
-      (profile.seat?.authority_level === 4 ||
-        profile.seat?.seat_code?.toUpperCase() === 'HEAD_CLERK');
+      seats.some(
+        (s) =>
+          s.authority_level === 4 || s.seat_code?.toUpperCase() === 'HEAD_CLERK'
+      );
 
     if (profile.role !== 'SUPER_ADMIN' && !isSspOrHeadClerk) {
       redirect(ROLE_DEFAULT_ROUTES[profile.role]);

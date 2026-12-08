@@ -39,12 +39,7 @@ export async function resolveMunshiCoveredUnits(
     (u) => gdUnitIds.has(u.id) || (Boolean(u.gd_unit_id) && gdUnitIds.has(u.gd_unit_id as string))
   );
 
-  const coveredUnitIds =
-    coveredUnits.length > 0
-      ? coveredUnits.map((u) => u.id)
-      : profileUnitId
-        ? [profileUnitId]
-        : [];
+  const coveredUnitIds = coveredUnits.map((u) => u.id);
 
   return {
     allUnits,

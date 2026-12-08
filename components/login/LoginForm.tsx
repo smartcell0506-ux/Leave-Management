@@ -140,6 +140,56 @@ export function LoginForm() {
     try {
       const supabase = createClient();
 
+      // Primary path: single server-side login route (avoids exposing authEmail/authPhone)
+      try {
+        const loginRes = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            identifier: trimmedIdentifier,
+            password,
+          }),
+        });
+
+        const loginJson = (await loginRes.json().catch(() => ({}))) as {
+          redirectTo?: string;
+          code?: string;
+          error?: string;
+        };
+
+        if (loginRes.ok) {
+          window.location.replace(loginJson.redirectTo || '/');
+          return;
+        }
+
+        if (loginRes.status === 429) {
+          setErrorMessage(
+            loginJson.error ||
+              'Too many sign-in attempts. Please wait a minute and retry.'
+          );
+          setIsSubmitting(false);
+          return;
+        }
+
+        if (loginRes.status === 403) {
+          setErrorMessage(
+            language === 'hi'
+              ? 'आपका खाता निष्क्रिय है। कृपया एडमिन से संपर्क करें।'
+              : 'Your account is deactivated. Please contact Smart Cell Ayodhya.'
+          );
+          setIsSubmitting(false);
+          return;
+        }
+
+        if (loginJson.code !== 'SERVICE_ROLE_MISSING') {
+          setErrorMessage(t.login.invalidCredentials);
+          setIsSubmitting(false);
+          return;
+        }
+      } catch {
+        // Fall through to client Supabase auth fallback when /api/auth/login is unreachable
+      }
+
       if (trimmedIdentifier.includes('@')) {
         const { error: signInError } = await supabase.auth.signInWithPassword({
           email: trimmedIdentifier,
@@ -155,25 +205,6 @@ export function LoginForm() {
         let authEmail: string | null = null;
         let authPhone: string | null = null;
         let lookupServiceHealthy = false;
-
-        try {
-          const resolveRes = await fetch('/api/auth/resolve-login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ identifier: trimmedIdentifier }),
-          });
-          if (resolveRes.ok) {
-            lookupServiceHealthy = true;
-            const resolved = (await resolveRes.json()) as {
-              authEmail?: string | null;
-              authPhone?: string | null;
-            };
-            authEmail = resolved.authEmail ?? null;
-            authPhone = resolved.authPhone ?? null;
-          }
-        } catch {
-          // Fall through to RPC lookup
-        }
 
         if (!authEmail && !authPhone) {
           const { data: lookupRows, error: rpcError } = await supabase.rpc(
@@ -288,6 +319,16 @@ export function LoginForm() {
           .maybeSingle();
 
         const typed = profileRow as { role?: UserRole; is_active?: boolean } | null;
+        if (typed && !typed.is_active) {
+          await supabase.auth.signOut();
+          setErrorMessage(
+            language === 'hi'
+              ? 'आपका खाता निष्क्रिय है। कृपया एडमिन से संपर्क करें।'
+              : 'Your account is deactivated. Please contact Smart Cell Ayodhya.'
+          );
+          setIsSubmitting(false);
+          return;
+        }
         if (typed?.is_active && typed.role && ROLE_DEFAULT_ROUTES[typed.role]) {
           targetRoute = ROLE_DEFAULT_ROUTES[typed.role];
         }

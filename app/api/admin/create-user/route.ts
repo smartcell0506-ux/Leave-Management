@@ -60,7 +60,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = (await request.json()) as Partial<CreateUserBody>;
+    const body = (await request.json().catch(() => null)) as Partial<CreateUserBody> | null;
+    if (!body) {
+      return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+    }
     const email = (body.email ?? '').trim().toLowerCase();
     const password = body.password ?? '';
     const trimmedPno = (body.pno_number ?? '').trim().toUpperCase();
@@ -165,13 +168,6 @@ export async function POST(request: Request) {
     const newUserId = createdAuth.user.id;
     const seatIdToAssign = role === 'AUTHORITY' && body.seat_id ? body.seat_id : null;
 
-    if (seatIdToAssign) {
-      await adminClient
-        .from('profiles')
-        .update({ seat_id: null })
-        .eq('seat_id', seatIdToAssign);
-    }
-
     const { error: insertProfileError } = await adminClient
       .from('profiles')
       .insert({
@@ -196,6 +192,18 @@ export async function POST(request: Request) {
     }
 
     if (seatIdToAssign) {
+      const { error: unlinkErr } = await adminClient
+        .from('profiles')
+        .update({ seat_id: null })
+        .eq('seat_id', seatIdToAssign)
+        .neq('id', newUserId);
+
+      if (unlinkErr) {
+        await adminClient.from('profiles').delete().eq('id', newUserId);
+        await adminClient.auth.admin.deleteUser(newUserId);
+        return NextResponse.json({ error: unlinkErr.message }, { status: 400 });
+      }
+
       const { data: existingSeat } = await adminClient
         .from('seats')
         .select('current_officer_mobile')
@@ -215,10 +223,19 @@ export async function POST(request: Request) {
         seatUpdate.current_officer_mobile = normalizedMobile;
       }
 
-      await adminClient
+      const { error: seatUpdateErr } = await adminClient
         .from('seats')
         .update(seatUpdate)
         .eq('id', seatIdToAssign);
+
+      if (seatUpdateErr) {
+        await adminClient.from('profiles').delete().eq('id', newUserId);
+        await adminClient.auth.admin.deleteUser(newUserId);
+        return NextResponse.json(
+          { error: seatUpdateErr.message },
+          { status: 400 }
+        );
+      }
     }
 
     return NextResponse.json({ id: newUserId }, { status: 201 });

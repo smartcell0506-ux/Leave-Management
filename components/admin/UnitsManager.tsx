@@ -603,6 +603,22 @@ export function UnitsManager() {
         if (nextProfileErr) throw nextProfileErr;
 
         if (nextProfile && nextProfile.role !== 'SUPER_ADMIN') {
+          if (nextProfile.role === 'AUTHORITY') {
+            const [{ error: clearUserSeatErr }, { error: clearActingSeatErr }] =
+              await Promise.all([
+                supabase
+                  .from('seats')
+                  .update({ user_id: null })
+                  .eq('user_id', nextMunshiId),
+                supabase
+                  .from('seats')
+                  .update({ acting_user_id: null })
+                  .eq('acting_user_id', nextMunshiId),
+              ]);
+            if (clearUserSeatErr) throw clearUserSeatErr;
+            if (clearActingSeatErr) throw clearActingSeatErr;
+          }
+
           const { error: promoteError } = await supabase
             .from('profiles')
             .update({
@@ -775,11 +791,13 @@ export function UnitsManager() {
           seatsByCode.get(autoFill.seatCode.toUpperCase())?.id ?? null;
 
         if (!level1SeatId) {
-          const { data: existingCheck } = await supabase
+          const { data: existingCheck, error: seatLookupErr } = await supabase
             .from('seats')
             .select('id')
             .eq('seat_code', autoFill.seatCode)
             .maybeSingle();
+
+          if (seatLookupErr) throw seatLookupErr;
 
           if (existingCheck?.id) {
             level1SeatId = existingCheck.id;

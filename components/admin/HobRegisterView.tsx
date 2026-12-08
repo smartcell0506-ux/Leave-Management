@@ -92,22 +92,22 @@ async function fetchHobRegisterData(): Promise<HobRegisterData> {
     const applicantIds = Array.from(new Set(applications.map((a) => a.applicant_id)));
     const appIds = applications.map((a) => a.id);
 
-    for (let i = 0; i < applicantIds.length; i += 400) {
+    for (let i = 0; i < applicantIds.length; i += 150) {
       const { data: profData, error: profErr } = await supabase
         .from('profiles')
         .select('id, pno_number, full_name, rank_id, unit_id, mobile')
-        .in('id', applicantIds.slice(i, i + 400));
+        .in('id', applicantIds.slice(i, i + 150));
       if (profErr) throw profErr;
       for (const p of (profData ?? []) as ProfileSnippet[]) {
         profilesById[p.id] = p;
       }
     }
 
-    for (let i = 0; i < appIds.length; i += 400) {
+    for (let i = 0; i < appIds.length; i += 150) {
       const { data: logData, error: logErr } = await supabase
         .from('approval_logs')
         .select('*')
-        .in('application_id', appIds.slice(i, i + 400))
+        .in('application_id', appIds.slice(i, i + 150))
         .eq('action', 'APPROVE')
         .order('created_at', { ascending: false });
       if (logErr) throw logErr;

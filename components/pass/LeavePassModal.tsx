@@ -29,8 +29,15 @@ const COLOR_STYLE_KEBAB_PROPS = [
   'border-right-color',
   'border-bottom-color',
   'border-left-color',
+  'border-block-start-color',
+  'border-block-end-color',
+  'border-inline-start-color',
+  'border-inline-end-color',
   'outline-color',
   'text-decoration-color',
+  '-webkit-text-stroke-color',
+  '-webkit-text-fill-color',
+  'accent-color',
   'caret-color',
   'column-rule-color',
   'fill',
@@ -61,18 +68,33 @@ const TAILWIND_SRGB_FALLBACK_CSS = `
     --color-slate-800: #1e293b !important;
     --color-slate-900: #0f172a !important;
     --color-emerald-50: #ecfdf5 !important;
+    --color-emerald-100: #d1fae5 !important;
     --color-emerald-200: #a7f3d0 !important;
     --color-emerald-400: #34d399 !important;
+    --color-emerald-500: #10b981 !important;
     --color-emerald-600: #059669 !important;
     --color-emerald-700: #047857 !important;
     --color-emerald-800: #065f46 !important;
     --color-amber-50: #fffbeb !important;
+    --color-amber-200: #fde68a !important;
+    --color-amber-300: #fcd34d !important;
     --color-amber-400: #fbbf24 !important;
     --color-amber-500: #f59e0b !important;
+    --color-amber-700: #b45309 !important;
     --color-amber-800: #92400e !important;
     --color-red-50: #fef2f2 !important;
+    --color-red-200: #fecaca !important;
+    --color-red-300: #fca5a5 !important;
     --color-red-400: #f87171 !important;
+    --color-red-700: #b91c1c !important;
     --color-red-800: #991b1b !important;
+    --color-sky-50: #f0f9ff !important;
+    --color-sky-500: #0ea5e9 !important;
+    --color-indigo-50: #eef2ff !important;
+    --color-indigo-700: #4338ca !important;
+    --color-blue-600: #2563eb !important;
+    --color-rose-50: #fff1f2 !important;
+    --color-rose-700: #be123c !important;
     --tw-shadow-color: rgba(15, 23, 42, 0.08) !important;
     --tw-ring-color: rgba(15, 23, 42, 0.1) !important;
   }
@@ -95,9 +117,13 @@ function resolveColorToRgba(
     return null;
   }
 
-  probeCtx.clearRect(0, 0, 1, 1);
-  probeCtx.fillStyle = '#000000';
+  probeCtx.fillStyle = '#010203';
+  const sentinel = probeCtx.fillStyle;
   probeCtx.fillStyle = trimmed;
+  if (probeCtx.fillStyle === sentinel) {
+    return null;
+  }
+  probeCtx.clearRect(0, 0, 1, 1);
   probeCtx.fillRect(0, 0, 1, 1);
   const pixel = probeCtx.getImageData(0, 0, 1, 1).data;
   const alpha = Math.round((pixel[3] / 255) * 1000) / 1000;
@@ -254,6 +280,8 @@ function LeavePassModalBody({
 
   const depDayYmd = pass ? addDaysToYmd(pass.start_date, -1) : '';
   const retDayYmd = pass ? addDaysToYmd(pass.end_date, 1) : '';
+  const isInvalidPass =
+    pass?.status === 'CANCELLED' || pass?.status === 'EXPIRED';
 
   const cleanApprovedByTitle = pass
     ? (
@@ -326,6 +354,7 @@ function LeavePassModalBody({
       ) {
         try {
           await navigator.share({ files: [imageFile] });
+          return;
         } catch (shareErr) {
           if (
             shareErr instanceof Error &&
@@ -333,9 +362,8 @@ function LeavePassModalBody({
           ) {
             return;
           }
-          throw shareErr;
+          // Fall through to PNG file download when transient user-gesture expires (NotAllowedError)
         }
-        return;
       }
 
       // Desktop fallback: download pure PNG image so user can attach directly in WhatsApp
@@ -385,7 +413,7 @@ function LeavePassModalBody({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {pass && (
+            {pass && !isInvalidPass && (
               <button
                 type="button"
                 disabled={isSharingImage || isLoading}
@@ -406,7 +434,7 @@ function LeavePassModalBody({
 
             <button
               type="button"
-              disabled={!pass || isLoading || isGeneratingPdf}
+              disabled={!pass || isLoading || isGeneratingPdf || isInvalidPass}
               onClick={handleDownloadPdf}
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-50"
             >
@@ -424,7 +452,7 @@ function LeavePassModalBody({
 
             <button
               type="button"
-              disabled={!pass || isLoading}
+              disabled={!pass || isLoading || isInvalidPass}
               onClick={() => window.print()}
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0F2744] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#16365C] disabled:opacity-50"
             >
@@ -459,8 +487,15 @@ function LeavePassModalBody({
             <div
               id="official-leave-pass"
               ref={passRef}
-              className="print-leave-pass-root mx-auto rounded-xl border-2 border-[#0F2744] bg-white p-5 text-slate-900 shadow-sm sm:p-6"
+              className="print-leave-pass-root mx-auto rounded-xl border-2 border-[#0F2744] bg-white p-5 text-slate-900 shadow-sm sm:p-6 print:p-3"
             >
+              {isInvalidPass && (
+                <div className="mb-3 rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-center text-xs font-bold text-red-800">
+                  {pass.status === 'CANCELLED'
+                    ? 'CANCELLED / INVALID LEAVE PASS — यह अवकाश पास निरस्त हो चुका है'
+                    : 'EXPIRED / INVALID LEAVE PASS — यह अवकाश अवधि समाप्त / निरस्त हो चुकी है'}
+                </div>
+              )}
               {/* Official Header */}
               <div className="flex flex-col items-center border-b-2 border-[#0F2744] pb-4 text-center sm:flex-row sm:justify-between sm:text-left print:flex-row print:items-center print:justify-between print:text-left">
                 <div className="flex flex-col items-center gap-3 sm:flex-row print:flex-row">
@@ -481,11 +516,13 @@ function LeavePassModalBody({
                 <div className="mt-3 flex flex-col items-center sm:mt-0 sm:items-end print:mt-0 print:items-end">
                   <span
                     className={`inline-flex rounded-md border px-3 py-1 text-xs font-bold uppercase tracking-wide ${
-                      pass.status === 'OVERSTAY'
+                      pass.status === 'OVERSTAY' || pass.status === 'CANCELLED'
                         ? 'border-red-400 bg-red-50 text-red-800'
-                        : pass.status === 'RETURNED'
-                          ? 'border-slate-300 bg-slate-100 text-slate-800'
-                          : 'border-emerald-400 bg-emerald-50 text-emerald-800'
+                        : pass.status === 'EXPIRED'
+                          ? 'border-amber-400 bg-amber-50 text-amber-800'
+                          : pass.status === 'RETURNED'
+                            ? 'border-slate-300 bg-slate-100 text-slate-800'
+                            : 'border-emerald-400 bg-emerald-50 text-emerald-800'
                     }`}
                   >
                     {pass.status}
@@ -563,8 +600,9 @@ function LeavePassModalBody({
                     रवानगी पात्रता / Departure Eligible
                   </p>
                   <p className="mt-0.5 text-xs font-bold text-emerald-800">
-                    {formatShortDate(depDayYmd, 'hi')}, 12:00 PM के बाद (After{' '}
-                    {formatShortDate(depDayYmd, 'en')}, 12:00 PM)
+                    {pass.departure_eligible_at
+                      ? formatTimestampIst(pass.departure_eligible_at, 'en')
+                      : `${formatShortDate(depDayYmd, 'hi')}, 12:00 PM के बाद (After ${formatShortDate(depDayYmd, 'en')}, 12:00 PM)`}
                   </p>
                 </div>
 

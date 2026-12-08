@@ -67,6 +67,16 @@ export async function GET(
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    const { data: callerProfile } = await serverSupabase
+      .from('profiles')
+      .select('is_active')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    if (!callerProfile?.is_active) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     // Query through user's RLS-enforced client first so only authorized viewers
     // (applicant, covering Munshi, routing/holding Authority, SSP, or Super Admin)
     // can retrieve the attachment metadata.

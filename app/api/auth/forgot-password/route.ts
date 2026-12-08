@@ -2,8 +2,44 @@ import { NextResponse } from 'next/server';
 import { createClient as createSupabaseAdmin } from '@supabase/supabase-js';
 import { normalizeIndianPhone10 } from '@/lib/leave-schedule';
 
+const FORGOT_RATE_WINDOW_MS = 60_000;
+const FORGOT_RATE_MAX = 10;
+const forgotRateMap = new Map<string, number[]>();
+
+function isForgotRateLimited(ip: string): boolean {
+  const now = Date.now();
+  if (forgotRateMap.size > 1000) {
+    for (const [key, list] of forgotRateMap.entries()) {
+      const fresh = list.filter((ts) => now - ts < FORGOT_RATE_WINDOW_MS);
+      if (fresh.length === 0) forgotRateMap.delete(key);
+      else forgotRateMap.set(key, fresh);
+    }
+  }
+  const timestamps = (forgotRateMap.get(ip) ?? []).filter(
+    (ts) => now - ts < FORGOT_RATE_WINDOW_MS
+  );
+  if (timestamps.length >= FORGOT_RATE_MAX) {
+    forgotRateMap.set(ip, timestamps);
+    return true;
+  }
+  timestamps.push(now);
+  forgotRateMap.set(ip, timestamps);
+  return false;
+}
+
 export async function POST(request: Request) {
   try {
+    const clientIp =
+      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      request.headers.get('x-real-ip') ||
+      'unknown';
+    if (isForgotRateLimited(clientIp)) {
+      return NextResponse.json(
+        { error: 'Too many requests. Please wait a minute and retry.' },
+        { status: 429 }
+      );
+    }
+
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -115,7 +151,7 @@ export async function POST(request: Request) {
     const { count: recentOpenCount } = await adminClient
       .from('password_reset_requests')
       .select('id', { count: 'exact', head: true })
-      .eq('pno_number', pno)
+      .or(`pno_number.ilike.${pno},profile_id.eq.${matchedProfile.id}`)
       .eq('status', 'OPEN')
       .gte('created_at', dayAgoIso);
 
@@ -132,7 +168,7 @@ export async function POST(request: Request) {
     const { error: insertError } = await adminClient
       .from('password_reset_requests')
       .insert({
-        pno_number: matchedProfile.pno_number,
+        pno_number: pno,
         mobile: mobile10,
         profile_id: matchedProfile.id,
         remarks,

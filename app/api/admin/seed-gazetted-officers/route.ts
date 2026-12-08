@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { createClient as createSupabaseAdmin } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
@@ -15,8 +16,14 @@ interface GazettedOfficerSeed {
   alsoLinkSeatCodes?: string[];
 }
 
-const DEFAULT_TEMP_PASSWORD =
-  process.env.GAZETTED_DEFAULT_PASSWORD || 'Ayodhya@2026';
+function resolveTempPassword(customPassword?: string): string {
+  const candidate =
+    customPassword?.trim() || process.env.GAZETTED_DEFAULT_PASSWORD?.trim();
+  if (candidate && candidate.length >= 8) {
+    return candidate;
+  }
+  return `Ap@${crypto.randomBytes(6).toString('base64url')}`;
+}
 
 const GAZETTED_OFFICER_SEEDS: GazettedOfficerSeed[] = [
   {
@@ -203,7 +210,7 @@ async function buildAuthEmailLookup(
   return emailToId;
 }
 
-export async function POST() {
+export async function POST(request: Request) {
   try {
     const serverSupabase = await createClient();
     const {
@@ -299,17 +306,49 @@ export async function POST() {
       }
     }
 
-    const [allSeatsRes, ranksRes, profilesRes, authEmailMap] =
+    const body = (await request.json().catch(() => null)) as {
+      defaultPassword?: string;
+    } | null;
+    const tempPassword = resolveTempPassword(body?.defaultPassword);
+
+    const fetchAllProfiles = async () => {
+      const pageSize = 1000;
+      let from = 0;
+      const all: Array<{
+        id: string;
+        pno_number: string | null;
+        full_name: string;
+        mobile: string | null;
+        cug_number: string | null;
+        seat_id: string | null;
+        rank_id: string | null;
+      }> = [];
+      while (true) {
+        const { data, error } = await adminClient
+          .from('profiles')
+          .select('id, pno_number, full_name, mobile, cug_number, seat_id, rank_id')
+          .range(from, from + pageSize - 1);
+        if (error) throw error;
+        const batch = (data ?? []) as typeof all;
+        all.push(...batch);
+        if (batch.length < pageSize) break;
+        from += pageSize;
+      }
+      return all;
+    };
+
+    const [allSeatsRes, ranksRes, allProfilesList, authEmailMap] =
       await Promise.all([
         adminClient
           .from('seats')
-          .select('id, seat_code, title_en, current_officer_name, current_officer_mobile, cug_number, user_id'),
+          .select('id, seat_code, title_en, current_officer_name, current_officer_mobile, cug_number, user_id')
+          .range(0, 999),
         adminClient.from('ranks').select('id, code, is_active'),
-        adminClient
-          .from('profiles')
-          .select('id, pno_number, full_name, mobile, cug_number, seat_id, rank_id'),
+        fetchAllProfiles(),
         buildAuthEmailLookup(adminClient),
       ]);
+
+    const profilesRes = { data: allProfilesList };
 
     if (allSeatsRes.error) {
       return NextResponse.json(
@@ -403,7 +442,7 @@ export async function POST() {
         const { data: createdAuth, error: createErr } =
           await adminClient.auth.admin.createUser({
             email: authEmail,
-            password: DEFAULT_TEMP_PASSWORD,
+            password: tempPassword,
             email_confirm: true,
             user_metadata: {
               full_name: defaultDisplayName,
@@ -584,7 +623,10 @@ export async function POST() {
       createdCount,
       updatedCount,
       linkedSeatsCount,
-      defaultPassword: DEFAULT_TEMP_PASSWORD,
+      defaultPassword:
+        createdCount > 0
+          ? tempPassword
+          : 'Preserved existing passwords (no new accounts created)',
       failed,
     });
   } catch (err) {

@@ -31,6 +31,7 @@ export async function loadProfileWithHeldSeats(
       role,
       seat_id,
       mobile,
+      cug_number,
       is_active,
       created_at,
       updated_at,

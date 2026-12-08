@@ -1021,11 +1021,11 @@ export function AdminDashboardView() {
                     key={app.id}
                     className="flex items-center justify-between gap-3 px-5 py-3.5 text-xs"
                   >
-                    <div>
+                    <div className="min-w-0">
                       <p className="font-semibold text-slate-900">
                         {person?.full_name ?? '—'}{' '}
                         <span className="font-mono text-slate-500">
-                          ({person?.pno_number ?? '—'})
+                          ({person ? person.pno_number || 'Gazetted' : '—'})
                         </span>
                       </p>
                       <p className="mt-0.5 text-slate-500">
@@ -1093,11 +1093,11 @@ export function AdminDashboardView() {
                     key={app.id}
                     className="flex items-center justify-between gap-3 px-5 py-3.5 text-xs"
                   >
-                    <div>
+                    <div className="min-w-0">
                       <p className="font-semibold text-slate-900">
                         {person?.full_name ?? '—'}{' '}
                         <span className="font-mono text-slate-500">
-                          ({person?.pno_number ?? '—'})
+                          ({person ? person.pno_number || 'Gazetted' : '—'})
                         </span>{' '}
                         · {app.leave_type}
                       </p>

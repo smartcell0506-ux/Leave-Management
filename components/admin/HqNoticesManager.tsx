@@ -398,7 +398,19 @@ export function HqNoticesManager() {
               <input
                 type="file"
                 accept="application/pdf,image/jpeg,image/png,image/webp"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                onChange={(e) => {
+                  const chosen = e.target.files?.[0] ?? null;
+                  if (chosen && chosen.size > 5 * 1024 * 1024) {
+                    toast.error(
+                      'File too large',
+                      'Maximum attachment size is 5 MB.'
+                    );
+                    e.target.value = '';
+                    setFile(null);
+                    return;
+                  }
+                  setFile(chosen);
+                }}
                 className="mt-1.5 block w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-[#0F2744] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
               />
             </div>

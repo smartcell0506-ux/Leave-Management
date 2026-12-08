@@ -62,10 +62,12 @@ async function fetchActionHistory(
     ? `id.eq.${profileSeatId},user_id.eq.${userId},acting_user_id.eq.${userId}`
     : `user_id.eq.${userId},acting_user_id.eq.${userId}`;
 
-  const { data: seatsData } = await supabase
+  const { data: seatsData, error: seatsError } = await supabase
     .from('seats')
     .select('id, seat_code, title_en, title_hi')
     .or(seatFilter);
+
+  if (seatsError) throw seatsError;
 
   const heldSeats = (seatsData ?? []) as Pick<
     Seat,
@@ -89,59 +91,94 @@ async function fetchActionHistory(
           title_hi: heldSeats.map((s) => s.title_hi).join(' + '),
         };
 
-  const { data: logsData, error: logsError } = await supabase
-    .from('approval_logs')
-    .select('*')
-    .in('actor_seat_id', seatIds)
-    .order('created_at', { ascending: false });
+  const logs: ApprovalLog[] = [];
+  {
+    const pageSize = 1000;
+    let from = 0;
+    while (true) {
+      const { data: logsData, error: logsError } = await supabase
+        .from('approval_logs')
+        .select('*')
+        .in('actor_seat_id', seatIds)
+        .order('created_at', { ascending: false })
+        .range(from, from + pageSize - 1);
+      if (logsError) throw logsError;
+      const batch = (logsData ?? []) as ApprovalLog[];
+      logs.push(...batch);
+      if (batch.length < pageSize) break;
+      from += pageSize;
+    }
+  }
 
-  if (logsError) throw logsError;
-
-  const logs = (logsData ?? []) as ApprovalLog[];
   if (logs.length === 0) {
     return { seat: seatInfo, heldSeats, rows: [] };
   }
 
+  const chunkIds = <T,>(arr: T[], size = 150): T[][] => {
+    const out: T[][] = [];
+    for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+    return out;
+  };
+
   const appIds = Array.from(new Set(logs.map((l) => l.application_id)));
-  const { data: appsData, error: appsError } = await supabase
-    .from('leave_applications')
-    .select('*')
-    .in('id', appIds);
+  const appsBatches = await Promise.all(
+    chunkIds(appIds).map(async (ids) => {
+      const { data: appsData, error: appsError } = await supabase
+        .from('leave_applications')
+        .select('*')
+        .in('id', ids);
+      if (appsError) throw appsError;
+      return (appsData ?? []) as LeaveApplication[];
+    })
+  );
 
-  if (appsError) throw appsError;
-
-  const apps = (appsData ?? []) as LeaveApplication[];
+  const apps = appsBatches.flat();
   const appsById = new Map<string, LeaveApplication>();
   apps.forEach((a) => appsById.set(a.id, a));
 
   const applicantIds = Array.from(new Set(apps.map((a) => a.applicant_id)));
   const unitIds = Array.from(new Set(apps.map((a) => a.unit_id)));
 
-  const [applicantsRes, unitsRes, seatsRes, finalLogsRes] = await Promise.all([
-    applicantIds.length > 0
-      ? supabase
+  const [applicantBatches, unitBatches, seatsRes, finalLogBatches] = await Promise.all([
+    Promise.all(
+      chunkIds(applicantIds).map(async (ids) => {
+        const { data, error } = await supabase
           .from('profiles')
           .select('id, pno_number, full_name')
-          .in('id', applicantIds)
-      : Promise.resolve({ data: [], error: null }),
-    unitIds.length > 0
-      ? supabase.from('units').select('id, name_en, name_hi').in('id', unitIds)
-      : Promise.resolve({ data: [], error: null }),
+          .in('id', ids);
+        if (error) throw error;
+        return (data ?? []) as Pick<Profile, 'id' | 'pno_number' | 'full_name'>[];
+      })
+    ),
+    Promise.all(
+      chunkIds(unitIds).map(async (ids) => {
+        const { data, error } = await supabase
+          .from('units')
+          .select('id, name_en, name_hi')
+          .in('id', ids);
+        if (error) throw error;
+        return (data ?? []) as Pick<Unit, 'id' | 'name_en' | 'name_hi'>[];
+      })
+    ),
     supabase.from('seats').select('id, seat_code, title_en, title_hi').range(0, 999),
-    appIds.length > 0
-      ? supabase
+    Promise.all(
+      chunkIds(appIds).map(async (ids) => {
+        const { data, error } = await supabase
           .from('approval_logs')
           .select('*')
-          .in('application_id', appIds)
+          .in('application_id', ids)
           .in('action', ['APPROVE', 'REJECT'])
-          .order('created_at', { ascending: false })
-      : Promise.resolve({ data: [], error: null }),
+          .order('created_at', { ascending: false });
+        if (error) throw error;
+        return (data ?? []) as ApprovalLog[];
+      })
+    ),
   ]);
 
-  if (applicantsRes.error) throw applicantsRes.error;
-  if (unitsRes.error) throw unitsRes.error;
   if (seatsRes.error) throw seatsRes.error;
-  if (finalLogsRes.error) throw finalLogsRes.error;
+  const applicantsRes = { data: applicantBatches.flat() };
+  const unitsRes = { data: unitBatches.flat() };
+  const finalLogsRes = { data: finalLogBatches.flat() };
 
   const seatsById = new Map<string, Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'>>();
   ((seatsRes.data ?? []) as Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'>[]).forEach(
@@ -428,9 +465,89 @@ export function ActionHistoryView() {
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+        <div className="space-y-3 pb-24 md:pb-8">
+          {/* Mobile Cards */}
+          <div className="space-y-3 md:hidden">
+            {filteredRows.map(
+              ({ log, actorSeat, application, applicant, unit, finalDecisionLabel }) => (
+                <div
+                  key={log.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900">
+                        {applicant?.full_name ?? '—'}
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-500">
+                        {applicant?.pno_number || 'Gazetted'}
+                        {unit
+                          ? ` · ${language === 'hi' ? unit.name_hi : unit.name_en}`
+                          : ''}
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                        ACTION_BADGE_STYLES[log.action] ??
+                        'border-indigo-200 bg-indigo-50 text-indigo-700'
+                      }`}
+                    >
+                      {log.action === 'NOT_RECOMMEND' || log.action === 'NOT_RECOMMENDED'
+                        ? language === 'hi'
+                          ? 'असंस्तुत'
+                          : 'Not Rec.'
+                        : log.action}
+                    </span>
+                  </div>
+                  <div className="space-y-1 text-xs text-slate-600">
+                    {application && (
+                      <p>
+                        <span className="font-semibold text-slate-800">
+                          {application.leave_type}
+                        </span>{' '}
+                        ({log.days_recommended ?? application.current_recommended_days}d) ·{' '}
+                        {formatDisplayDate(application.start_date, language)}
+                      </p>
+                    )}
+                    {heldSeats.length > 1 && actorSeat && (
+                      <p className="text-[11px] font-medium text-indigo-700">
+                        {language === 'hi' ? actorSeat.title_hi : actorSeat.title_en}
+                      </p>
+                    )}
+                    {finalDecisionLabel && (
+                      <p className="text-[11px] font-medium text-slate-700">
+                        {finalDecisionLabel}
+                      </p>
+                    )}
+                    {log.remarks && (
+                      <p className="italic text-slate-600">“{log.remarks}”</p>
+                    )}
+                    <p className="text-[11px] text-slate-400">
+                      {formatTimestampIst(log.created_at, language)}
+                    </p>
+                  </div>
+                  {application &&
+                    ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(
+                      application.status
+                    ) && (
+                      <button
+                        type="button"
+                        onClick={() => setPassAppId(application.id)}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        <span>{language === 'hi' ? 'पास देखें / प्रिंट' : 'View / Print Pass'}</span>
+                      </button>
+                    )}
+                </div>
+              )
+            )}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs md:block">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
               <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="px-4 py-3.5">
@@ -539,7 +656,8 @@ export function ActionHistoryView() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+              </table>
+            </div>
           </div>
         </div>
       )}

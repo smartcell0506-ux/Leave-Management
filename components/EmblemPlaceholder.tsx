@@ -28,7 +28,7 @@ export function EmblemPlaceholder({
       <div
         role="img"
         aria-label={label}
-        className={`relative inline-flex shrink-0 items-center justify-center border border-amber-500/30 bg-[#0F1E3D] text-amber-400 shadow-sm ${box}`}
+        className={`relative inline-flex shrink-0 items-center justify-center border border-[#f59e0b]/40 bg-[#0F1E3D] text-[#fbbf24] shadow-none ${box}`}
       >
         <Shield className={icon} strokeWidth={1.75} />
         <span className="sr-only">{label}</span>
@@ -38,7 +38,7 @@ export function EmblemPlaceholder({
 
   return (
     <div
-      className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden border border-amber-500/35 bg-white shadow-sm ${box}`}
+      className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden border border-[#fcd34d] bg-white shadow-none ${box}`}
     >
       <Image
         src="/up-police-logo.jpg"

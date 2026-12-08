@@ -84,8 +84,11 @@ export function AuthProvider({
       }
 
       if (!user) {
-        if (profileStateRef.current.userId) {
-          setProfileError(true);
+        if (profileStateRef.current.userId && typeof window !== 'undefined') {
+          setUserId(null);
+          setEmail(null);
+          setProfile(null);
+          window.location.replace('/login');
           return;
         }
         setUserId(null);
@@ -109,6 +112,7 @@ export function AuthProvider({
         role,
         seat_id,
         mobile,
+        cug_number,
         is_active,
         created_at,
         updated_at,

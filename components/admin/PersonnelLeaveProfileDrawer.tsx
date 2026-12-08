@@ -140,7 +140,10 @@ export function PersonnelLeaveProfileDrawer({
     return map;
   }, [seats]);
 
-  const currentYear = useMemo(() => new Date().getFullYear(), []);
+  const currentYear = useMemo(
+    () => Number(getTodayIstYmd().slice(0, 4)) || new Date().getFullYear(),
+    []
+  );
 
   const summary = useMemo(() => {
     const yearPrefix = `${currentYear}-`;
@@ -150,11 +153,7 @@ export function PersonnelLeaveProfileDrawer({
     let overstayCount = 0;
 
     for (const app of applications) {
-      const inCurrentYear =
-        app.start_date.startsWith(yearPrefix) ||
-        app.created_at.startsWith(yearPrefix);
-
-      if (!inCurrentYear) continue;
+      if (!app.start_date.startsWith(yearPrefix)) continue;
       totalYearApps += 1;
 
       if (app.status === 'OVERSTAY') {

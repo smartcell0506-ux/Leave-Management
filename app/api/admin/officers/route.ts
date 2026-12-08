@@ -121,7 +121,10 @@ export async function GET(request: Request) {
     const cleaned = rawQuery.replace(/[(),]/g, ' ').trim();
     const authorityLevel = Number(url.searchParams.get('level') ?? '1');
 
-    const emailById = await fetchAuthEmailMap(adminClient);
+    // Only scan auth.users when searching by email; otherwise resolve emails only for matched <=60 rows
+    const emailById = cleaned.includes('@')
+      ? await fetchAuthEmailMap(adminClient)
+      : new Map<string, string>();
 
     // Explicit LEFT joins only (no !inner so NULL unit_id / rank_id / pno_number always appear)
     const selectCols = `
@@ -196,6 +199,19 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: error.message }, { status: 400 });
       }
       rows = (data ?? []) as RawOfficerProfileRow[];
+    }
+
+    if (rows.length > 0 && emailById.size === 0) {
+      await Promise.all(
+        rows.map(async (r) => {
+          const { data: authData } = await adminClient.auth.admin.getUserById(
+            r.id
+          );
+          if (authData?.user?.email) {
+            emailById.set(r.id, authData.user.email.toLowerCase());
+          }
+        })
+      );
     }
 
     const normalized = rows.map((r) => normalizeRow(r, emailById));

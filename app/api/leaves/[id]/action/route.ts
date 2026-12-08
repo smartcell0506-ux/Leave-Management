@@ -90,13 +90,17 @@ export async function POST(
 
     if (error) {
       const msg = error.message || 'Failed to process leave action';
-      const status = /unauthorized|forbidden|self-approval/i.test(msg)
-        ? 403
-        : /not found/i.test(msg)
-          ? 404
-          : /no longer pending/i.test(msg)
-            ? 409
-            : 400;
+      const status = /^unauthorized$/i.test(msg)
+        ? 401
+        : /unauthorized|forbidden|self-approval|only active authority|not currently assigned/i.test(
+              msg
+            )
+          ? 403
+          : /leave application not found/i.test(msg)
+            ? 404
+            : /no longer pending/i.test(msg)
+              ? 409
+              : 400;
       return NextResponse.json({ error: msg }, { status });
     }
 

@@ -156,12 +156,14 @@ async function fetchApplicantPastLeaves(
 
   if (pastApps.length > 0) {
     const pastIds = pastApps.map((a) => a.id);
-    const { data: logsData } = await supabase
+    const { data: logsData, error: logsError } = await supabase
       .from('approval_logs')
       .select('*')
       .in('application_id', pastIds)
       .in('action', ['APPROVE', 'REJECT'])
       .order('created_at', { ascending: false });
+
+    if (logsError) throw logsError;
 
     for (const log of (logsData ?? []) as ApprovalLog[]) {
       if (!approveLogMap[log.application_id]) {
@@ -227,7 +229,7 @@ async function fetchPendingInboxData(
   await supabase.rpc('expire_unactioned_leaves');
 
   // Resolve officer's active primary seat + any Additional Charge (acting_user_id) seats
-  const { data: heldSeatsData } = await supabase
+  const { data: heldSeatsData, error: heldSeatsError } = await supabase
     .from('seats')
     .select('id, seat_code, title_en, title_hi, authority_level, user_id, acting_user_id')
     .or(
@@ -239,6 +241,8 @@ async function fetchPendingInboxData(
         .filter(Boolean)
         .join(',')
     );
+
+  if (heldSeatsError) throw heldSeatsError;
 
   const heldSeatsRaw = (heldSeatsData ?? []) as Array<
     SeatSnippet & { user_id: string | null; acting_user_id?: string | null }
@@ -281,14 +285,30 @@ async function fetchPendingInboxData(
     };
   }
 
-  const [appsRes, ranksRes, unitsRes, seatsRes, rulesRes, routingRes, settingsRes] =
-    await Promise.all([
-      supabase
+  async function fetchAllPendingApps(): Promise<LeaveApplication[]> {
+    const all: LeaveApplication[] = [];
+    const pageSize = 1000;
+    let from = 0;
+    while (true) {
+      const { data: pageData, error } = await supabase
         .from('leave_applications')
         .select('*')
         .eq('status', 'PENDING')
         .in('current_seat_id', mySeatIds)
-        .order('stage_received_at', { ascending: true }),
+        .order('stage_received_at', { ascending: true })
+        .range(from, from + pageSize - 1);
+      if (error) throw error;
+      const batch = (pageData ?? []) as LeaveApplication[];
+      all.push(...batch);
+      if (batch.length < pageSize) break;
+      from += pageSize;
+    }
+    return all;
+  }
+
+  const [pendingAppsAll, ranksRes, unitsRes, seatsRes, rulesRes, routingRes, settingsRes] =
+    await Promise.all([
+      fetchAllPendingApps(),
       supabase.from('ranks').select('id, name_en, name_hi, code'),
       supabase.from('units').select('id, name_en, name_hi, unit_type').range(0, 999),
       supabase
@@ -308,16 +328,13 @@ async function fetchPendingInboxData(
         ]),
     ]);
 
-  if (appsRes.error) throw appsRes.error;
   if (ranksRes.error) throw ranksRes.error;
   if (unitsRes.error) throw unitsRes.error;
   if (seatsRes.error) throw seatsRes.error;
   if (rulesRes.error) throw rulesRes.error;
   if (routingRes.error) throw routingRes.error;
 
-  const applications = ((appsRes.data ?? []) as LeaveApplication[]).filter(
-    (app) => app.applicant_id !== userId
-  );
+  const applications = pendingAppsAll.filter((app) => app.applicant_id !== userId);
 
   const ranksById: Record<string, RankSnippet> = {};
   ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
@@ -348,38 +365,88 @@ async function fetchPendingInboxData(
     const applicantIds = Array.from(new Set(applications.map((a) => a.applicant_id)));
     const unitIds = Array.from(new Set(applications.map((a) => a.unit_id)));
     const appIds = applications.map((a) => a.id);
+    const chunkIds = <T,>(arr: T[], size = 150): T[][] => {
+      const out: T[][] = [];
+      for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+      return out;
+    };
 
-    const [applicantsRes, logsRes, unitProfilesRes, unitLeavesRes] = await Promise.all([
-      supabase
-        .from('profiles')
-        .select('id, pno_number, full_name, rank_id, unit_id, mobile')
-        .in('id', applicantIds),
-      supabase
-        .from('approval_logs')
-        .select('*')
-        .in('application_id', appIds)
-        .order('created_at', { ascending: true }),
-      supabase
-        .from('profiles')
-        .select('id, unit_id, rank_id')
-        .in('unit_id', unitIds)
-        .eq('is_active', true)
-        .range(0, 4999),
-      supabase
-        .from('leave_applications')
-        .select('id, applicant_id, unit_id, start_date, end_date, status')
-        .in('unit_id', unitIds)
-        .in('status', ['APPROVED', 'DEPARTED', 'OVERSTAY']),
-    ]);
+    const fetchUnitLeaves = async () => {
+      const rows: Array<{
+        id: string;
+        applicant_id: string;
+        unit_id: string;
+        start_date: string;
+        end_date: string;
+        status: string;
+      }> = [];
+      for (const uChunk of chunkIds(unitIds, 150)) {
+        const pageSize = 1000;
+        let from = 0;
+        while (true) {
+          const { data: ulData, error: ulErr } = await supabase
+            .from('leave_applications')
+            .select('id, applicant_id, unit_id, start_date, end_date, status')
+            .in('unit_id', uChunk)
+            .in('status', ['APPROVED', 'DEPARTED', 'OVERSTAY'])
+            .range(from, from + pageSize - 1);
+          if (ulErr) throw ulErr;
+          const batch = (ulData ?? []) as typeof rows;
+          rows.push(...batch);
+          if (batch.length < pageSize) break;
+          from += pageSize;
+        }
+      }
+      return rows;
+    };
 
-    if (applicantsRes.error) throw applicantsRes.error;
-    if (logsRes.error) throw logsRes.error;
+    const [applicantBatches, logBatches, unitProfileBatches, unitLeaveRows] =
+      await Promise.all([
+        Promise.all(
+          chunkIds(applicantIds).map(async (ids) => {
+            const { data: d, error: e } = await supabase
+              .from('profiles')
+              .select('id, pno_number, full_name, rank_id, unit_id, mobile')
+              .in('id', ids);
+            if (e) throw e;
+            return (d ?? []) as ApplicantSnippet[];
+          })
+        ),
+        Promise.all(
+          chunkIds(appIds).map(async (ids) => {
+            const { data: d, error: e } = await supabase
+              .from('approval_logs')
+              .select('*')
+              .in('application_id', ids)
+              .order('created_at', { ascending: true });
+            if (e) throw e;
+            return (d ?? []) as ApprovalLog[];
+          })
+        ),
+        Promise.all(
+          chunkIds(unitIds).map(async (ids) => {
+            const { data: d, error: e } = await supabase
+              .from('profiles')
+              .select('id, unit_id, rank_id')
+              .in('unit_id', ids)
+              .eq('is_active', true)
+              .range(0, 4999);
+            if (e) throw e;
+            return (d ?? []) as Array<{
+              id: string;
+              unit_id: string | null;
+              rank_id: string | null;
+            }>;
+          })
+        ),
+        fetchUnitLeaves(),
+      ]);
 
-    ((applicantsRes.data ?? []) as ApplicantSnippet[]).forEach((p) => {
+    applicantBatches.flat().forEach((p) => {
       applicantsById[p.id] = p;
     });
 
-    ((logsRes.data ?? []) as ApprovalLog[]).forEach((log) => {
+    logBatches.flat().forEach((log) => {
       if (!logsByApp[log.application_id]) {
         logsByApp[log.application_id] = [];
       }
@@ -387,25 +454,14 @@ async function fetchPendingInboxData(
     });
 
     const rankByProfileId: Record<string, string | null> = {};
-    for (const up of (unitProfilesRes.data ?? []) as Array<{
-      id: string;
-      unit_id: string | null;
-      rank_id: string | null;
-    }>) {
+    for (const up of unitProfileBatches.flat()) {
       rankByProfileId[up.id] = up.rank_id;
       if (up.unit_id) {
         unitStaffTotalByUnit[up.unit_id] = (unitStaffTotalByUnit[up.unit_id] ?? 0) + 1;
       }
     }
 
-    for (const ul of (unitLeavesRes.data ?? []) as Array<{
-      id: string;
-      applicant_id: string;
-      unit_id: string;
-      start_date: string;
-      end_date: string;
-      status: string;
-    }>) {
+    for (const ul of unitLeaveRows) {
       if (!activeLeavesByUnit[ul.unit_id]) {
         activeLeavesByUnit[ul.unit_id] = [];
       }
@@ -470,6 +526,7 @@ export function PendingApprovalsInbox() {
   const [selectedAppIds, setSelectedAppIds] = useState<string[]>([]);
   const [bulkRemark, setBulkRemark] = useState('');
   const [isBulkProcessing, setIsBulkProcessing] = useState(false);
+  const [isBulkConfirmOpen, setIsBulkConfirmOpen] = useState(false);
 
   // Review modal state
   const [reviewApp, setReviewApp] = useState<LeaveApplication | null>(null);
@@ -1127,26 +1184,12 @@ export function PendingApprovalsInbox() {
           failedCount += 1;
           continue;
         }
-        const applicant = data.applicantsById[app.applicant_id];
-        const rule = applicant?.rank_id
-          ? data.rules.find(
-              (r) => r.rank_id === applicant.rank_id && r.leave_type === app.leave_type
-            )
-          : undefined;
-        const maxDays =
-          seatForApp.authority_level === 4
-            ? app.applied_days
-            : seatForApp.authority_level === 1
-              ? rule?.level_1_max_days ?? 0
-              : seatForApp.authority_level === 2
-                ? rule?.level_2_max_days ?? 0
-                : seatForApp.authority_level === 3
-                  ? rule?.level_3_max_days ?? 0
-                  : 0;
-
-        const canApproveDirectly =
-          seatForApp.authority_level === 4 ||
-          (Boolean(rule) && app.current_recommended_days <= maxDays);
+        const cardPerms = getCardPermissions(app);
+        const canApproveDirectly = cardPerms.canApprove;
+        if (!canApproveDirectly && !cardPerms.hasNextLevel) {
+          failedCount += 1;
+          continue;
+        }
         const actionToRun: 'APPROVE' | 'RECOMMEND' = canApproveDirectly
           ? 'APPROVE'
           : 'RECOMMEND';
@@ -1505,7 +1548,7 @@ export function PendingApprovalsInbox() {
                 <button
                   type="button"
                   disabled={isBulkProcessing}
-                  onClick={() => handleBulkProcess(filteredInboxApps)}
+                  onClick={() => setIsBulkConfirmOpen(true)}
                   className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60 sm:w-auto"
                 >
                   {isBulkProcessing ? (
@@ -1766,7 +1809,7 @@ export function PendingApprovalsInbox() {
                     className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-[#0F2744]"
                   >
                     <Eye className="h-3.5 w-3.5 shrink-0" />
-                    <span className="whitespace-nowrap">
+                    <span>
                       {language === 'hi'
                         ? 'विवरण व इतिहास देखें (Review Details)'
                         : 'Review Details & History (विवरण देखें)'}
@@ -2482,6 +2525,76 @@ export function PendingApprovalsInbox() {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={isBulkConfirmOpen}
+        onClose={() => !isBulkProcessing && setIsBulkConfirmOpen(false)}
+        title={
+          language === 'hi'
+            ? 'बल्क कार्यवाही की पुष्टि करें'
+            : 'Confirm Bulk Action'
+        }
+        subtitle={`${selectedAppIds.length} ${
+          language === 'hi' ? 'चयनित आवेदन' : 'selected application(s)'
+        }`}
+        maxWidthClass="max-w-md"
+      >
+        {(() => {
+          const selectedSet = new Set(selectedAppIds);
+          const targets = filteredInboxApps.filter((a) => selectedSet.has(a.id));
+          let approveCount = 0;
+          let forwardCount = 0;
+          let unroutableCount = 0;
+          for (const a of targets) {
+            const p = getCardPermissions(a);
+            if (p.canApprove) approveCount += 1;
+            else if (p.hasNextLevel) forwardCount += 1;
+            else unroutableCount += 1;
+          }
+          return (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700 space-y-1">
+                <p>
+                  • {language === 'hi' ? 'सीधे स्वीकृत (Approve):' : 'Will Approve:'}{' '}
+                  <strong className="text-emerald-700">{approveCount}</strong>
+                </p>
+                <p>
+                  • {language === 'hi' ? 'संस्तुति कर अग्रेषित (Forward):' : 'Will Recommend & Forward:'}{' '}
+                  <strong className="text-blue-700">{forwardCount}</strong>
+                </p>
+                {unroutableCount > 0 && (
+                  <p className="text-amber-700">
+                    • {language === 'hi' ? 'अगली सीट अनुपलब्ध (छोड़े जाएँगे):' : 'No next level configured (will skip):'}{' '}
+                    <strong>{unroutableCount}</strong>
+                  </p>
+                )}
+              </div>
+              <div className="flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={isBulkProcessing}
+                  onClick={() => setIsBulkConfirmOpen(false)}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isBulkProcessing || approveCount + forwardCount === 0}
+                  onClick={() => {
+                    setIsBulkConfirmOpen(false);
+                    void handleBulkProcess(filteredInboxApps);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+                >
+                  {isBulkProcessing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>{language === 'hi' ? 'पुष्टि करें' : 'Confirm & Process'}</span>
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
     </div>
   );

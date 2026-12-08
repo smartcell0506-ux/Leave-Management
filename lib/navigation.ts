@@ -218,19 +218,43 @@ export const ROLE_DEFAULT_ROUTES: Record<UserRole, string> = {
   APPLICANT: '/applicant/dashboard',
 };
 
+type HeldSeatRef = {
+  authority_level?: AuthorityLevel | null;
+  seat_code?: string | null;
+};
+
 function isNavItemAllowed(
   item: NavItem,
   role: UserRole,
   authorityLevel?: AuthorityLevel | null,
-  seatCode?: string | null
+  seatCode?: string | null,
+  heldSeats?: HeldSeatRef[]
 ): boolean {
-  const upperSeat = seatCode?.toUpperCase() ?? '';
+  const candidates: HeldSeatRef[] = [
+    ...(heldSeats ?? []),
+    ...(authorityLevel || seatCode
+      ? [{ authority_level: authorityLevel ?? null, seat_code: seatCode ?? null }]
+      : []),
+  ];
+
+  const hasMatchingAuthorityLevel =
+    role === 'AUTHORITY' &&
+    Boolean(item.authorityLevels?.length) &&
+    candidates.some((s) =>
+      Boolean(
+        s.authority_level && item.authorityLevels?.includes(s.authority_level)
+      )
+    );
+
+  const hasMatchingSeatCode =
+    Boolean(item.seatCodes?.length) &&
+    candidates.some((s) => {
+      const upper = s.seat_code?.toUpperCase() ?? '';
+      return Boolean(upper && item.seatCodes?.includes(upper));
+    });
+
   const baseMatch =
-    item.roles.includes(role) ||
-    (role === 'AUTHORITY' &&
-      Boolean(authorityLevel) &&
-      Boolean(item.authorityLevels?.includes(authorityLevel as AuthorityLevel))) ||
-    (Boolean(upperSeat) && Boolean(item.seatCodes?.includes(upperSeat)));
+    item.roles.includes(role) || hasMatchingAuthorityLevel || hasMatchingSeatCode;
 
   if (!baseMatch) return false;
 
@@ -239,8 +263,11 @@ function isNavItemAllowed(
     item.requiredAuthorityLevels.length > 0 &&
     role === 'AUTHORITY'
   ) {
-    return Boolean(
-      authorityLevel && item.requiredAuthorityLevels.includes(authorityLevel)
+    return candidates.some((s) =>
+      Boolean(
+        s.authority_level &&
+          item.requiredAuthorityLevels?.includes(s.authority_level)
+      )
     );
   }
 
@@ -250,10 +277,11 @@ function isNavItemAllowed(
 export function getNavItemsForProfile(
   role: UserRole,
   authorityLevel?: AuthorityLevel | null,
-  seatCode?: string | null
+  seatCode?: string | null,
+  heldSeats?: HeldSeatRef[]
 ): NavItem[] {
   return NAV_ITEMS.filter((item) =>
-    isNavItemAllowed(item, role, authorityLevel, seatCode)
+    isNavItemAllowed(item, role, authorityLevel, seatCode, heldSeats)
   );
 }
 
@@ -261,11 +289,12 @@ export function isRouteAllowedForProfile(
   pathname: string,
   role: UserRole,
   authorityLevel?: AuthorityLevel | null,
-  seatCode?: string | null
+  seatCode?: string | null,
+  heldSeats?: HeldSeatRef[]
 ): boolean {
   const matched = NAV_ITEMS.find(
     (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
   );
   if (!matched) return true;
-  return isNavItemAllowed(matched, role, authorityLevel, seatCode);
+  return isNavItemAllowed(matched, role, authorityLevel, seatCode, heldSeats);
 }

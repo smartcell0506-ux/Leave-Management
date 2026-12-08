@@ -1,5 +1,5 @@
 import { createClient } from '@/lib/supabase/client';
-import { formatTimestampIst } from '@/lib/leave-schedule';
+import { formatTimestampIst, getTodayIstYmd } from '@/lib/leave-schedule';
 import type { Language } from '@/lib/i18n/translations';
 import type {
   ApplicationStatus,
@@ -135,11 +135,21 @@ export function getApplicantSeatLabel(
   return language === 'hi' ? seat.title_hi : seat.title_en;
 }
 
+const DECISION_ACTIONS = new Set<string>([
+  'RECOMMEND',
+  'NOT_RECOMMEND',
+  'NOT_RECOMMENDED',
+  'APPROVE',
+  'REJECT',
+]);
+
 export function canWithdrawApplication(
   app: LeaveApplication,
   logsByApp: Record<string, ApprovalLog[]>
 ): boolean {
-  const appLogs = logsByApp[app.id] ?? [];
+  const appLogs = (logsByApp[app.id] ?? []).filter((l) =>
+    DECISION_ACTIONS.has(l.action)
+  );
   return app.status === 'PENDING' && appLogs.length === 0;
 }
 
@@ -179,7 +189,9 @@ export function buildApplicantTrackingSteps(
     )
     .map((item) => {
       const seat = seatsById[item.seatId] ?? null;
-      const matchingLog = appLogs.find((l) => l.actor_seat_id === item.seatId);
+      const matchingLog = appLogs.find(
+        (l) => l.actor_seat_id === item.seatId && DECISION_ACTIONS.has(l.action)
+      );
       const isCurrent =
         trackingApp.status === 'PENDING' &&
         trackingApp.current_seat_id === item.seatId;
@@ -216,7 +228,7 @@ export interface AnnualQuotaMetrics {
 export function computeAnnualQuotaMetrics(
   applications: LeaveApplication[],
   rules: LeaveRule[],
-  year: number = new Date().getFullYear()
+  year: number = Number(getTodayIstYmd().slice(0, 4)) || new Date().getFullYear()
 ): AnnualQuotaMetrics {
   const yearPrefix = `${year}-`;
   const yearApps = applications.filter((a) => a.start_date.startsWith(yearPrefix));
@@ -453,7 +465,11 @@ export function buildLiveProgressSteps(params: {
     const seat = seatsById[candidate.seatId];
     const matchingLog = [...logs]
       .reverse()
-      .find((l) => l.actor_seat_id === candidate.seatId);
+      .find(
+        (l) =>
+          l.actor_seat_id === candidate.seatId &&
+          (DECISION_ACTIONS.has(l.action) || l.action === 'AUTO_ESCALATE')
+      );
 
     const isCurrent =
       app.status === 'PENDING' && app.current_seat_id === candidate.seatId;

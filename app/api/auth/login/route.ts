@@ -1,0 +1,305 @@
+import { NextResponse } from 'next/server';
+import { createClient as createSupabaseAdmin } from '@supabase/supabase-js';
+import { createClient } from '@/lib/supabase/server';
+import { ROLE_DEFAULT_ROUTES } from '@/lib/navigation';
+import type { UserRole } from '@/types/database';
+
+interface LoginBody {
+  identifier?: string;
+  password?: string;
+}
+
+function makeAdminClient(supabaseUrl: string, serviceRoleKey: string) {
+  return createSupabaseAdmin(supabaseUrl, serviceRoleKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+    },
+  });
+}
+
+function last10Digits(raw?: string | null): string | null {
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : null;
+}
+
+async function resolveActiveUserCredentials(
+  adminClient: ReturnType<typeof makeAdminClient>,
+  userId: string
+): Promise<{
+  authEmail: string | null;
+  authPhone: string | null;
+  role: UserRole | null;
+} | null> {
+  const { data: profileRow } = await adminClient
+    .from('profiles')
+    .select('id, role, is_active')
+    .eq('id', userId)
+    .maybeSingle();
+
+  const profile = profileRow as {
+    id: string;
+    role: UserRole;
+    is_active: boolean;
+  } | null;
+  if (!profile || !profile.is_active) {
+    return null;
+  }
+
+  const { data: userData, error } = await adminClient.auth.admin.getUserById(
+    userId
+  );
+  if (error || !userData?.user) {
+    return null;
+  }
+
+  return {
+    authEmail: userData.user.email ?? null,
+    authPhone: userData.user.phone ?? null,
+    role: profile.role,
+  };
+}
+
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_REQUESTS = 25;
+const loginRateMap = new Map<string, number[]>();
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  if (loginRateMap.size > 1000) {
+    for (const [key, list] of loginRateMap.entries()) {
+      const fresh = list.filter((ts) => now - ts < RATE_WINDOW_MS);
+      if (fresh.length === 0) loginRateMap.delete(key);
+      else loginRateMap.set(key, fresh);
+    }
+  }
+  const timestamps = (loginRateMap.get(ip) ?? []).filter(
+    (ts) => now - ts < RATE_WINDOW_MS
+  );
+  if (timestamps.length >= RATE_MAX_REQUESTS) {
+    loginRateMap.set(ip, timestamps);
+    return true;
+  }
+  timestamps.push(now);
+  loginRateMap.set(ip, timestamps);
+  return false;
+}
+
+export async function POST(request: Request) {
+  try {
+    const clientIp =
+      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      request.headers.get('x-real-ip') ||
+      'unknown';
+    if (isRateLimited(clientIp)) {
+      return NextResponse.json(
+        { error: 'Too many sign-in attempts. Please wait a minute and retry.' },
+        { status: 429 }
+      );
+    }
+
+    const body = (await request.json().catch(() => null)) as LoginBody | null;
+    const clean = (body?.identifier ?? '').trim();
+    const password = body?.password ?? '';
+
+    if (!clean || !password) {
+      return NextResponse.json(
+        { error: 'Identifier and password are required.' },
+        { status: 400 }
+      );
+    }
+
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    if (!supabaseUrl || !serviceRoleKey) {
+      return NextResponse.json(
+        {
+          code: 'SERVICE_ROLE_MISSING',
+          error: 'Service role key not configured.',
+        },
+        { status: 503 }
+      );
+    }
+
+    const adminClient = makeAdminClient(supabaseUrl, serviceRoleKey);
+    let resolved: {
+      authEmail: string | null;
+      authPhone: string | null;
+      role: UserRole | null;
+    } | null = null;
+
+    if (clean.includes('@')) {
+      resolved = { authEmail: clean.toLowerCase(), authPhone: null, role: null };
+    } else {
+      const digitsOnly = clean.replace(/\D/g, '');
+      const isNumericOnly = /^\+?[\d\s-]+$/.test(clean);
+      const mobile10 =
+        isNumericOnly && digitsOnly.length >= 10 ? digitsOnly.slice(-10) : null;
+
+      if (mobile10) {
+        const { data: seatRows } = await adminClient
+          .from('seats')
+          .select('id, user_id, current_officer_mobile, cug_number')
+          .not('user_id', 'is', null);
+
+        const activeLinkedSeats = (seatRows ?? []) as Array<{
+          id: string;
+          user_id: string | null;
+          current_officer_mobile: string | null;
+          cug_number: string | null;
+        }>;
+
+        const seatByOfficerMobile = activeLinkedSeats.find(
+          (s) => s.user_id && last10Digits(s.current_officer_mobile) === mobile10
+        );
+        if (seatByOfficerMobile?.user_id) {
+          resolved = await resolveActiveUserCredentials(
+            adminClient,
+            seatByOfficerMobile.user_id
+          );
+        }
+
+        if (!resolved) {
+          const seatByCug = activeLinkedSeats.find(
+            (s) => s.user_id && last10Digits(s.cug_number) === mobile10
+          );
+          if (seatByCug?.user_id) {
+            resolved = await resolveActiveUserCredentials(
+              adminClient,
+              seatByCug.user_id
+            );
+          }
+        }
+
+        if (!resolved) {
+          const { data: profileMatches } = await adminClient
+            .from('profiles')
+            .select('id, mobile, cug_number, is_active')
+            .eq('is_active', true)
+            .or(`mobile.ilike.%${mobile10}%,cug_number.ilike.%${mobile10}%`)
+            .limit(10);
+
+          const candidates = (profileMatches ?? []) as Array<{
+            id: string;
+            mobile: string | null;
+            cug_number: string | null;
+            is_active: boolean;
+          }>;
+
+          const exactMatch =
+            candidates.find((p) => last10Digits(p.cug_number) === mobile10) ??
+            candidates.find((p) => last10Digits(p.mobile) === mobile10);
+
+          if (exactMatch) {
+            resolved = await resolveActiveUserCredentials(
+              adminClient,
+              exactMatch.id
+            );
+          }
+        }
+      } else {
+        const upperClean = clean.toUpperCase();
+        const { data: pnoMatches } = await adminClient
+          .from('profiles')
+          .select('id, pno_number, is_active')
+          .eq('is_active', true)
+          .ilike('pno_number', clean)
+          .limit(5);
+
+        const exactPno = ((pnoMatches ?? []) as Array<{
+          id: string;
+          pno_number: string | null;
+        }>).find((p) => (p.pno_number ?? '').trim().toUpperCase() === upperClean);
+
+        if (exactPno) {
+          resolved = await resolveActiveUserCredentials(adminClient, exactPno.id);
+        }
+
+        if (!resolved) {
+          const seatCodesToCheck =
+            upperClean === 'SSP' ? ['SSP', 'SSP_AYODHYA'] : [upperClean];
+          const { data: seatMatches } = await adminClient
+            .from('seats')
+            .select('id, seat_code, user_id')
+            .not('user_id', 'is', null)
+            .in('seat_code', seatCodesToCheck)
+            .limit(2);
+
+          const matchedSeat = ((seatMatches ?? []) as Array<{
+            id: string;
+            seat_code: string;
+            user_id: string | null;
+          }>).find((s) => Boolean(s.user_id));
+
+          if (matchedSeat?.user_id) {
+            resolved = await resolveActiveUserCredentials(
+              adminClient,
+              matchedSeat.user_id
+            );
+          }
+        }
+      }
+    }
+
+    if (!resolved || (!resolved.authEmail && !resolved.authPhone)) {
+      return NextResponse.json(
+        { error: 'Invalid credentials.' },
+        { status: 401 }
+      );
+    }
+
+    const serverSupabase = await createClient();
+    const { data: signInData, error: signInError } = resolved.authEmail
+      ? await serverSupabase.auth.signInWithPassword({
+          email: resolved.authEmail,
+          password,
+        })
+      : await serverSupabase.auth.signInWithPassword({
+          phone: resolved.authPhone!.startsWith('+')
+            ? resolved.authPhone!
+            : `+${resolved.authPhone!}`,
+          password,
+        });
+
+    if (signInError || !signInData.user) {
+      return NextResponse.json(
+        { error: 'Invalid credentials.' },
+        { status: 401 }
+      );
+    }
+
+    // Verify signed-in user is active before keeping session cookies
+    const { data: profileRow } = await adminClient
+      .from('profiles')
+      .select('role, is_active')
+      .eq('id', signInData.user.id)
+      .maybeSingle();
+
+    const typedProfile = profileRow as {
+      role?: UserRole;
+      is_active?: boolean;
+    } | null;
+
+    if (!typedProfile?.is_active) {
+      await serverSupabase.auth.signOut();
+      return NextResponse.json(
+        { error: 'Account is deactivated or inactive.' },
+        { status: 403 }
+      );
+    }
+
+    const redirectTo =
+      typedProfile.role && ROLE_DEFAULT_ROUTES[typedProfile.role]
+        ? ROLE_DEFAULT_ROUTES[typedProfile.role]
+        : '/';
+
+    return NextResponse.json({ redirectTo });
+  } catch {
+    return NextResponse.json(
+      { error: 'Unable to complete login request.' },
+      { status: 500 }
+    );
+  }
+}

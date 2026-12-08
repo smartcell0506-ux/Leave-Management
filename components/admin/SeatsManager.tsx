@@ -450,6 +450,7 @@ export function SeatsManager() {
       let savedSeatId: string | null = null;
 
       if (editingSeat) {
+        const cleanSeatPhone = officerMobile.trim() || null;
         const { error } = await supabase
           .from('seats')
           .update({
@@ -458,7 +459,8 @@ export function SeatsManager() {
             title_hi: trimmedHi,
             authority_level: authorityLevel,
             current_officer_name: officerName.trim() || null,
-            current_officer_mobile: officerMobile.trim() || null,
+            current_officer_mobile: cleanSeatPhone,
+            cug_number: cleanSeatPhone,
             user_id: nextUserId,
             acting_user_id: nextActingUserId,
           })
@@ -466,8 +468,15 @@ export function SeatsManager() {
         if (error) throw error;
 
         savedSeatId = editingSeat.id;
-        await syncProfileSeatLink(editingSeat.id, editingSeat.user_id, nextUserId);
+        await syncProfileSeatLink(
+          editingSeat.id,
+          editingSeat.user_id,
+          nextUserId,
+          editingSeat.acting_user_id ?? null,
+          nextActingUserId
+        );
       } else {
+        const cleanSeatPhone = officerMobile.trim() || null;
         const { data: inserted, error } = await supabase
           .from('seats')
           .insert({
@@ -476,7 +485,8 @@ export function SeatsManager() {
             title_hi: trimmedHi,
             authority_level: authorityLevel,
             current_officer_name: officerName.trim() || null,
-            current_officer_mobile: officerMobile.trim() || null,
+            current_officer_mobile: cleanSeatPhone,
+            cug_number: cleanSeatPhone,
             user_id: nextUserId,
             acting_user_id: nextActingUserId,
           })
@@ -485,8 +495,14 @@ export function SeatsManager() {
         if (error) throw error;
 
         savedSeatId = inserted?.id ?? null;
-        if (savedSeatId && nextUserId) {
-          await syncProfileSeatLink(savedSeatId, null, nextUserId);
+        if (savedSeatId && (nextUserId || nextActingUserId)) {
+          await syncProfileSeatLink(
+            savedSeatId,
+            null,
+            nextUserId,
+            null,
+            nextActingUserId
+          );
         }
       }
 

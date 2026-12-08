@@ -43,7 +43,8 @@ async function fetchActiveLeavesForUnit(
   ranksById: Record<string, RankSnippet>;
 }> {
   const supabase = createClient();
-  await supabase.rpc('flag_overstay_leaves');
+  const { error: overstayErr } = await supabase.rpc('flag_overstay_leaves');
+  if (overstayErr) throw overstayErr;
 
   const { coveredUnits, coveredUnitIds } = await resolveMunshiCoveredUnits(
     userId,
@@ -59,20 +60,34 @@ async function fetchActiveLeavesForUnit(
     };
   }
 
-  const [appsRes, ranksRes] = await Promise.all([
-    supabase
-      .from('leave_applications')
-      .select('*')
-      .in('unit_id', coveredUnitIds)
-      .in('status', ['DEPARTED', 'OVERSTAY'])
-      .order('return_deadline_at', { ascending: true }),
+  async function fetchActiveApplications(): Promise<LeaveApplication[]> {
+    const rows: LeaveApplication[] = [];
+    const pageSize = 1000;
+    let from = 0;
+    while (true) {
+      const { data, error } = await supabase
+        .from('leave_applications')
+        .select('*')
+        .in('unit_id', coveredUnitIds)
+        .in('status', ['DEPARTED', 'OVERSTAY'])
+        .order('return_deadline_at', { ascending: true })
+        .range(from, from + pageSize - 1);
+      if (error) throw error;
+      const batch = (data ?? []) as LeaveApplication[];
+      rows.push(...batch);
+      if (batch.length < pageSize) break;
+      from += pageSize;
+    }
+    return rows;
+  }
+
+  const [applications, ranksRes] = await Promise.all([
+    fetchActiveApplications(),
     supabase.from('ranks').select('id, name_en, name_hi, code'),
   ]);
 
-  if (appsRes.error) throw appsRes.error;
   if (ranksRes.error) throw ranksRes.error;
 
-  const applications = (appsRes.data ?? []) as LeaveApplication[];
   const ranksById: Record<string, RankSnippet> = {};
   ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
     ranksById[r.id] = r;
@@ -318,7 +333,17 @@ export function MunshiActiveLeavesView() {
             const rank = applicant?.rank_id
               ? ranksById[applicant.rank_id] ?? null
               : null;
-            return { application: app, applicant, rank };
+            const unitObj = unitsById[app.unit_id];
+            return {
+              application: app,
+              applicant,
+              rank,
+              unitLabel: unitObj
+                ? language === 'hi'
+                  ? unitObj.name_hi
+                  : unitObj.name_en
+                : null,
+            };
           })}
         />
       ) : (

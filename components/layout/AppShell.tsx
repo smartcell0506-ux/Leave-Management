@@ -49,12 +49,14 @@ interface MobileBottomTab {
 function MobileBottomNav({
   role,
   authorityLevel,
+  hasLevel1Charge,
   language,
   authorityPendingCount,
   pendingTransferForceCount,
 }: {
   role: UserRole;
   authorityLevel?: AuthorityLevel | null;
+  hasLevel1Charge?: boolean;
   language: 'en' | 'hi';
   authorityPendingCount: number;
   pendingTransferForceCount: number;
@@ -67,6 +69,14 @@ function MobileBottomNav({
     href: string;
     fromKey: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!pendingNav) return;
+    const timer = window.setTimeout(() => {
+      setPendingNav(null);
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [pendingNav]);
 
   const pendingHref =
     pendingNav &&
@@ -110,7 +120,8 @@ function MobileBottomNav({
     }
 
     if (role === 'AUTHORITY') {
-      const canViewUnitForce = authorityLevel === 1;
+      const canViewUnitForce =
+        authorityLevel === 1 || Boolean(hasLevel1Charge);
       return [
         {
           id: 'mb-pending',
@@ -222,6 +233,7 @@ function MobileBottomNav({
   }, [
     role,
     authorityLevel,
+    hasLevel1Charge,
     language,
     authorityPendingCount,
     pendingTransferForceCount,
@@ -520,20 +532,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     window.dispatchEvent(new CustomEvent('ayodhya:trigger-pwa-install'));
   }
 
-  const navItems = profile
-    ? getNavItemsForProfile(
-        profile.role,
-        profile.seat?.authority_level,
-        profile.seat?.seat_code
-      )
-    : [];
-
   const heldSeats =
     profile?.held_seats && profile.held_seats.length > 0
       ? profile.held_seats
       : profile?.seat
         ? [profile.seat]
         : [];
+  const navItems = profile
+    ? getNavItemsForProfile(
+        profile.role,
+        profile.seat?.authority_level,
+        profile.seat?.seat_code,
+        heldSeats
+      )
+    : [];
   const primaryHeldSeat = heldSeats[0] ?? profile?.seat ?? null;
   const extraChargeCount = Math.max(0, heldSeats.length - 1);
   const allHeldSeatTitles = heldSeats.map((s) =>
@@ -584,7 +596,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           pathname,
           profile.role,
           profile.seat?.authority_level,
-          profile.seat?.seat_code
+          profile.seat?.seat_code,
+          heldSeats
         )
       : true;
 
@@ -1113,6 +1126,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <MobileBottomNav
             role={profile.role}
             authorityLevel={profile.seat?.authority_level}
+            hasLevel1Charge={heldSeats.some((s) => s.authority_level === 1)}
             language={language}
             authorityPendingCount={authorityPendingCount}
             pendingTransferForceCount={pendingTransferForceCount}

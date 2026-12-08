@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Loader2,
@@ -15,7 +15,7 @@ import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
-import { formatTimestampIst, LEAVE_TYPE_NAMES } from '@/lib/leave-schedule';
+import { formatTimestampIst, getTodayIstYmd, LEAVE_TYPE_NAMES } from '@/lib/leave-schedule';
 import type {
   DiscrepancyIssueType,
   ForceDiscrepancyReport,
@@ -61,7 +61,7 @@ async function fetchProfileQuotaData(
   myReports: ForceDiscrepancyReport[];
 }> {
   const supabase = createClient();
-  const currentYear = new Date().getFullYear();
+  const currentYear = Number(getTodayIstYmd().slice(0, 4)) || new Date().getFullYear();
 
   const [rulesRes, appsRes, reportsRes] = await Promise.all([
     rankId
@@ -75,7 +75,8 @@ async function fetchProfileQuotaData(
       .from('leave_applications')
       .select('leave_type, current_recommended_days, status, start_date')
       .eq('applicant_id', userId)
-      .gte('start_date', `${currentYear}-01-01`),
+      .gte('start_date', `${currentYear}-01-01`)
+      .lte('start_date', `${currentYear}-12-31`),
     unitId
       ? supabase
           .from('force_discrepancy_reports')
@@ -118,12 +119,20 @@ export function ApplicantProfileView() {
   const [issueType, setIssueType] = useState<DiscrepancyIssueType>('OTHER');
   const [details, setDetails] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const languageRef = useRef(language);
+  const profileId = profile?.id ?? null;
+  const profileRankId = profile?.rank_id ?? null;
+  const profileUnitId = profile?.unit_id ?? null;
 
   useEffect(() => {
-    if (!profile) return;
+    languageRef.current = language;
+  }, [language]);
+
+  useEffect(() => {
+    if (!profileId) return;
     let cancelled = false;
 
-    fetchProfileQuotaData(profile.id, profile.rank_id, profile.unit_id)
+    fetchProfileQuotaData(profileId, profileRankId, profileUnitId)
       .then((res) => {
         if (cancelled) return;
         setRules(res.rules);
@@ -133,7 +142,7 @@ export function ApplicantProfileView() {
       .catch((err) => {
         if (!cancelled) {
           toast.error(
-            language === 'hi'
+            languageRef.current === 'hi'
               ? 'प्रोफ़ाइल व कोटा लोड करने में त्रुटि'
               : 'Failed to load profile & quota',
             err instanceof Error ? err.message : undefined
@@ -147,9 +156,9 @@ export function ApplicantProfileView() {
     return () => {
       cancelled = true;
     };
-  }, [profile, toast, language]);
+  }, [profileId, profileRankId, profileUnitId, toast]);
 
-  const currentYear = new Date().getFullYear();
+  const currentYear = Number(getTodayIstYmd().slice(0, 4)) || new Date().getFullYear();
 
   const quotaRows = useMemo(() => {
     return ALL_LEAVE_TYPES.map((lt) => {

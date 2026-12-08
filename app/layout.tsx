@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   title: 'Ayodhya Police — Leave Management Portal',
   description:
     'Official Leave Management System for Ayodhya Police (leave.ayodhyapolice.in). Design & Developed by Smart Cell Ayodhya.',
-  manifest: '/manifest.json',
+  manifest: '/manifest.webmanifest',
   icons: {
     icon: [
       { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },

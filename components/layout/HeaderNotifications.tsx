@@ -196,21 +196,28 @@ async function loadRoleAlerts(
       });
     }
 
+    const pendingAppIds = new Set(rows.map((r) => r.id));
     const weekAgoIso = new Date(Date.now() - 7 * 86400000).toISOString();
-    const { count: reminderCount } = await supabase
-      .from('approval_logs')
-      .select('id', { count: 'exact', head: true })
-      .eq('action', 'REMINDER_SENT')
-      .in('actor_seat_id', seatIds)
-      .gte('created_at', weekAgoIso);
+    const { data: reminderLogs } = pendingAppIds.size > 0
+      ? await supabase
+          .from('approval_logs')
+          .select('application_id')
+          .eq('action', 'REMINDER_SENT')
+          .in('actor_seat_id', seatIds)
+          .gte('created_at', weekAgoIso)
+      : { data: [] };
 
-    if ((reminderCount ?? 0) > 0) {
+    const activeReminderCount = (reminderLogs ?? []).filter((r) =>
+      pendingAppIds.has(r.application_id)
+    ).length;
+
+    if (activeReminderCount > 0) {
       alerts.push({
         id: 'auth-reminders',
         severity: 'warning',
-        titleEn: `${reminderCount} Follow-Up Reminder(s)`,
-        titleHi: `${reminderCount} अनुवर्ती रिमाइंडर`,
-        detailEn: 'Reminders logged on pending applications',
+        titleEn: `${activeReminderCount} Follow-Up Reminder(s)`,
+        titleHi: `${activeReminderCount} अनुवर्ती रिमाइंडर`,
+        detailEn: 'Reminders logged on active pending applications',
         detailHi: 'सुपर एडमिन द्वारा भेजे गए रिमाइंडर',
         href: '/authority/pending',
       });
@@ -345,6 +352,18 @@ export function HeaderNotifications() {
       cancelled = true;
     };
   }, [profileId, profileActive, profileRole, profileUnitId, profileSeatId]);
+
+  useEffect(() => {
+    const onRefresh = () => {
+      void refreshAlerts();
+    };
+    window.addEventListener('ayodhya:refresh-authority-badges', onRefresh);
+    window.addEventListener('ayodhya:refresh-admin-badges', onRefresh);
+    return () => {
+      window.removeEventListener('ayodhya:refresh-authority-badges', onRefresh);
+      window.removeEventListener('ayodhya:refresh-admin-badges', onRefresh);
+    };
+  }, [refreshAlerts]);
 
   useEffect(() => {
     if (!isOpen) return;

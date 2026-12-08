@@ -4,7 +4,7 @@ const IS_LOCAL_DEV =
   self.location.hostname === 'localhost' ||
   self.location.hostname === '127.0.0.1';
 const PRECACHE_URLS = [
-  '/manifest.json',
+  '/manifest.webmanifest',
   '/ayodhya-police-logo.png',
   '/icon-192.png',
   '/icon-512.png',
@@ -73,7 +73,14 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request).catch(async () => {
         const cached = await caches.match(request);
-        return cached || Response.error();
+        if (cached) return cached;
+        return new Response(
+          '<!doctype html><html><body style="font-family:sans-serif;padding:24px;text-align:center;"><h2>You are offline</h2><p>Please check your internet connection and reload.</p></body></html>',
+          {
+            status: 503,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          }
+        );
       })
     );
     return;

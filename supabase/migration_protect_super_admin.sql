@@ -64,8 +64,11 @@ ALTER TABLE public.approval_logs
     action IN (
       'RECOMMEND',
       'NOT_RECOMMEND',
+      'NOT_RECOMMENDED',
       'APPROVE',
       'REJECT',
+      'CANCEL',
+      'RECALL',
       'AUTO_ESCALATE',
       'AUTO_EXPIRE',
       'REMINDER_SENT'

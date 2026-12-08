@@ -133,10 +133,12 @@ async function fetchMunshiDeskData(
   const supabase = createClient();
 
   // Ensure overstay & midnight expiry sync completes before loading GD desk records
-  await Promise.all([
+  const [overstayRes, expireRes] = await Promise.all([
     supabase.rpc('flag_overstay_leaves'),
     supabase.rpc('expire_unactioned_leaves'),
   ]);
+  if (overstayRes.error) throw overstayRes.error;
+  if (expireRes.error) throw expireRes.error;
 
   const { allUnits, gdUnits, coveredUnits, coveredUnitIds } =
     await resolveMunshiCoveredUnits(userId, profileUnitId);
@@ -159,7 +161,7 @@ async function fetchMunshiDeskData(
     ...coveredUnitIds.map((id) => `and(to_unit_id.eq.${id},status.eq.APPROVED)`),
   ].join(',');
 
-  const [applications, ranksRes, unitStaff, transfersRes] = await Promise.all([
+  const [applications, ranksRes, unitStaff, transferRequests] = await Promise.all([
     fetchAllRange<LeaveApplication>((from, to) =>
       supabase
         .from('leave_applications')
@@ -180,18 +182,17 @@ async function fetchMunshiDeskData(
         .order('full_name', { ascending: true })
         .range(from, to)
     ),
-    supabase
-      .from('unit_transfer_requests')
-      .select('*')
-      .or(transferOrFilter)
-      .order('created_at', { ascending: false })
-      .range(0, 999),
+    fetchAllRange<UnitTransferRequest>((from, to) =>
+      supabase
+        .from('unit_transfer_requests')
+        .select('*')
+        .or(transferOrFilter)
+        .order('created_at', { ascending: false })
+        .range(from, to)
+    ),
   ]);
 
   if (ranksRes.error) throw ranksRes.error;
-  if (transfersRes.error) throw transfersRes.error;
-
-  const transferRequests = (transfersRes.data ?? []) as UnitTransferRequest[];
   const ranksById: Record<string, RankSnippet> = {};
   ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
     ranksById[r.id] = r;
@@ -780,7 +781,7 @@ export function MunshiGdDeskView() {
         ? `Emergency Override Departure: ${overrideRemark.trim()}`
         : null;
 
-      const { error } = await supabase
+      const { data: updatedDep, error } = await supabase
         .from('leave_applications')
         .update({
           status: 'DEPARTED',
@@ -788,9 +789,18 @@ export function MunshiGdDeskView() {
           departed_at: departedIso,
           gd_remarks: remarkToSave,
         })
-        .eq('id', departApp.id);
+        .eq('id', departApp.id)
+        .eq('status', 'APPROVED')
+        .select('id')
+        .maybeSingle();
 
       if (error) throw error;
+      if (!updatedDep) {
+        void reloadDesk();
+        throw new Error(
+          'This leave was already updated or moved by another officer. Desk refreshed.'
+        );
+      }
 
       toast.success(
         language === 'hi' ? 'रवानगी दर्ज हो गई' : 'Departure recorded',
@@ -851,7 +861,7 @@ export function MunshiGdDeskView() {
         .filter(Boolean)
         .join(' | ');
 
-      const { error } = await supabase
+      const { data: updatedRet, error } = await supabase
         .from('leave_applications')
         .update({
           status: 'RETURNED',
@@ -859,9 +869,18 @@ export function MunshiGdDeskView() {
           returned_at: returnedIso,
           gd_remarks: combinedNotes || null,
         })
-        .eq('id', returnApp.id);
+        .eq('id', returnApp.id)
+        .in('status', ['DEPARTED', 'OVERSTAY'])
+        .select('id')
+        .maybeSingle();
 
       if (error) throw error;
+      if (!updatedRet) {
+        void reloadDesk();
+        throw new Error(
+          'This leave was already updated by another officer. Desk refreshed.'
+        );
+      }
 
       toast.success(
         language === 'hi' ? 'आमद दर्ज हो गई' : 'Return recorded',
@@ -920,7 +939,8 @@ export function MunshiGdDeskView() {
   ];
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
+    <div className="mx-auto max-w-7xl space-y-6 pb-24 md:pb-8">
+      <div className="no-print space-y-6">
       <Suspense fallback={null}>
         <MunshiTabQuerySync
           onSelectTab={(nextTab) => {
@@ -1783,6 +1803,7 @@ export function MunshiGdDeskView() {
           )}
         </>
       )}
+      </div>
 
       {/* Mark Departed Modal */}
       <Modal
@@ -2268,7 +2289,18 @@ export function MunshiGdDeskView() {
             </thead>
             <tbody>
               {unitScopedApps
-                .filter((a) => ['APPROVED', 'DEPARTED', 'OVERSTAY'].includes(a.status))
+                .filter((a) => {
+                  if (['APPROVED', 'DEPARTED', 'OVERSTAY'].includes(a.status)) {
+                    return true;
+                  }
+                  if (a.status === 'RETURNED' && a.returned_at) {
+                    const returnedIstYmd = new Date(
+                      a.returned_at
+                    ).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+                    return returnedIstYmd === getTodayIstYmd();
+                  }
+                  return false;
+                })
                 .map((app) => {
                   const applicant = applicantsById[app.applicant_id];
                   const rank = applicant?.rank_id ? ranksById[applicant.rank_id] : null;

@@ -56,39 +56,63 @@ export function buildSeatAutoFill(
 export async function syncProfileSeatLink(
   seatId: string,
   previousUserId: string | null,
-  nextUserId: string | null
+  nextUserId: string | null,
+  previousActingUserId: string | null = null,
+  nextActingUserId: string | null = null
 ) {
   const supabase = createClient();
 
-  if (previousUserId && previousUserId !== nextUserId) {
-    const [{ data: prevProfile, error: prevErr }, { data: otherSeats, error: otherErr }] =
-      await Promise.all([
-        supabase
-          .from('profiles')
-          .select('seat_id, role')
-          .eq('id', previousUserId)
-          .maybeSingle(),
-        supabase
-          .from('seats')
-          .select('id')
-          .eq('user_id', previousUserId)
-          .neq('id', seatId)
-          .limit(1),
-      ]);
+  const nextHolders = new Set(
+    [nextUserId, nextActingUserId].filter((id): id is string => Boolean(id))
+  );
+  const removedHolders = Array.from(
+    new Set(
+      [previousUserId, previousActingUserId].filter(
+        (id): id is string => Boolean(id) && !nextHolders.has(id as string)
+      )
+    )
+  );
+
+  for (const prevId of removedHolders) {
+    const [
+      { data: prevProfile, error: prevErr },
+      { data: otherSeats, error: otherErr },
+      { data: munshiUnits, error: munshiErr },
+    ] = await Promise.all([
+      supabase
+        .from('profiles')
+        .select('seat_id, role')
+        .eq('id', prevId)
+        .maybeSingle(),
+      supabase
+        .from('seats')
+        .select('id')
+        .or(`user_id.eq.${prevId},acting_user_id.eq.${prevId}`)
+        .neq('id', seatId)
+        .limit(1),
+      supabase
+        .from('units')
+        .select('id')
+        .eq('munshi_user_id', prevId)
+        .eq('is_active', true)
+        .limit(1),
+    ]);
 
     if (prevErr) throw prevErr;
     if (otherErr) throw otherErr;
+    if (munshiErr) throw munshiErr;
 
     const remainingSeatId = otherSeats?.[0]?.id ?? null;
     const isSuperAdmin = prevProfile?.role === 'SUPER_ADMIN';
+    const hasMunshiDesk = Boolean(munshiUnits && munshiUnits.length > 0);
     if (!remainingSeatId) {
       const { error: clearErr } = await supabase
         .from('profiles')
         .update({
           seat_id: null,
-          ...(isSuperAdmin ? {} : { role: 'APPLICANT' }),
+          ...(isSuperAdmin ? {} : { role: hasMunshiDesk ? 'MUNSHI' : 'APPLICANT' }),
         })
-        .eq('id', previousUserId);
+        .eq('id', prevId);
       if (clearErr) throw clearErr;
     } else if (prevProfile?.seat_id === seatId || !prevProfile?.seat_id) {
       const { error: reassignErr } = await supabase
@@ -97,16 +121,16 @@ export async function syncProfileSeatLink(
           seat_id: remainingSeatId,
           ...(isSuperAdmin ? {} : { role: 'AUTHORITY' }),
         })
-        .eq('id', previousUserId);
+        .eq('id', prevId);
       if (reassignErr) throw reassignErr;
     }
   }
 
-  if (nextUserId) {
+  for (const holderId of nextHolders) {
     const { data: nextProfile, error: nextErr } = await supabase
       .from('profiles')
       .select('seat_id, role')
-      .eq('id', nextUserId)
+      .eq('id', holderId)
       .maybeSingle();
 
     if (nextErr) throw nextErr;
@@ -117,7 +141,7 @@ export async function syncProfileSeatLink(
         ...(nextProfile?.role === 'SUPER_ADMIN' ? {} : { role: 'AUTHORITY' }),
         seat_id: nextProfile?.seat_id ?? seatId,
       })
-      .eq('id', nextUserId);
+      .eq('id', holderId);
     if (linkErr) throw linkErr;
   }
 }

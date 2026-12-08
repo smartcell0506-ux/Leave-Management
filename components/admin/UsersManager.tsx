@@ -106,37 +106,41 @@ async function syncSeatHolderOnProfileChange(
   officerMobile?: string | null
 ) {
   if (previousSeatId && previousSeatId !== nextSeatId) {
-    await supabase
+    const { error: clearPrevErr } = await supabase
       .from('seats')
       .update({ user_id: null })
       .eq('id', previousSeatId)
       .eq('user_id', targetUserId);
+    if (clearPrevErr) throw clearPrevErr;
   }
 
   if (nextSeatId) {
     // Check previous primary holders of nextSeatId without clearing multi-seat holdings of targetUserId
-    const { data: prevHolders } = await supabase
+    const { data: prevHolders, error: holdersErr } = await supabase
       .from('profiles')
       .select('id, role')
       .eq('seat_id', nextSeatId)
       .neq('id', targetUserId);
+    if (holdersErr) throw holdersErr;
 
     for (const prev of prevHolders ?? []) {
-      const { data: remainingPrevSeats } = await supabase
+      const { data: remainingPrevSeats, error: remErr } = await supabase
         .from('seats')
         .select('id')
-        .eq('user_id', prev.id)
+        .or(`user_id.eq.${prev.id},acting_user_id.eq.${prev.id}`)
         .neq('id', nextSeatId)
         .limit(1);
+      if (remErr) throw remErr;
       const nextPrevSeatId = remainingPrevSeats?.[0]?.id ?? null;
 
-      await supabase
+      const { error: updatePrevErr } = await supabase
         .from('profiles')
         .update({
           seat_id: nextPrevSeatId,
           role: nextPrevSeatId ? 'AUTHORITY' : prev.role === 'AUTHORITY' ? 'APPLICANT' : prev.role,
         })
         .eq('id', prev.id);
+      if (updatePrevErr) throw updatePrevErr;
     }
 
     const seatPayload: {
@@ -146,17 +150,22 @@ async function syncSeatHolderOnProfileChange(
     } = { user_id: targetUserId };
     if (officerName !== undefined) seatPayload.current_officer_name = officerName;
     if (officerMobile) {
-      const { data: existingSeat } = await supabase
+      const { data: existingSeat, error: seatReadErr } = await supabase
         .from('seats')
         .select('current_officer_mobile')
         .eq('id', nextSeatId)
         .maybeSingle();
+      if (seatReadErr) throw seatReadErr;
       if (!existingSeat?.current_officer_mobile) {
         seatPayload.current_officer_mobile = officerMobile;
       }
     }
 
-    await supabase.from('seats').update(seatPayload).eq('id', nextSeatId);
+    const { error: seatUpdateErr } = await supabase
+      .from('seats')
+      .update(seatPayload)
+      .eq('id', nextSeatId);
+    if (seatUpdateErr) throw seatUpdateErr;
   }
 }
 
@@ -179,7 +188,7 @@ async function fetchPersonnelDirectory(): Promise<{
   seats: Seat[];
 }> {
   const supabase = createClient();
-  const [rawProfiles, ranksRes, unitsRes, seatsRes] = await Promise.all([
+  const [rawProfiles, ranksRes, unitsRes, allSeats] = await Promise.all([
     fetchAllProfiles(supabase),
     supabase
       .from('ranks')
@@ -191,20 +200,21 @@ async function fetchPersonnelDirectory(): Promise<{
       .select('*')
       .order('name_en', { ascending: true })
       .range(0, 999),
-    supabase
-      .from('seats')
-      .select('*')
-      .order('authority_level', { ascending: true })
-      .order('seat_code', { ascending: true }),
+    fetchAllRange<Seat>((from, to) =>
+      supabase
+        .from('seats')
+        .select('*')
+        .order('authority_level', { ascending: true })
+        .order('seat_code', { ascending: true })
+        .range(from, to)
+    ),
   ]);
 
   if (ranksRes.error) throw ranksRes.error;
   if (unitsRes.error) throw unitsRes.error;
-  if (seatsRes.error) throw seatsRes.error;
 
   const allRanks = (ranksRes.data ?? []) as Rank[];
   const allUnits = (unitsRes.data ?? []) as Unit[];
-  const allSeats = (seatsRes.data ?? []) as Seat[];
 
   const ranksById = new Map<string, Rank>();
   allRanks.forEach((r) => ranksById.set(r.id, r));
@@ -497,6 +507,14 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           .eq('id', editingProfile.id);
 
         if (error) throw error;
+
+        if (editingProfile.role === 'MUNSHI' && role !== 'MUNSHI') {
+          const { error: clearMunshiErr } = await supabase
+            .from('units')
+            .update({ munshi_user_id: null })
+            .eq('munshi_user_id', editingProfile.id);
+          if (clearMunshiErr) throw clearMunshiErr;
+        }
 
         await syncSeatHolderOnProfileChange(
           supabase,
@@ -1088,6 +1106,19 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
         .eq('id', transferTarget.id);
 
       if (error) throw error;
+
+      if (
+        transferTarget.role === 'MUNSHI' &&
+        transferTarget.unit_id &&
+        transferTarget.unit_id !== transferUnitId
+      ) {
+        const { error: clearOldMunshiErr } = await supabase
+          .from('units')
+          .update({ munshi_user_id: null })
+          .eq('munshi_user_id', transferTarget.id)
+          .eq('id', transferTarget.unit_id);
+        if (clearOldMunshiErr) throw clearOldMunshiErr;
+      }
 
       if (transferTarget.role === 'AUTHORITY') {
         await syncSeatHolderOnProfileChange(
@@ -1837,7 +1868,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
         title={language === 'hi' ? 'पासवर्ड रीसेट करें' : 'Reset User Password'}
         subtitle={
           resetTarget
-            ? `${resetTarget.full_name} (PNO: ${resetTarget.pno_number})`
+            ? `${resetTarget.full_name} (PNO: ${resetTarget.pno_number || 'Gazetted'})`
             : undefined
         }
         maxWidthClass="max-w-md"

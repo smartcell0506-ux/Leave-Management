@@ -71,10 +71,12 @@ async function fetchUnitLeaveStatusData(
     ? `id.eq.${profileSeatId},user_id.eq.${userId},acting_user_id.eq.${userId}`
     : `user_id.eq.${userId},acting_user_id.eq.${userId}`;
 
-  const { data: seatsData } = await supabase
+  const { data: seatsData, error: seatsError } = await supabase
     .from('seats')
     .select('id, seat_code, title_en, title_hi')
     .or(seatFilter);
+
+  if (seatsError) throw seatsError;
 
   const heldSeats = (seatsData ?? []) as Pick<
     Seat,
@@ -707,7 +709,7 @@ export function UnitLeaveStatusView() {
                         {applicant?.full_name ?? '—'}
                       </p>
                       <p className="font-mono text-[11px] text-slate-500">
-                        {applicant?.pno_number || 'Gazetted'}
+                        {applicant ? applicant.pno_number || 'Gazetted' : '—'}
                         {rank ? ` · ${rank.code}` : ''}
                       </p>
                     </div>

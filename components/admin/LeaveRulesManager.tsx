@@ -1213,7 +1213,46 @@ export function LeaveRulesManager() {
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
+              {/* Mobile Leave Rules Cards (< 768px) */}
+              <div className="divide-y divide-slate-100 md:hidden">
+                {LEAVE_TYPES.map((leaveType) => {
+                  const key = ruleKey(rank.id, leaveType);
+                  const existing = ruleByKey.get(key);
+                  const draft = drafts[key];
+                  return (
+                    <div
+                      key={leaveType}
+                      className="flex items-center justify-between gap-3 px-4 py-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900">{leaveType}</p>
+                        {existing && draft ? (
+                          <p className="mt-0.5 text-[11px] text-slate-600">
+                            Max {draft.max_days_per_application}d · Quota{' '}
+                            {draft.annual_quota_days ?? '∞'} · L1:{draft.level_1_max_days}d · L2:
+                            {draft.level_2_max_days}d · L3:{draft.level_3_max_days}d ·{' '}
+                            {draft.is_active ? 'Active' : 'Off'}
+                          </p>
+                        ) : (
+                          <p className="mt-0.5 text-[11px] text-slate-400">
+                            Not configured
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openRuleModal(rank.id, leaveType)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                      >
+                        <Edit2 className="h-3 w-3" />
+                        <span>{existing ? 'Edit' : 'Add'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden overflow-x-auto md:block">
                 <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
                   <thead className="bg-white text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>

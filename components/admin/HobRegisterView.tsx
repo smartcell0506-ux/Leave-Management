@@ -450,7 +450,51 @@ export function HobRegisterView() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile EL Cards (< 768px) */}
+          <div className="no-print space-y-3 p-3 md:hidden">
+            {filteredRows.map((app, index) => {
+              const applicant = data?.profilesById[app.applicant_id];
+              const rank = applicant?.rank_id
+                ? data?.ranksById[applicant.rank_id]
+                : null;
+              const unit = unitsById[app.unit_id];
+              const { approverLabel } = getApproverSummary(app);
+              return (
+                <div
+                  key={app.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50/40 p-3.5 space-y-1.5 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">
+                        {index + 1}. {applicant?.full_name ?? '—'}
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-500">
+                        {applicant?.pno_number || 'Gazetted'}
+                        {rank ? ` · ${rank.code}` : ''}
+                      </p>
+                    </div>
+                    <span className="rounded bg-[#0F2744]/10 px-2 py-0.5 font-bold text-[#0F2744]">
+                      {app.current_recommended_days}d EL
+                    </span>
+                  </div>
+                  <p className="text-slate-700">
+                    {unit ? (language === 'hi' ? unit.name_hi : unit.name_en) : '—'} ·{' '}
+                    {formatDisplayDate(app.start_date, language)} –{' '}
+                    {formatDisplayDate(app.end_date, language)}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Approved By: {approverLabel}
+                  </p>
+                  <p className="font-mono text-[11px] text-slate-500">
+                    Dep GD: {app.gd_departure_no ?? '—'} · Ret GD: {app.gd_return_no ?? '—'}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block print:block">
             <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
               <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-600">
                 <tr>

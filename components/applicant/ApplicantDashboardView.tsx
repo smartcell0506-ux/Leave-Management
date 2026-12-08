@@ -71,6 +71,7 @@ export function ApplicantDashboardView() {
     rules,
     isLoading,
     isRefreshing,
+    loadError,
     handleManualRefresh,
   } = useApplicantLeaveSync({
     profileId,
@@ -302,6 +303,27 @@ export function ApplicantDashboardView() {
           </Link>
         </div>
       </header>
+
+      {loadError && applications.length === 0 && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900"
+        >
+          <span>
+            {language === 'hi'
+              ? 'डैशबोर्ड लोड करने में त्रुटि: '
+              : 'Error loading dashboard: '}
+            {loadError}
+          </span>
+          <button
+            type="button"
+            onClick={handleManualRefresh}
+            className="rounded-lg bg-red-700 px-3 py-1.5 font-semibold text-white hover:bg-red-800"
+          >
+            {language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}
+          </button>
+        </div>
+      )}
 
       {/* Active Leave Live Tracker Card */}
       {!isLoading && activeApplication && (

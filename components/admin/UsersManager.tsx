@@ -1272,10 +1272,111 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           </p>
         </div>
       ) : (
-        <div className="-mx-3.5 overflow-x-auto px-3.5 sm:mx-0 sm:px-0">
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-            <div className="overflow-x-auto">
-              <table className="min-w-[820px] w-full divide-y divide-slate-200 text-left text-sm">
+        <div className="space-y-3 pb-24 md:pb-8">
+          {/* Mobile Personnel Cards (< 768px) */}
+          <div className="space-y-3 md:hidden">
+            {filteredProfiles.slice(0, displayLimit).map((p) => {
+              const isSuperAdminAccount = p.role === 'SUPER_ADMIN';
+              return (
+                <div
+                  key={p.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setLeaveProfileTarget(p)}
+                        className="text-left text-sm font-semibold text-slate-900 underline-offset-2 hover:underline"
+                      >
+                        {p.full_name}
+                      </button>
+                      <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                        {p.pno_number
+                          ? `PNO: ${p.pno_number}`
+                          : p.seat?.seat_code
+                            ? `SEAT: ${p.seat.seat_code}`
+                            : 'Gazetted (No PNO)'}
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                        ROLE_BADGE_STYLES[p.role]
+                      }`}
+                    >
+                      {p.role}
+                    </span>
+                  </div>
+
+                  <div className="text-xs text-slate-600 space-y-1">
+                    <p>
+                      {p.rank ? `${p.rank.name_en} (${p.rank.code})` : '—'} ·{' '}
+                      {p.unit ? p.unit.name_en : '—'}
+                    </p>
+                    <p className="font-mono text-[11px] text-slate-500">
+                      {p.cug_number ? `CUG: ${p.cug_number}` : p.mobile || '—'}
+                      {p.role === 'AUTHORITY' && p.seat ? ` · ${p.seat.seat_code}` : ''}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setLeaveProfileTarget(p)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#0F2744]/20 bg-[#0F2744]/5 px-2.5 py-1.5 text-[11px] font-semibold text-[#0F2744]"
+                    >
+                      <ClipboardList className="h-3.5 w-3.5" />
+                      <span>{language === 'hi' ? 'प्रोफ़ाइल' : 'Leave Profile'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openTransferModal(p)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] font-medium text-sky-800"
+                    >
+                      <ArrowRightLeft className="h-3.5 w-3.5" />
+                      <span>{language === 'hi' ? 'स्थानान्तरण' : 'Transfer'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(p)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700"
+                    >
+                      <Edit2 className="h-3.5 w-3.5" />
+                      <span>{language === 'hi' ? 'संपादित' : 'Edit'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canCreateAuthUsers}
+                      onClick={() => openResetPasswordModal(p)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 disabled:opacity-50"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      <span>{language === 'hi' ? 'पासवर्ड' : 'Password'}</span>
+                    </button>
+                    {!isSuperAdminAccount && (
+                      <button
+                        type="button"
+                        disabled={togglingId === p.id}
+                        onClick={() => handleToggleActive(p)}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
+                          p.is_active
+                            ? 'border-rose-200 bg-rose-50 text-rose-700'
+                            : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        }`}
+                      >
+                        <span>{p.is_active ? 'Deactivate' : 'Activate'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden -mx-3.5 overflow-x-auto px-3.5 sm:mx-0 sm:px-0 md:block">
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+              <div className="overflow-x-auto">
+                <table className="min-w-[820px] w-full divide-y divide-slate-200 text-left text-sm">
                 <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
                     <th className="sticky left-0 z-10 bg-slate-50 px-4 py-3.5 md:static">
@@ -1498,10 +1599,13 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                   );
                 })}
               </tbody>
-            </table>
+              </table>
+            </div>
           </div>
+          </div>
+
           {filteredProfiles.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/60 px-4 py-3 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 shadow-2xs">
               <span>
                 Showing{' '}
                 <strong className="text-slate-900">
@@ -1522,7 +1626,6 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
               )}
             </div>
           )}
-          </div>
         </div>
       )}
 

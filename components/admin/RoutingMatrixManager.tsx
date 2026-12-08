@@ -491,9 +491,112 @@ export function RoutingMatrixManager() {
           </p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+        <div className="space-y-3 pb-24 md:pb-8">
+          {/* Mobile Routing Cards (< 768px) */}
+          <div className="space-y-3 md:hidden">
+            {filteredUnits.map((unit) => {
+              const draft = drafts[unit.id] ?? {
+                level_1_seat_id: '',
+                level_2_seat_id: '',
+                level_3_seat_id: '',
+                level_4_seat_id: '',
+              };
+              const dirty = isRowDirty(unit.id);
+              const isConfigured = Boolean(savedMatrix[unit.id]?.level_4_seat_id);
+              const isRowSaving = savingUnitId === unit.id;
+              return (
+                <div
+                  key={unit.id}
+                  className={`rounded-2xl border p-4 shadow-2xs space-y-2.5 text-xs ${
+                    dirty ? 'border-amber-300 bg-amber-50/30' : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">{unit.name_en}</p>
+                      <p className="text-[11px] text-slate-500">{unit.unit_type}</p>
+                    </div>
+                    {dirty ? (
+                      <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                        Unsaved
+                      </span>
+                    ) : isConfigured ? (
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700">
+                        <Check className="h-3 w-3" />
+                        Configured
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-medium text-slate-400">
+                        Not set
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    {([1, 2, 3, 4] as const).map((lvl) => {
+                      const field =
+                        lvl === 1
+                          ? 'level_1_seat_id'
+                          : lvl === 2
+                            ? 'level_2_seat_id'
+                            : lvl === 3
+                              ? 'level_3_seat_id'
+                              : 'level_4_seat_id';
+                      const label =
+                        lvl === 1
+                          ? 'Level 1 (SHO)'
+                          : lvl === 2
+                            ? 'Level 2 (CO)'
+                            : lvl === 3
+                              ? 'Level 3 (Addl. SP)'
+                              : 'Level 4 (SSP) *';
+                      return (
+                        <div key={lvl}>
+                          <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                            {label}
+                          </label>
+                          <select
+                            value={draft[field]}
+                            onChange={(e) => updateDraft(unit.id, field, e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                          >
+                            <option value="">
+                              {lvl === 4 ? 'Select SSP (Required)' : 'Skip / None'}
+                            </option>
+                            {seatsByLevel[lvl].map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.title_en} ({s.seat_code})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isRowSaving || isBulkSaving || (!dirty && isConfigured)}
+                    onClick={() => saveUnitRouting(unit)}
+                    className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold ${
+                      dirty
+                        ? 'bg-[#0F2744] text-white'
+                        : 'border border-slate-200 bg-white text-slate-600 disabled:opacity-50'
+                    }`}
+                  >
+                    {isRowSaving ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    <span>Save Routing</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs md:block">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
               <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="min-w-[200px] px-4 py-3.5">
@@ -658,7 +761,8 @@ export function RoutingMatrixManager() {
                   );
                 })}
               </tbody>
-            </table>
+              </table>
+            </div>
           </div>
         </div>
       )}

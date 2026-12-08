@@ -52,9 +52,7 @@ export async function updateSession(request: NextRequest) {
   const isPublicApiRoute =
     pathname.startsWith('/api/cron/') || pathname.startsWith('/api/auth/');
   const isManifestRoute =
-    pathname === '/manifest.webmanifest' ||
-    pathname === '/manifest.json' ||
-    pathname === '/sw.js';
+    pathname === '/manifest.webmanifest' || pathname === '/sw.js';
 
   if (
     !hasAuthenticatedUser &&

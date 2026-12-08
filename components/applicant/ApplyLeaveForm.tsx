@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { compressImageForUpload } from '@/lib/image-compression';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
@@ -511,17 +512,18 @@ export function ApplyLeaveForm() {
       const supabase = createClient();
 
       if (attachmentFile) {
-        const cleanName = attachmentFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const fileToUpload = await compressImageForUpload(attachmentFile);
+        const cleanName = fileToUpload.name.replace(/[^a-zA-Z0-9._-]/g, '_');
         const storagePath = `${profile.id}/${Date.now()}-${cleanName}`;
         const { error: uploadError } = await supabase.storage
           .from('leave-attachments')
-          .upload(storagePath, attachmentFile, {
+          .upload(storagePath, fileToUpload, {
             cacheControl: '3600',
             upsert: false,
           });
         if (uploadError) throw uploadError;
         uploadedPath = storagePath;
-        uploadedName = attachmentFile.name;
+        uploadedName = fileToUpload.name;
       }
 
       const departureEligibleAt = calculateDepartureEligibleIso(
@@ -1172,9 +1174,25 @@ export function ApplyLeaveForm() {
                   type="file"
                   accept="application/pdf,image/jpeg,image/png,image/webp"
                   disabled={isSubmitting}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0] ?? null;
-                    if (file && file.size > 3 * 1024 * 1024) {
+                  onChange={async (e) => {
+                    const rawFile = e.target.files?.[0] ?? null;
+                    if (!rawFile) {
+                      setAttachmentFile(null);
+                      return;
+                    }
+                    if (rawFile.size > 5 * 1024 * 1024) {
+                      toast.error(
+                        language === 'hi' ? 'फ़ाइल बहुत बड़ी है' : 'File too large',
+                        language === 'hi'
+                          ? 'अधिकतम 5 MB की PDF या फोटो चुनें।'
+                          : 'Please select a PDF or image smaller than 5 MB.'
+                      );
+                      e.target.value = '';
+                      setAttachmentFile(null);
+                      return;
+                    }
+                    const prepared = await compressImageForUpload(rawFile);
+                    if (prepared.size > 3 * 1024 * 1024) {
                       toast.error(
                         language === 'hi' ? 'फ़ाइल बहुत बड़ी है' : 'File too large',
                         language === 'hi'
@@ -1185,7 +1203,7 @@ export function ApplyLeaveForm() {
                       setAttachmentFile(null);
                       return;
                     }
-                    setAttachmentFile(file);
+                    setAttachmentFile(prepared);
                   }}
                   className="block w-full max-w-md cursor-pointer rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-[#0F2744] file:px-3 file:py-1 file:text-xs file:font-semibold file:text-white hover:file:bg-[#16365C]"
                 />
@@ -1201,7 +1219,13 @@ export function ApplyLeaveForm() {
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
                   >
                     <X className="h-3.5 w-3.5" />
-                    <span>{attachmentFile.name}</span>
+                    <span>
+                      {attachmentFile.name} (
+                      {attachmentFile.size >= 1024 * 1024
+                        ? `${(attachmentFile.size / (1024 * 1024)).toFixed(1)} MB`
+                        : `${Math.max(1, Math.round(attachmentFile.size / 1024))} KB`}
+                      )
+                    </span>
                   </button>
                 )}
               </div>

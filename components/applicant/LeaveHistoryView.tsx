@@ -62,6 +62,7 @@ export function LeaveHistoryView() {
     rules,
     isLoading,
     isRefreshing,
+    loadError,
     handleManualRefresh,
   } = useApplicantLeaveSync({
     profileId,
@@ -234,6 +235,26 @@ export function LeaveHistoryView() {
       {/* Applications List */}
       {isLoading ? (
         <TableSkeleton rows={5} columns={6} />
+      ) : loadError && applications.length === 0 ? (
+        <div
+          role="alert"
+          className="rounded-2xl border border-red-200 bg-white p-6 text-center shadow-2xs"
+        >
+          <p className="text-sm font-semibold text-red-900">
+            {language === 'hi'
+              ? 'अवकाश इतिहास लोड करने में त्रुटि'
+              : 'Unable to Load Leave History'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">{loadError}</p>
+          <button
+            type="button"
+            onClick={handleManualRefresh}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>{language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}</span>
+          </button>
+        </div>
       ) : applications.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <History className="mx-auto h-8 w-8 text-slate-400" />

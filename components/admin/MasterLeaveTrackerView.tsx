@@ -27,6 +27,7 @@ import { AttachmentViewButton } from '@/components/ui/AttachmentViewButton';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import {
+  addDaysToYmd,
   downloadCsv,
   formatDisplayDate,
   formatTimestampIst,
@@ -120,7 +121,9 @@ function normalizeTenDigitIndianMobile(raw: string | null | undefined): string |
   return digits.slice(-10);
 }
 
-async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
+async function fetchMasterLeaveData(
+  includeAllHistory: boolean = false
+): Promise<MasterLeaveData> {
   const supabase = createClient();
 
   // Ensure overstay & midnight expiry sync completes before loading master room
@@ -129,15 +132,19 @@ async function fetchMasterLeaveData(): Promise<MasterLeaveData> {
     supabase.rpc('expire_unactioned_leaves'),
   ]);
 
+  const cutoffYmd = addDaysToYmd(getTodayIstYmd(), -180);
+
   const [applications, unitsRes, ranksRes, seatsRes, routingRes, settingsRes] =
     await Promise.all([
-      fetchAllRange<LeaveApplication>((from, to) =>
-        supabase
-          .from('leave_applications')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .range(from, to)
-      ),
+      fetchAllRange<LeaveApplication>((from, to) => {
+        let q = supabase.from('leave_applications').select('*');
+        if (!includeAllHistory) {
+          q = q.or(
+            `status.in.(PENDING,APPROVED,DEPARTED,OVERSTAY),start_date.gte.${cutoffYmd}`
+          );
+        }
+        return q.order('created_at', { ascending: false }).range(from, to);
+      }),
       supabase
         .from('units')
         .select('id, name_en, name_hi, unit_type, is_active, created_at')
@@ -272,6 +279,8 @@ export function MasterLeaveTrackerView() {
 
   const [data, setData] = useState<MasterLeaveData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [includeAllHistory, setIncludeAllHistory] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -307,28 +316,29 @@ export function MasterLeaveTrackerView() {
 
   const loadData = useCallback(async () => {
     try {
-      const nextData = await fetchMasterLeaveData();
+      const nextData = await fetchMasterLeaveData(includeAllHistory);
       loadedJourneyIdsRef.current.clear();
       setLoadedJourneyLogs({});
       setJourneyFetchError(null);
+      setLoadError(null);
       setData(nextData);
       setNowMs(Date.now());
     } catch (err) {
-      toast.error(
-        'Failed to load Master Leave Tracker',
-        err instanceof Error ? err.message : 'Please try again.'
-      );
+      const msg = err instanceof Error ? err.message : 'Please try again.';
+      setLoadError(msg);
+      toast.error('Failed to load Master Leave Tracker', msg);
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [toast]);
+  }, [includeAllHistory, toast]);
 
   useEffect(() => {
     let cancelled = false;
-    fetchMasterLeaveData()
+    fetchMasterLeaveData(includeAllHistory)
       .then((nextData) => {
         if (!cancelled) {
+          setLoadError(null);
           setData(nextData);
           setNowMs(Date.now());
         }
@@ -341,6 +351,7 @@ export function MasterLeaveTrackerView() {
               : typeof err === 'object' && err !== null && 'message' in err
                 ? String((err as { message: unknown }).message)
                 : 'Please try again.';
+          setLoadError(msg);
           toast.error('Failed to load Master Leave Tracker', msg);
         }
       })
@@ -350,7 +361,7 @@ export function MasterLeaveTrackerView() {
     return () => {
       cancelled = true;
     };
-  }, [toast]);
+  }, [includeAllHistory, toast]);
 
   const journeyAppId = journeyApp?.id ?? null;
 
@@ -749,6 +760,30 @@ export function MasterLeaveTrackerView() {
           <button
             type="button"
             onClick={() => {
+              setIsLoading(true);
+              setIncludeAllHistory((prev) => !prev);
+            }}
+            disabled={isLoading || isRefreshing}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold shadow-2xs transition-colors disabled:opacity-60 ${
+              includeAllHistory
+                ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <span>
+              {includeAllHistory
+                ? language === 'hi'
+                  ? 'पूर्ण इतिहास सक्रिय'
+                  : 'Archive: All'
+                : language === 'hi'
+                  ? 'अंतिम 180 दिन + सक्रिय'
+                  : 'Scope: 180d + Active'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               setIsRefreshing(true);
               void loadData();
             }}
@@ -1013,6 +1048,29 @@ export function MasterLeaveTrackerView() {
       {/* Master Leave Applications Table */}
       {isLoading ? (
         <TableSkeleton rows={8} columns={4} />
+      ) : loadError && !data ? (
+        <div
+          role="alert"
+          className="rounded-2xl border border-red-200 bg-white p-6 text-center shadow-2xs"
+        >
+          <AlertTriangle className="mx-auto h-7 w-7 text-red-600" />
+          <p className="mt-2 text-sm font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'मास्टर कंट्रोल रूम लोड करने में त्रुटि'
+              : 'Failed to Load Master Tracker'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setIsLoading(true);
+              void loadData();
+            }}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C]"
+          >
+            {language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}
+          </button>
+        </div>
       ) : filteredApplications.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <ListChecks className="mx-auto h-8 w-8 text-slate-400" />
@@ -1028,10 +1086,110 @@ export function MasterLeaveTrackerView() {
           </p>
         </div>
       ) : (
-        <div className="-mx-3.5 overflow-x-auto px-3.5 sm:mx-0 sm:px-0">
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-            <div className="overflow-x-auto">
-              <table className="min-w-[740px] w-full divide-y divide-slate-200 text-left text-xs">
+        <div className="space-y-3 pb-24 md:pb-8">
+          {/* Mobile Cards */}
+          <div className="space-y-3 md:hidden">
+            {filteredApplications.slice(0, displayLimit).map((app) => {
+              const applicant = data?.applicantsById[app.applicant_id];
+              const rank = applicant?.rank_id
+                ? data?.ranksById[applicant.rank_id]
+                : undefined;
+              const unit = data?.unitsById[app.unit_id];
+              const seat = app.current_seat_id
+                ? data?.seatsById[app.current_seat_id]
+                : undefined;
+              const isPending = app.status === 'PENDING';
+              const pendingSla = isPending
+                ? evaluatePendingSla({
+                    currentStage: app.current_stage,
+                    assignedAtIso:
+                      app.current_level_assigned_at || app.stage_received_at,
+                    nowMs,
+                    sla: data?.slaConfig ?? DEFAULT_SLA_CONFIG,
+                    language,
+                  })
+                : null;
+              const seatPhone =
+                seat?.current_officer_mobile || seat?.cug_number || null;
+
+              return (
+                <div
+                  key={app.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900">
+                        {applicant?.full_name || 'Unknown Personnel'}
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-500">
+                        {applicant
+                          ? `PNO: ${applicant.pno_number || 'Gazetted'}`
+                          : '—'}
+                        {rank ? ` · ${rank.code}` : ''}
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                        STATUS_BADGE_STYLES[app.status]
+                      }`}
+                    >
+                      {app.status}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-600 space-y-1">
+                    <p>
+                      <span className="font-semibold text-slate-800">
+                        {app.leave_type}
+                      </span>{' '}
+                      ({app.current_recommended_days}d) ·{' '}
+                      {formatDisplayDate(app.start_date, language)} –{' '}
+                      {formatDisplayDate(app.end_date, language)}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {unit ? (language === 'hi' ? unit.name_hi : unit.name_en) : '—'}
+                      {seat
+                        ? ` · ${language === 'hi' ? seat.title_hi : seat.title_en}`
+                        : ''}
+                    </p>
+                    {isPending && pendingSla && (
+                      <span
+                        className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-semibold ${pendingSla.badgeClass}`}
+                      >
+                        {language === 'hi' ? pendingSla.labelHi : pendingSla.labelEn}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setJourneyApp(app)}
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>{language === 'hi' ? 'विवरण' : 'Journey'}</span>
+                    </button>
+                    {isPending && seat && seatPhone && (
+                      <button
+                        type="button"
+                        disabled={remindingAppId === app.id}
+                        onClick={() => void handleRemindOfficer(app)}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 disabled:opacity-60"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        <span>{language === 'hi' ? 'रिमाइंडर' : 'Remind'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden -mx-3.5 overflow-x-auto px-3.5 sm:mx-0 sm:px-0 md:block">
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+              <div className="overflow-x-auto">
+                <table className="min-w-[740px] w-full divide-y divide-slate-200 text-left text-xs">
                 <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
                     <th className="sticky left-0 z-10 bg-slate-50 px-4 py-3.5 md:static">
@@ -1252,10 +1410,11 @@ export function MasterLeaveTrackerView() {
                 })}
               </tbody>
             </table>
+            </div>
+            </div>
           </div>
-
           {filteredApplications.length > displayLimit && (
-            <div className="flex items-center justify-center border-t border-slate-200 bg-slate-50/70 px-4 py-3">
+            <div className="flex items-center justify-center rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
               <button
                 type="button"
                 onClick={() => setDisplayLimit((prev) => prev + 100)}
@@ -1265,7 +1424,6 @@ export function MasterLeaveTrackerView() {
               </button>
             </div>
           )}
-          </div>
         </div>
       )}
 

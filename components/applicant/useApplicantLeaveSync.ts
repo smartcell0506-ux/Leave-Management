@@ -46,6 +46,7 @@ export function useApplicantLeaveSync(params: {
   const [rules, setRules] = useState<LeaveRule[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const languageRef = useRef(language);
   const onSyncRef = useRef(onSyncApplications);
@@ -90,6 +91,7 @@ export function useApplicantLeaveSync(params: {
       try {
         const res = await fetchApplicantHistoryData(profileId, profileRankId);
         lastSyncAtRef.current = Date.now();
+        setLoadError(null);
         setApplications(res.applications);
         setLogsByApp(res.logsByApp);
         setSeatsById(res.seatsById);
@@ -112,9 +114,11 @@ export function useApplicantLeaveSync(params: {
         }
       } catch (err) {
         if (source === 'initial' || source === 'manual') {
+          const msg = err instanceof Error ? err.message : 'Unable to load records.';
+          setLoadError(msg);
           toast.error(
             languageRef.current === 'hi' ? errorHiRef.current : errorEnRef.current,
-            err instanceof Error ? err.message : undefined
+            msg
           );
         }
       } finally {
@@ -146,6 +150,7 @@ export function useApplicantLeaveSync(params: {
       .then((res) => {
         if (!isMounted) return;
         lastSyncAtRef.current = Date.now();
+        setLoadError(null);
         setApplications(res.applications);
         setLogsByApp(res.logsByApp);
         setSeatsById(res.seatsById);
@@ -155,9 +160,11 @@ export function useApplicantLeaveSync(params: {
       })
       .catch((err) => {
         if (!isMounted) return;
+        const msg = err instanceof Error ? err.message : 'Unable to load records.';
+        setLoadError(msg);
         toast.error(
           languageRef.current === 'hi' ? errorHiRef.current : errorEnRef.current,
-          err instanceof Error ? err.message : undefined
+          msg
         );
       })
       .finally(() => {
@@ -240,6 +247,7 @@ export function useApplicantLeaveSync(params: {
     rules,
     isLoading,
     isRefreshing,
+    loadError,
     handleManualRefresh,
   };
 }

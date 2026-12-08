@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -102,7 +102,9 @@ function escapeCsvCell(value: string | number | null | undefined): string {
   return safe;
 }
 
-async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
+async function fetchExecutiveDashboardData(
+  includeAllHistory: boolean = false
+): Promise<ExecutiveDashboardData> {
   const supabase = createClient();
 
   // Ensure overstay & midnight expiry sync completes before loading executive KPIs
@@ -110,6 +112,9 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
     supabase.rpc('flag_overstay_leaves'),
     supabase.rpc('expire_unactioned_leaves'),
   ]);
+
+  const cutoffYmd = addDaysToYmd(getTodayIstYmd(), -180);
+  const cutoffIso = `${cutoffYmd}T00:00:00+05:30`;
 
   const [unitsRes, profiles, ranksRes, seatsRes, applications, approvalLogs, settingsRes] =
     await Promise.all([
@@ -132,19 +137,23 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
         .from('seats')
         .select('id, seat_code, title_en, title_hi, authority_level')
         .range(0, 999),
-      fetchAllRange<DashboardAppSnippet>((from, to) =>
-        supabase
+      fetchAllRange<DashboardAppSnippet>((from, to) => {
+        let q = supabase
           .from('leave_applications')
           .select(
             'id, applicant_id, unit_id, leave_type, applied_days, current_recommended_days, start_date, end_date, status, current_stage, current_seat_id, stage_received_at, current_level_assigned_at, return_deadline_at, gd_departure_no, gd_return_no, created_at'
-          )
-          .order('created_at', { ascending: false })
-          .range(from, to)
-      ),
+          );
+        if (!includeAllHistory) {
+          q = q.or(
+            `status.in.(PENDING,APPROVED,DEPARTED,OVERSTAY),start_date.gte.${cutoffYmd}`
+          );
+        }
+        return q.order('created_at', { ascending: false }).range(from, to);
+      }),
       fetchAllRange<
         Pick<ApprovalLog, 'id' | 'application_id' | 'actor_seat_id' | 'action' | 'created_at'>
-      >((from, to) =>
-        supabase
+      >((from, to) => {
+        let lq = supabase
           .from('approval_logs')
           .select('id, application_id, actor_seat_id, action, created_at')
           .in('action', [
@@ -154,10 +163,12 @@ async function fetchExecutiveDashboardData(): Promise<ExecutiveDashboardData> {
             'NOT_RECOMMENDED',
             'REJECT',
             'AUTO_ESCALATE',
-          ])
-          .order('created_at', { ascending: true })
-          .range(from, to)
-      ),
+          ]);
+        if (!includeAllHistory) {
+          lq = lq.gte('created_at', cutoffIso);
+        }
+        return lq.order('created_at', { ascending: true }).range(from, to);
+      }),
       supabase
         .from('system_settings')
         .select('key, value')
@@ -204,8 +215,15 @@ export function AdminDashboardView() {
 
   const [data, setData] = useState<ExecutiveDashboardData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [includeAllHistory, setIncludeAllHistory] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const languageRef = useRef(language);
+
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
 
   // Unit-wise table filters
   const [unitFilter, setUnitFilter] = useState<UnitLoadFilter>('ALL');
@@ -226,34 +244,42 @@ export function AdminDashboardView() {
 
   const reloadData = useCallback(async () => {
     try {
-      const next = await fetchExecutiveDashboardData();
+      const next = await fetchExecutiveDashboardData(includeAllHistory);
+      setLoadError(null);
       setData(next);
       setNowMs(Date.now());
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load dashboard.';
+      setLoadError(msg);
       toast.error(
-        language === 'hi'
+        languageRef.current === 'hi'
           ? 'डैशबोर्ड लोड करने में त्रुटि'
           : 'Failed to load dashboard',
-        err instanceof Error ? err.message : undefined
+        msg
       );
     } finally {
       setIsLoading(false);
     }
-  }, [toast, language]);
+  }, [includeAllHistory, toast]);
 
   useEffect(() => {
     let cancelled = false;
-    fetchExecutiveDashboardData()
+    fetchExecutiveDashboardData(includeAllHistory)
       .then((next) => {
-        if (!cancelled) setData(next);
+        if (!cancelled) {
+          setLoadError(null);
+          setData(next);
+        }
       })
       .catch((err) => {
         if (!cancelled) {
+          const msg = err instanceof Error ? err.message : 'Unable to load dashboard.';
+          setLoadError(msg);
           toast.error(
-            language === 'hi'
+            languageRef.current === 'hi'
               ? 'डैशबोर्ड लोड करने में त्रुटि'
               : 'Failed to load dashboard',
-            err instanceof Error ? err.message : undefined
+            msg
           );
         }
       })
@@ -263,7 +289,7 @@ export function AdminDashboardView() {
     return () => {
       cancelled = true;
     };
-  }, [toast, language]);
+  }, [includeAllHistory, toast]);
 
   async function handleRunSync() {
     setIsSyncing(true);
@@ -688,6 +714,30 @@ export function AdminDashboardView() {
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
+            onClick={() => {
+              setIsLoading(true);
+              setIncludeAllHistory((prev) => !prev);
+            }}
+            disabled={isLoading}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-2xs transition-colors disabled:opacity-60 ${
+              includeAllHistory
+                ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <span>
+              {includeAllHistory
+                ? language === 'hi'
+                  ? 'पूर्ण इतिहास सक्रिय'
+                  : 'Archive: All'
+                : language === 'hi'
+                  ? 'अंतिम 180 दिन + सक्रिय'
+                  : 'Scope: 180d + Active'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleRunSync}
             disabled={isSyncing}
             className="inline-flex items-center gap-2 rounded-xl border border-[#0F2744]/20 bg-white px-3.5 py-2 text-xs font-semibold text-[#0F2744] shadow-2xs transition-colors hover:bg-[#0F2744]/5 disabled:opacity-60"
@@ -731,6 +781,30 @@ export function AdminDashboardView() {
       </div>
 
       {/* Top 4 KPI Summary Cards */}
+      {loadError && !data && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900"
+        >
+          <span>
+            {language === 'hi'
+              ? 'डैशबोर्ड डेटा लोड करने में त्रुटि: '
+              : 'Error loading dashboard: '}
+            {loadError}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setIsLoading(true);
+              void reloadData();
+            }}
+            className="rounded-lg bg-red-700 px-3 py-1.5 font-semibold text-white hover:bg-red-800"
+          >
+            {language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-2xl border border-sky-200/80 bg-white p-5 shadow-2xs">
           <div className="flex items-center justify-between">

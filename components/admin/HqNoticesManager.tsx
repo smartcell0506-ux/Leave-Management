@@ -10,6 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { compressImageForUpload } from '@/lib/image-compression';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
@@ -104,14 +105,15 @@ export function HqNoticesManager() {
     try {
       const supabase = createClient();
       if (file) {
-        const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const fileToUpload = await compressImageForUpload(file);
+        const cleanName = fileToUpload.name.replace(/[^a-zA-Z0-9._-]/g, '_');
         const path = `circulars/${Date.now()}-${cleanName}`;
         const { error: upErr } = await supabase.storage
           .from('hq-notices')
-          .upload(path, file, { cacheControl: '3600', upsert: false });
+          .upload(path, fileToUpload, { cacheControl: '3600', upsert: false });
         if (upErr) throw upErr;
         uploadedPath = path;
-        uploadedName = file.name;
+        uploadedName = fileToUpload.name;
       }
 
       const { error } = await supabase.from('hq_notices').insert({

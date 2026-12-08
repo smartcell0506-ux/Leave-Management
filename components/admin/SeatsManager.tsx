@@ -774,10 +774,91 @@ export function SeatsManager() {
           </p>
         </div>
       ) : (
-        <div className="-mx-3.5 overflow-x-auto px-3.5 sm:mx-0 sm:px-0">
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-            <div className="overflow-x-auto">
-              <table className="min-w-[760px] w-full divide-y divide-slate-200 text-left text-sm">
+        <div className="space-y-3 pb-24 md:pb-8">
+          {/* Mobile Seats Cards (< 768px) */}
+          <div className="space-y-3 md:hidden">
+            {filteredSeats.map((seat) => {
+              const linkedOfficer = seat.user_id
+                ? officerById.get(seat.user_id)
+                : undefined;
+              const actingOfficer = seat.acting_user_id
+                ? officerById.get(seat.acting_user_id)
+                : undefined;
+
+              return (
+                <div
+                  key={seat.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-semibold text-slate-800">
+                        {seat.seat_code}
+                      </span>
+                      <p className="mt-1 text-sm font-semibold text-slate-900">
+                        {seat.title_en}
+                      </p>
+                      <p className="text-xs text-slate-500">{seat.title_hi}</p>
+                    </div>
+                    <span
+                      className={`inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                        LEVEL_BADGE_STYLES[seat.authority_level]
+                      }`}
+                    >
+                      {AUTHORITY_LEVEL_LABELS[seat.authority_level]}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-600 space-y-1">
+                    <p>
+                      <span className="font-medium text-slate-800">
+                        {seat.current_officer_name ||
+                          linkedOfficer?.full_name ||
+                          (language === 'hi' ? 'रिक्त / अनियुक्त' : 'Vacant')}
+                      </span>
+                      {linkedOfficer?.pno_number
+                        ? ` · PNO: ${linkedOfficer.pno_number}`
+                        : ''}
+                    </p>
+                    {actingOfficer && (
+                      <p className="text-[11px] font-medium text-indigo-700">
+                        Addl. Charge: {actingOfficer.full_name}
+                      </p>
+                    )}
+                    <p className="font-mono text-[11px] text-slate-500">
+                      CUG/Mob:{' '}
+                      {seat.current_officer_mobile ||
+                        linkedOfficer?.mobile ||
+                        seat.cug_number ||
+                        '—'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => openTransferModal(seat)}
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-[#0F2744]/20 bg-[#0F2744]/5 px-3 py-2 text-xs font-semibold text-[#0F2744]"
+                    >
+                      <ArrowLeftRight className="h-3.5 w-3.5" />
+                      <span>Transfer</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(seat)}
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+                    >
+                      <Edit2 className="h-3.5 w-3.5" />
+                      <span>Edit</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden -mx-3.5 overflow-x-auto px-3.5 sm:mx-0 sm:px-0 md:block">
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+              <div className="overflow-x-auto">
+                <table className="min-w-[760px] w-full divide-y divide-slate-200 text-left text-sm">
                 <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
                     <th className="sticky left-0 z-10 bg-slate-50 px-5 py-3.5 md:static">
@@ -898,7 +979,8 @@ export function SeatsManager() {
                   );
                 })}
               </tbody>
-            </table>
+              </table>
+              </div>
             </div>
           </div>
         </div>

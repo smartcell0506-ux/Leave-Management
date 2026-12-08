@@ -61,7 +61,15 @@ self.addEventListener('fetch', (event) => {
 
   // Never serve stale API or Supabase data from cache
   if (url.pathname.startsWith('/api/')) {
-    event.respondWith(fetch(request));
+    event.respondWith(
+      fetch(request).catch(
+        () =>
+          new Response(JSON.stringify({ error: 'Offline' }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          })
+      )
+    );
     return;
   }
 

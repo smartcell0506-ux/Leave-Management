@@ -62,27 +62,28 @@ async function resolveActiveUserCredentials(
 }
 
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX_REQUESTS = 25;
+const RATE_MAX_IP_REQUESTS = 80;
+const RATE_MAX_ID_REQUESTS = 10;
 const loginRateMap = new Map<string, number[]>();
 
-function isRateLimited(ip: string): boolean {
+function checkBucket(key: string, maxRequests: number): boolean {
   const now = Date.now();
-  if (loginRateMap.size > 1000) {
-    for (const [key, list] of loginRateMap.entries()) {
+  if (loginRateMap.size > 1500) {
+    for (const [k, list] of loginRateMap.entries()) {
       const fresh = list.filter((ts) => now - ts < RATE_WINDOW_MS);
-      if (fresh.length === 0) loginRateMap.delete(key);
-      else loginRateMap.set(key, fresh);
+      if (fresh.length === 0) loginRateMap.delete(k);
+      else loginRateMap.set(k, fresh);
     }
   }
-  const timestamps = (loginRateMap.get(ip) ?? []).filter(
+  const timestamps = (loginRateMap.get(key) ?? []).filter(
     (ts) => now - ts < RATE_WINDOW_MS
   );
-  if (timestamps.length >= RATE_MAX_REQUESTS) {
-    loginRateMap.set(ip, timestamps);
+  if (timestamps.length >= maxRequests) {
+    loginRateMap.set(key, timestamps);
     return true;
   }
   timestamps.push(now);
-  loginRateMap.set(ip, timestamps);
+  loginRateMap.set(key, timestamps);
   return false;
 }
 
@@ -92,7 +93,7 @@ export async function POST(request: Request) {
       request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
       request.headers.get('x-real-ip') ||
       'unknown';
-    if (isRateLimited(clientIp)) {
+    if (checkBucket(`ip:${clientIp}`, RATE_MAX_IP_REQUESTS)) {
       return NextResponse.json(
         { error: 'Too many sign-in attempts. Please wait a minute and retry.' },
         { status: 429 }
@@ -107,6 +108,21 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: 'Identifier and password are required.' },
         { status: 400 }
+      );
+    }
+
+    if (
+      checkBucket(
+        `id:${clientIp}:${clean.toLowerCase()}`,
+        RATE_MAX_ID_REQUESTS
+      )
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'Too many sign-in attempts for this ID. Please wait a minute and retry.',
+        },
+        { status: 429 }
       );
     }
 

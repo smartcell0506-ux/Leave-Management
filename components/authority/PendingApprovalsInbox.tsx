@@ -26,6 +26,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
@@ -424,20 +425,21 @@ async function fetchPendingInboxData(
           })
         ),
         Promise.all(
-          chunkIds(unitIds).map(async (ids) => {
-            const { data: d, error: e } = await supabase
-              .from('profiles')
-              .select('id, unit_id, rank_id')
-              .in('unit_id', ids)
-              .eq('is_active', true)
-              .range(0, 4999);
-            if (e) throw e;
-            return (d ?? []) as Array<{
+          chunkIds(unitIds).map((ids) =>
+            fetchAllRange<{
               id: string;
               unit_id: string | null;
               rank_id: string | null;
-            }>;
-          })
+            }>((from, to) =>
+              supabase
+                .from('profiles')
+                .select('id, unit_id, rank_id')
+                .in('unit_id', ids)
+                .eq('is_active', true)
+                .order('id', { ascending: true })
+                .range(from, to)
+            )
+          )
         ),
         fetchUnitLeaves(),
       ]);
@@ -605,6 +607,7 @@ export function PendingApprovalsInbox() {
   const profileId = profile?.id ?? null;
   const profileSeatId = profile?.seat_id ?? null;
   const reloadSeqRef = useRef(0);
+  const actionLockRef = useRef(false);
 
   const reloadInbox = useCallback(async () => {
     if (!profileId) return;
@@ -748,16 +751,20 @@ export function PendingApprovalsInbox() {
     if (!reviewApp || !data) return null;
     const routing = data.routingByUnit[reviewApp.unit_id];
     if (!routing) return null;
+    const effectiveStage = Math.max(
+      activeReviewSeat?.authority_level ?? 1,
+      reviewApp.current_stage ?? 1
+    );
     let nextId: string | null = null;
-    if (reviewApp.current_stage < 2 && routing.level_2_seat_id) {
+    if (effectiveStage < 2 && routing.level_2_seat_id) {
       nextId = routing.level_2_seat_id;
-    } else if (reviewApp.current_stage < 3 && routing.level_3_seat_id) {
+    } else if (effectiveStage < 3 && routing.level_3_seat_id) {
       nextId = routing.level_3_seat_id;
-    } else if (reviewApp.current_stage < 4 && routing.level_4_seat_id) {
+    } else if (effectiveStage < 4 && routing.level_4_seat_id) {
       nextId = routing.level_4_seat_id;
     }
     return nextId ? data.seatsById[nextId] ?? null : null;
-  }, [reviewApp, data]);
+  }, [reviewApp, data, activeReviewSeat]);
 
   const chargeFilterTabs = useMemo(() => {
     if (!data || data.mySeats.length <= 1) return [];
@@ -855,7 +862,7 @@ export function PendingApprovalsInbox() {
   async function executeAction(
     action: 'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMEND' | 'NOT_RECOMMENDED' | 'REJECT'
   ) {
-    if (!reviewApp) return;
+    if (!reviewApp || actionLockRef.current) return;
     if (reviewApp.applicant_id === profile?.id) {
       toast.error(
         language === 'hi' ? 'स्व-स्वीकृति प्रतिबंधित है' : 'Self-approval forbidden',
@@ -887,6 +894,7 @@ export function PendingApprovalsInbox() {
       return;
     }
 
+    actionLockRef.current = true;
     setActingAction(action);
     try {
       const response = await fetch(`/api/leaves/${reviewApp.id}/action`, {
@@ -960,6 +968,7 @@ export function PendingApprovalsInbox() {
         msg
       );
     } finally {
+      actionLockRef.current = false;
       setActingAction(null);
     }
   }
@@ -1040,7 +1049,7 @@ export function PendingApprovalsInbox() {
   }
 
   async function handleConfirmQuickAction() {
-    if (!quickConfirm || !profile) return;
+    if (!quickConfirm || !profile || actionLockRef.current) return;
     const { app, action } = quickConfirm;
     const trimmed = quickRemarks.trim();
 
@@ -1053,6 +1062,7 @@ export function PendingApprovalsInbox() {
       return;
     }
 
+    actionLockRef.current = true;
     setIsQuickSubmitting(true);
     try {
       const response = await fetch(`/api/leaves/${app.id}/action`, {
@@ -1128,6 +1138,7 @@ export function PendingApprovalsInbox() {
         msg
       );
     } finally {
+      actionLockRef.current = false;
       setIsQuickSubmitting(false);
     }
   }
@@ -1165,11 +1176,12 @@ export function PendingApprovalsInbox() {
   }
 
   async function handleBulkProcess(filteredApps: LeaveApplication[]) {
-    if (!data || selectedAppIds.length === 0) return;
+    if (!data || selectedAppIds.length === 0 || actionLockRef.current) return;
     const selectedSet = new Set(selectedAppIds);
     const targets = filteredApps.filter((a) => selectedSet.has(a.id));
     if (targets.length === 0) return;
 
+    actionLockRef.current = true;
     setIsBulkProcessing(true);
     let approvedCount = 0;
     let forwardedCount = 0;
@@ -1229,6 +1241,7 @@ export function PendingApprovalsInbox() {
       setBulkRemark('');
       await reloadInbox();
     } finally {
+      actionLockRef.current = false;
       setIsBulkProcessing(false);
     }
   }

@@ -428,15 +428,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [profile?.id, profile?.role, profile?.is_active]);
 
   useEffect(() => {
-    if (!profile?.is_active || profile.role !== 'AUTHORITY') return;
+    const authorityProfileId = profile?.id;
+    const authorityRole = profile?.role;
+    const authoritySeatId = profile?.seat_id;
+    const authorityActive = profile?.is_active;
+
+    if (!authorityActive || authorityRole !== 'AUTHORITY' || !authorityProfileId) return;
     let cancelled = false;
 
     async function fetchAuthorityPendingBadge() {
-      if (!profile) return;
       const supabase = createClient();
-      const seatOr = profile.seat_id
-        ? `id.eq.${profile.seat_id},user_id.eq.${profile.id},acting_user_id.eq.${profile.id}`
-        : `user_id.eq.${profile.id},acting_user_id.eq.${profile.id}`;
+      const seatOr = authoritySeatId
+        ? `id.eq.${authoritySeatId},user_id.eq.${authorityProfileId},acting_user_id.eq.${authorityProfileId}`
+        : `user_id.eq.${authorityProfileId},acting_user_id.eq.${authorityProfileId}`;
       const { data: heldSeatsData, error: seatsError } = await supabase
         .from('seats')
         .select('id')
@@ -454,7 +458,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         .select('id', { count: 'exact', head: true })
         .eq('status', 'PENDING')
         .in('current_seat_id', seatIds)
-        .neq('applicant_id', profile.id);
+        .neq('applicant_id', authorityProfileId);
 
       if (!cancelled && !countError) {
         setAuthorityPendingCount(count ?? 0);
@@ -472,7 +476,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       cancelled = true;
       window.removeEventListener('ayodhya:refresh-authority-badges', handleRefresh);
     };
-  }, [profile, pathname]);
+  }, [profile?.id, profile?.role, profile?.seat_id, profile?.is_active]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;

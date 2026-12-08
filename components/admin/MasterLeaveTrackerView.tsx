@@ -283,6 +283,7 @@ export function MasterLeaveTrackerView() {
   const [includeAllHistory, setIncludeAllHistory] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const actionLockRef = useRef(false);
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -509,7 +510,7 @@ export function MasterLeaveTrackerView() {
   ]);
 
   async function handleRemindOfficer(app: LeaveApplication) {
-    if (!data) return;
+    if (!data || actionLockRef.current) return;
     const seat = app.current_seat_id ? data.seatsById[app.current_seat_id] : undefined;
     if (!seat) {
       toast.error(
@@ -556,6 +557,7 @@ export function MasterLeaveTrackerView() {
 
     const whatsappUrl = `https://wa.me/91${phone10}?text=${encodeURIComponent(message)}`;
 
+    actionLockRef.current = true;
     setRemindingAppId(app.id);
     try {
       const supabase = createClient();
@@ -613,13 +615,14 @@ export function MasterLeaveTrackerView() {
           : 'Unable to save REMINDER_SENT log.'
       );
     } finally {
+      actionLockRef.current = false;
       setRemindingAppId(null);
     }
   }
 
   async function handleConfirmRecall(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!recallTarget) return;
+    if (!recallTarget || actionLockRef.current) return;
     if (!recallGdNo.trim() || !recallReason.trim()) {
       toast.error(
         'Validation error',
@@ -628,6 +631,7 @@ export function MasterLeaveTrackerView() {
       return;
     }
 
+    actionLockRef.current = true;
     setIsRecalling(true);
     try {
       const supabase = createClient();
@@ -652,6 +656,7 @@ export function MasterLeaveTrackerView() {
         err instanceof Error ? err.message : 'Unable to recall personnel.'
       );
     } finally {
+      actionLockRef.current = false;
       setIsRecalling(false);
     }
   }

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -132,10 +132,11 @@ export function MunshiActiveLeavesView() {
   const [recallGdNo, setRecallGdNo] = useState('');
   const [recallReason, setRecallReason] = useState('');
   const [isRecalling, setIsRecalling] = useState(false);
+  const recallLockRef = useRef(false);
 
   async function handleConfirmRecall(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!recallTarget) return;
+    if (!recallTarget || recallLockRef.current) return;
     if (!recallGdNo.trim() || !recallReason.trim()) {
       toast.error(
         'Validation error',
@@ -144,6 +145,7 @@ export function MunshiActiveLeavesView() {
       return;
     }
 
+    recallLockRef.current = true;
     setIsRecalling(true);
     try {
       const supabase = createClient();
@@ -168,6 +170,7 @@ export function MunshiActiveLeavesView() {
         err instanceof Error ? err.message : 'Unable to recall personnel.'
       );
     } finally {
+      recallLockRef.current = false;
       setIsRecalling(false);
     }
   }

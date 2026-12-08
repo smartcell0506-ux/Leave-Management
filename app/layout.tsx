@@ -35,8 +35,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="max-w-full overflow-x-hidden">
-      <body className="min-h-screen max-w-full overflow-x-hidden bg-slate-50 font-sans text-slate-900 antialiased">
+    <html lang="en" className="max-w-full overflow-x-clip">
+      <body className="min-h-screen max-w-full overflow-x-clip bg-slate-50 font-sans text-slate-900 antialiased">
         <LanguageProvider>
           {children}
           <PwaInstallPrompt />

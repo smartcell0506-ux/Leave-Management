@@ -40,9 +40,10 @@ export function AttachmentViewButton({
     // Leave attachments always go through the domain proxy (/api/attachments/[leaveId])
     // inside the in-app preview modal so *.supabase.co URLs are never exposed.
     if (leaveId && bucketName === 'leave-attachments') {
+      const sameOriginUrl = `/api/attachments/${leaveId}`;
       setPreviewState({
-        previewUrl: `/api/attachments/${leaveId}`,
-        downloadUrl: `/api/attachments/${leaveId}?download=1`,
+        previewUrl: sameOriginUrl,
+        downloadUrl: sameOriginUrl,
       });
       return;
     }

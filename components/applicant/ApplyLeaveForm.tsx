@@ -210,6 +210,7 @@ export function ApplyLeaveForm() {
   const contactMobile = contactMobileOverride ?? profile?.mobile ?? '';
   const setContactMobile = (val: string) => setContactMobileOverride(val);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const languageRef = useRef(language);
   const profileId = profile?.id ?? null;
@@ -230,10 +231,17 @@ export function ApplyLeaveForm() {
   }, [language]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 60000);
-    return () => window.clearInterval(timer);
+    const tick = () => {
+      if (document.visibilityState !== 'hidden') {
+        setNowMs(Date.now());
+      }
+    };
+    const timer = window.setInterval(tick, 60000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
   }, []);
 
   useEffect(() => {
@@ -482,6 +490,7 @@ export function ApplyLeaveForm() {
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (submitLockRef.current) return;
     if (!profile || !profile.unit_id || !firstRoutingTarget || !activeRule || !selectedLeaveType) {
       return;
     }
@@ -505,6 +514,7 @@ export function ApplyLeaveForm() {
       return;
     }
 
+    submitLockRef.current = true;
     setIsSubmitting(true);
     let uploadedPath: string | null = null;
     let uploadedName: string | null = null;
@@ -512,18 +522,17 @@ export function ApplyLeaveForm() {
       const supabase = createClient();
 
       if (attachmentFile) {
-        const fileToUpload = await compressImageForUpload(attachmentFile);
-        const cleanName = fileToUpload.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const cleanName = attachmentFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
         const storagePath = `${profile.id}/${Date.now()}-${cleanName}`;
         const { error: uploadError } = await supabase.storage
           .from('leave-attachments')
-          .upload(storagePath, fileToUpload, {
+          .upload(storagePath, attachmentFile, {
             cacheControl: '3600',
             upsert: false,
           });
         if (uploadError) throw uploadError;
         uploadedPath = storagePath;
-        uploadedName = fileToUpload.name;
+        uploadedName = attachmentFile.name;
       }
 
       const departureEligibleAt = calculateDepartureEligibleIso(
@@ -590,6 +599,7 @@ export function ApplyLeaveForm() {
             : 'You already have an active leave application (PENDING, APPROVED, DEPARTED, or OVERSTAY). Complete or close it before applying again.'
           : rawMsg || 'Please try again.'
       );
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
   }
@@ -1180,12 +1190,45 @@ export function ApplyLeaveForm() {
                       setAttachmentFile(null);
                       return;
                     }
+                    const allowedMimeTypes = new Set([
+                      'application/pdf',
+                      'image/jpeg',
+                      'image/jpg',
+                      'image/png',
+                      'image/webp',
+                    ]);
+                    if (!allowedMimeTypes.has(rawFile.type)) {
+                      toast.error(
+                        language === 'hi' ? 'अमान्य फ़ाइल प्रकार' : 'Unsupported file type',
+                        language === 'hi'
+                          ? 'केवल PDF, JPG, PNG या WEBP फ़ाइल ही अपलोड करें।'
+                          : 'Please upload a PDF, JPG, PNG, or WEBP file only.'
+                      );
+                      e.target.value = '';
+                      setAttachmentFile(null);
+                      return;
+                    }
+                    if (rawFile.type === 'application/pdf') {
+                      if (rawFile.size > 3 * 1024 * 1024) {
+                        toast.error(
+                          language === 'hi' ? 'फ़ाइल बहुत बड़ी है' : 'File too large',
+                          language === 'hi'
+                            ? 'अधिकतम 3 MB की PDF फ़ाइल अपलोड करें।'
+                            : 'Please select a PDF smaller than 3 MB.'
+                        );
+                        e.target.value = '';
+                        setAttachmentFile(null);
+                        return;
+                      }
+                      setAttachmentFile(rawFile);
+                      return;
+                    }
                     if (rawFile.size > 5 * 1024 * 1024) {
                       toast.error(
                         language === 'hi' ? 'फ़ाइल बहुत बड़ी है' : 'File too large',
                         language === 'hi'
-                          ? 'अधिकतम 5 MB की PDF या फोटो चुनें।'
-                          : 'Please select a PDF or image smaller than 5 MB.'
+                          ? 'अधिकतम 5 MB की फोटो चुनें (अपलोड से पहले स्वतः compress होगी)।'
+                          : 'Please select an image smaller than 5 MB (auto-compressed before upload).'
                       );
                       e.target.value = '';
                       setAttachmentFile(null);
@@ -1196,8 +1239,8 @@ export function ApplyLeaveForm() {
                       toast.error(
                         language === 'hi' ? 'फ़ाइल बहुत बड़ी है' : 'File too large',
                         language === 'hi'
-                          ? 'अधिकतम 3 MB की PDF या फोटो अपलोड करें।'
-                          : 'Please select a PDF or image smaller than 3 MB.'
+                          ? 'संपीड़न के बाद भी फ़ाइल 3 MB से बड़ी है। कृपया छोटी फोटो चुनें।'
+                          : 'Image exceeds 3 MB even after compression. Please select a smaller image.'
                       );
                       e.target.value = '';
                       setAttachmentFile(null);

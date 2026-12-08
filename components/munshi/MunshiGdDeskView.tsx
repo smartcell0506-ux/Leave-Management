@@ -1,7 +1,7 @@
 'use client';
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowRight,
@@ -161,13 +161,17 @@ async function fetchMunshiDeskData(
     ...coveredUnitIds.map((id) => `and(to_unit_id.eq.${id},status.eq.APPROVED)`),
   ].join(',');
 
+  const cutoffYmd = addDaysToYmd(getTodayIstYmd(), -180);
+
   const [applications, ranksRes, unitStaff, transferRequests] = await Promise.all([
     fetchAllRange<LeaveApplication>((from, to) =>
       supabase
         .from('leave_applications')
         .select('*')
         .in('unit_id', coveredUnitIds)
-        .in('status', ['APPROVED', 'DEPARTED', 'OVERSTAY', 'RETURNED'])
+        .or(
+          `status.in.(APPROVED,DEPARTED,OVERSTAY),and(status.eq.RETURNED,start_date.gte.${cutoffYmd})`
+        )
         .order('start_date', { ascending: true })
         .range(from, to)
     ),
@@ -292,6 +296,9 @@ export function MunshiGdDeskView() {
 
   // Printable Pass Modal
   const [passAppId, setPassAppId] = useState<string | null>(null);
+  const router = useRouter();
+  const pathname = usePathname();
+  const actionLockRef = useRef(false);
   const languageRef = useRef(language);
   const profileId = profile?.id ?? null;
   const profileUnitId = profile?.unit_id ?? null;
@@ -551,8 +558,9 @@ export function MunshiGdDeskView() {
     e: React.FormEvent<HTMLFormElement>
   ) {
     e.preventDefault();
-    if (!joiningTarget || !joiningGdNo.trim() || !joiningDate) return;
+    if (!joiningTarget || !joiningGdNo.trim() || !joiningDate || actionLockRef.current) return;
 
+    actionLockRef.current = true;
     setIsSavingJoining(true);
     try {
       const supabase = createClient();
@@ -578,6 +586,7 @@ export function MunshiGdDeskView() {
         err instanceof Error ? err.message : 'Unable to save joining GD.'
       );
     } finally {
+      actionLockRef.current = false;
       setIsSavingJoining(false);
     }
   }
@@ -596,7 +605,7 @@ export function MunshiGdDeskView() {
     e: React.FormEvent<HTMLFormElement>
   ) {
     e.preventDefault();
-    if (!profile) return;
+    if (!profile || actionLockRef.current) return;
 
     if (!transferPersonnelId) {
       toast.error(
@@ -650,6 +659,7 @@ export function MunshiGdDeskView() {
       return;
     }
 
+    actionLockRef.current = true;
     setIsSavingTransfer(true);
     try {
       const supabase = createClient();
@@ -682,6 +692,7 @@ export function MunshiGdDeskView() {
         err instanceof Error ? err.message : 'Unable to submit transfer request.'
       );
     } finally {
+      actionLockRef.current = false;
       setIsSavingTransfer(false);
     }
   }
@@ -747,7 +758,7 @@ export function MunshiGdDeskView() {
 
   async function handleConfirmDeparture(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!departApp) return;
+    if (!departApp || actionLockRef.current) return;
 
     const trimmedGd = gdDepartureNo.trim();
     if (!trimmedGd) {
@@ -773,6 +784,7 @@ export function MunshiGdDeskView() {
       }
     }
 
+    actionLockRef.current = true;
     setIsSavingDeparture(true);
     try {
       const supabase = createClient();
@@ -814,13 +826,14 @@ export function MunshiGdDeskView() {
         err instanceof Error ? err.message : 'Please try again.'
       );
     } finally {
+      actionLockRef.current = false;
       setIsSavingDeparture(false);
     }
   }
 
   async function handleConfirmReturn(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!returnApp) return;
+    if (!returnApp || actionLockRef.current) return;
 
     const trimmedGd = gdReturnNo.trim();
     if (!trimmedGd) {
@@ -849,6 +862,7 @@ export function MunshiGdDeskView() {
       }
     }
 
+    actionLockRef.current = true;
     setIsSavingReturn(true);
     try {
       const supabase = createClient();
@@ -894,6 +908,7 @@ export function MunshiGdDeskView() {
         err instanceof Error ? err.message : 'Please try again.'
       );
     } finally {
+      actionLockRef.current = false;
       setIsSavingReturn(false);
     }
   }
@@ -1097,6 +1112,11 @@ export function MunshiGdDeskView() {
                     onClick={() => {
                       setActiveTab(tab.key);
                       setPrioritySlice('NONE');
+                      if (tab.key === 'TRANSFER_RAVANAGI') {
+                        router.replace(`${pathname}?tab=transfers`, { scroll: false });
+                      } else if (typeof window !== 'undefined' && window.location.search) {
+                        router.replace(pathname, { scroll: false });
+                      }
                     }}
                     className={`inline-flex items-center gap-2 rounded-xl border border-transparent px-3.5 py-2 text-xs font-semibold transition-colors ${badgeTone}`}
                   >

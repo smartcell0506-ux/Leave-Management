@@ -208,6 +208,12 @@ export function TransferForceRequestsView() {
   const [resolvingReportId, setResolvingReportId] = useState<string | null>(null);
   const [updatingTicketId, setUpdatingTicketId] = useState<string | null>(null);
   const lastLoadErrorRef = useRef<{ key: string; at: number } | null>(null);
+  const actionLockRef = useRef(false);
+  const languageRef = useRef(language);
+
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
 
   const reportLoadErrorOnce = useCallback(
     (err: unknown) => {
@@ -220,13 +226,13 @@ export function TransferForceRequestsView() {
       }
       lastLoadErrorRef.current = { key: detail, at: now };
       toast.error(
-        language === 'hi'
+        languageRef.current === 'hi'
           ? 'अनुरोध लोड करने में त्रुटि'
           : 'Failed to load transfer & force requests',
         detail
       );
     },
-    [toast, language]
+    [toast]
   );
 
   const loadData = useCallback(async () => {
@@ -308,7 +314,8 @@ export function TransferForceRequestsView() {
     ticket: PasswordResetRequest,
     nextStatus: 'RESOLVED' | 'REJECTED'
   ) {
-    if (!profile) return;
+    if (!profile || actionLockRef.current) return;
+    actionLockRef.current = true;
     setUpdatingTicketId(ticket.id);
     try {
       const supabase = createClient();
@@ -319,7 +326,8 @@ export function TransferForceRequestsView() {
           resolved_by: profile.id,
           resolved_at: new Date().toISOString(),
         })
-        .eq('id', ticket.id);
+        .eq('id', ticket.id)
+        .eq('status', 'OPEN');
       if (error) throw error;
 
       toast.success(
@@ -339,6 +347,7 @@ export function TransferForceRequestsView() {
         getSupabaseErrorMessage(err)
       );
     } finally {
+      actionLockRef.current = false;
       setUpdatingTicketId(null);
     }
   }
@@ -386,6 +395,8 @@ export function TransferForceRequestsView() {
   }, [reports, reportStatusFilter, searchQuery, unitsById, profilesById]);
 
   async function handleApproveTransfer(req: UnitTransferRequest) {
+    if (actionLockRef.current) return;
+    actionLockRef.current = true;
     setProcessingTransferId(req.id);
     try {
       const supabase = createClient();
@@ -416,13 +427,14 @@ export function TransferForceRequestsView() {
         getSupabaseErrorMessage(err)
       );
     } finally {
+      actionLockRef.current = false;
       setProcessingTransferId(null);
     }
   }
 
   async function handleConfirmReject(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!rejectTarget) return;
+    if (!rejectTarget || actionLockRef.current) return;
     if (!rejectionReason.trim()) {
       toast.error(
         language === 'hi' ? 'कारण आवश्यक है' : 'Reason Required',
@@ -433,6 +445,7 @@ export function TransferForceRequestsView() {
       return;
     }
 
+    actionLockRef.current = true;
     setIsRejecting(true);
     try {
       const supabase = createClient();
@@ -458,12 +471,14 @@ export function TransferForceRequestsView() {
         getSupabaseErrorMessage(err)
       );
     } finally {
+      actionLockRef.current = false;
       setIsRejecting(false);
     }
   }
 
   async function handleResolveReport(rep: ForceDiscrepancyReport) {
-    if (!profile) return;
+    if (!profile || actionLockRef.current) return;
+    actionLockRef.current = true;
     setResolvingReportId(rep.id);
     try {
       const supabase = createClient();
@@ -474,7 +489,8 @@ export function TransferForceRequestsView() {
           resolved_by: profile.id,
           resolved_at: new Date().toISOString(),
         })
-        .eq('id', rep.id);
+        .eq('id', rep.id)
+        .eq('status', 'OPEN');
 
       if (error) throw error;
 
@@ -493,6 +509,7 @@ export function TransferForceRequestsView() {
         getSupabaseErrorMessage(err)
       );
     } finally {
+      actionLockRef.current = false;
       setResolvingReportId(null);
     }
   }

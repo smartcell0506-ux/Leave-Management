@@ -148,7 +148,8 @@ async function loadRoleAlerts(
         .from('leave_applications')
         .select('id, current_stage, current_level_assigned_at, stage_received_at')
         .eq('status', 'PENDING')
-        .in('current_seat_id', seatIds),
+        .in('current_seat_id', seatIds)
+        .neq('applicant_id', userId),
       supabase
         .from('system_settings')
         .select('key, value')
@@ -222,8 +223,6 @@ async function loadRoleAlerts(
         href: '/authority/pending',
       });
     }
-
-    return alerts;
   }
 
   if (role === 'MUNSHI') {
@@ -268,10 +267,9 @@ async function loadRoleAlerts(
         href: '/munshi/gd-desk',
       });
     }
-    return alerts;
   }
 
-  if (role === 'APPLICANT') {
+  if (role !== 'SUPER_ADMIN') {
     const weekAgoIso = new Date(Date.now() - 7 * 86400000).toISOString();
     const { data: recentApps } = await supabase
       .from('leave_applications')

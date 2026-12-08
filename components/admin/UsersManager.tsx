@@ -516,6 +516,21 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           if (clearMunshiErr) throw clearMunshiErr;
         }
 
+        if (role !== 'AUTHORITY' && role !== 'SUPER_ADMIN') {
+          const [clearPrimaryErr, clearActingErr] = await Promise.all([
+            supabase
+              .from('seats')
+              .update({ user_id: null })
+              .eq('user_id', editingProfile.id),
+            supabase
+              .from('seats')
+              .update({ acting_user_id: null })
+              .eq('acting_user_id', editingProfile.id),
+          ]);
+          if (clearPrimaryErr.error) throw clearPrimaryErr.error;
+          if (clearActingErr.error) throw clearActingErr.error;
+        }
+
         await syncSeatHolderOnProfileChange(
           supabase,
           editingProfile.id,

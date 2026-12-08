@@ -22,7 +22,12 @@ import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { UnitLeaveCalendar } from '@/components/ui/UnitLeaveCalendar';
 import { LeaveMotionCard, type LeaveMotionSeatSnippet } from '@/components/LeaveMotionCard';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
-import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
+import {
+  addDaysToYmd,
+  formatDisplayDate,
+  formatTimestampIst,
+  getTodayIstYmd,
+} from '@/lib/leave-schedule';
 import type {
   ApplicationStatus,
   ApprovalLog,
@@ -34,7 +39,13 @@ import type {
   Unit,
 } from '@/types/database';
 
-type StatusFilter = 'ALL' | 'APPROVED' | 'REJECTED' | 'DEPARTED' | 'OVERSTAY';
+type StatusFilter =
+  | 'ALL'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'DEPARTED'
+  | 'OVERSTAY'
+  | 'RETURNED';
 
 type UnitSnippet = Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'>;
 type ApplicantSnippet = Pick<
@@ -154,6 +165,7 @@ async function fetchUnitLeaveStatusData(
   ]);
 
   async function fetchAllApplications(): Promise<LeaveApplication[]> {
+    const cutoffYmd = addDaysToYmd(getTodayIstYmd(), -180);
     const rows: LeaveApplication[] = [];
     const pageSize = 1000;
     let from = 0;
@@ -162,7 +174,9 @@ async function fetchUnitLeaveStatusData(
         .from('leave_applications')
         .select('*')
         .in('unit_id', mappedUnitIds)
-        .in('status', ['APPROVED', 'REJECTED', 'DEPARTED', 'OVERSTAY', 'RETURNED'])
+        .or(
+          `status.in.(APPROVED,DEPARTED,OVERSTAY),and(status.in.(REJECTED,RETURNED),start_date.gte.${cutoffYmd})`
+        )
         .order('updated_at', { ascending: false })
         .range(from, from + pageSize - 1);
       if (error) throw error;
@@ -396,6 +410,7 @@ export function UnitLeaveStatusView() {
       rejected: unitScoped.filter((a) => a.status === 'REJECTED').length,
       departed: unitScoped.filter((a) => a.status === 'DEPARTED').length,
       overstay: unitScoped.filter((a) => a.status === 'OVERSTAY').length,
+      returned: unitScoped.filter((a) => a.status === 'RETURNED').length,
     };
   }, [applications, unitFilter]);
 
@@ -565,6 +580,12 @@ export function UnitLeaveStatusView() {
                   en: 'Overstay',
                   hi: 'विलंब / ओवरस्टे',
                   count: counts.overstay,
+                },
+                {
+                  key: 'RETURNED',
+                  en: 'Returned (180d)',
+                  hi: 'आमद दर्ज (180 दिन)',
+                  count: counts.returned,
                 },
               ] as const
             ).map((tab) => {

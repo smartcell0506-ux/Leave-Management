@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   FileSpreadsheet,
@@ -139,6 +139,11 @@ export function HobRegisterView() {
   const [unitFilter, setUnitFilter] = useState('ALL');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const languageRef = useRef(language);
+
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
 
   const reloadData = useCallback(async () => {
     setIsLoading(true);
@@ -147,7 +152,7 @@ export function HobRegisterView() {
       setData(next);
     } catch (err) {
       toast.error(
-        language === 'hi'
+        languageRef.current === 'hi'
           ? 'एचओबी रजिस्टर लोड करने में त्रुटि'
           : 'Failed to load HOB Register',
         err instanceof Error ? err.message : undefined
@@ -155,7 +160,7 @@ export function HobRegisterView() {
     } finally {
       setIsLoading(false);
     }
-  }, [toast, language]);
+  }, [toast]);
 
   useEffect(() => {
     let cancelled = false;
@@ -166,7 +171,7 @@ export function HobRegisterView() {
       .catch((err) => {
         if (!cancelled) {
           toast.error(
-            language === 'hi'
+            languageRef.current === 'hi'
               ? 'एचओबी रजिस्टर लोड करने में त्रुटि'
               : 'Failed to load HOB Register',
             err instanceof Error ? err.message : undefined
@@ -180,7 +185,7 @@ export function HobRegisterView() {
     return () => {
       cancelled = true;
     };
-  }, [toast, language]);
+  }, [toast]);
 
   const unitsById = useMemo(() => {
     const map: Record<string, Unit> = {};

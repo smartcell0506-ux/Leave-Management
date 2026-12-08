@@ -53,6 +53,7 @@ export function useApplicantLeaveSync(params: {
   const errorEnRef = useRef(loadErrorTitleEn);
   const errorHiRef = useRef(loadErrorTitleHi);
   const lastSyncAtRef = useRef<number>(0);
+  const lastChannelRetryAtRef = useRef<number>(0);
   const inFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
@@ -83,6 +84,9 @@ export function useApplicantLeaveSync(params: {
         return;
       }
 
+      if (source === 'focus') {
+        lastSyncAtRef.current = Date.now();
+      }
       inFlightRef.current = true;
       if (source === 'manual') {
         setIsRefreshing(true);
@@ -145,6 +149,7 @@ export function useApplicantLeaveSync(params: {
     if (!profileId) return;
     let isMounted = true;
     inFlightRef.current = true;
+    lastSyncAtRef.current = Date.now();
 
     fetchApplicantHistoryData(profileId, profileRankId)
       .then((res) => {
@@ -208,7 +213,14 @@ export function useApplicantLeaveSync(params: {
       )
       .subscribe((status) => {
         if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && isMounted) {
-          void syncNow('focus');
+          const now = Date.now();
+          if (
+            document.visibilityState !== 'hidden' &&
+            now - lastChannelRetryAtRef.current >= 15000
+          ) {
+            lastChannelRetryAtRef.current = now;
+            void syncNow('focus');
+          }
         }
       });
 
@@ -217,8 +229,11 @@ export function useApplicantLeaveSync(params: {
       if (document.visibilityState && document.visibilityState !== 'visible') {
         return;
       }
-      const elapsed = Date.now() - lastSyncAtRef.current;
+      if (inFlightRef.current) return;
+      const now = Date.now();
+      const elapsed = now - lastSyncAtRef.current;
       if (elapsed >= FOCUS_SYNC_DEBOUNCE_MS) {
+        lastSyncAtRef.current = now;
         void syncNow('focus');
       }
     }

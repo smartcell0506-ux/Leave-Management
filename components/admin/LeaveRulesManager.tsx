@@ -1126,8 +1126,52 @@ export function LeaveRulesManager() {
                 <TableSkeleton rows={4} columns={4} />
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-100 text-left text-sm">
+              <>
+                <div className="divide-y divide-slate-100 md:hidden">
+                  {ranks.map((rank) => (
+                    <div
+                      key={rank.id}
+                      className="flex items-center justify-between gap-3 px-4 py-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900">
+                          {rank.name_en}{' '}
+                          <span className="font-normal text-slate-500">
+                            ({rank.name_hi})
+                          </span>
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                            {rank.code}
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            {rank.is_gazetted ? 'Gazetted' : 'Non-Gazetted'}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={togglingRankId === rank.id}
+                        onClick={() => handleToggleRankActive(rank)}
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                          rank.is_active
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                            : 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            rank.is_active ? 'bg-emerald-500' : 'bg-slate-400'
+                          }`}
+                        />
+                        <span>{rank.is_active ? 'Active' : 'Inactive'}</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="min-w-full divide-y divide-slate-100 text-left text-sm">
                   <thead className="bg-slate-50/70 text-xs font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="px-5 py-3">Rank (EN / HI)</th>
@@ -1178,7 +1222,8 @@ export function LeaveRulesManager() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+                </div>
+              </>
             )}
           </div>
         )}

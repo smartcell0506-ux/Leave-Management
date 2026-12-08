@@ -109,13 +109,13 @@ export async function POST(request: Request) {
     await adminClient.from('admin_audit_logs').insert({
       actor_id: user.id,
       actor_name: actorProf
-        ? `${actorProf.full_name} (${actorProf.pno_number})`
+        ? `${actorProf.full_name}${actorProf.pno_number ? ` (${actorProf.pno_number})` : ''}`
         : 'Super Admin',
       action_type: 'PASSWORD_RESET',
       entity_type: 'PROFILE',
       entity_id: targetUserId,
       target_label: targetProf
-        ? `${targetProf.full_name} (${targetProf.pno_number})`
+        ? `${targetProf.full_name}${targetProf.pno_number ? ` (${targetProf.pno_number})` : ''}`
         : targetUserId,
       details: 'Password updated by Super Admin via User Management',
     });

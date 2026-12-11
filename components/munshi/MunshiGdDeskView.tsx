@@ -54,8 +54,10 @@ type DeskTab =
 
 function MunshiTabQuerySync({
   onSelectTab,
+  suppressNullSyncRef,
 }: {
   onSelectTab: (tab: DeskTab) => void;
+  suppressNullSyncRef: React.MutableRefObject<boolean>;
 }) {
   const searchParams = useSearchParams();
   const tabParam = searchParams.get('tab');
@@ -67,11 +69,16 @@ function MunshiTabQuerySync({
 
   useEffect(() => {
     if (tabParam === 'transfers') {
+      suppressNullSyncRef.current = false;
       queueMicrotask(() => onSelectRef.current('TRANSFER_RAVANAGI'));
     } else if (tabParam === null) {
+      if (suppressNullSyncRef.current) {
+        suppressNullSyncRef.current = false;
+        return;
+      }
       queueMicrotask(() => onSelectRef.current('APPROVED'));
     }
-  }, [tabParam]);
+  }, [tabParam, suppressNullSyncRef]);
 
   return null;
 }
@@ -298,6 +305,7 @@ export function MunshiGdDeskView() {
   const [passAppId, setPassAppId] = useState<string | null>(null);
   const router = useRouter();
   const pathname = usePathname();
+  const suppressNullSyncRef = useRef(false);
   const actionLockRef = useRef(false);
   const languageRef = useRef(language);
   const profileId = profile?.id ?? null;
@@ -958,6 +966,7 @@ export function MunshiGdDeskView() {
       <div className="no-print space-y-6">
       <Suspense fallback={null}>
         <MunshiTabQuerySync
+          suppressNullSyncRef={suppressNullSyncRef}
           onSelectTab={(nextTab) => {
             setActiveTab(nextTab);
             setPrioritySlice('NONE');
@@ -1031,6 +1040,10 @@ export function MunshiGdDeskView() {
                 } else {
                   setActiveTab('APPROVED');
                   setPrioritySlice('DEPARTING_TODAY');
+                  if (typeof window !== 'undefined' && window.location.search) {
+                    suppressNullSyncRef.current = true;
+                    router.replace(pathname, { scroll: false });
+                  }
                 }
               }}
               className={`flex items-center justify-between rounded-2xl border p-4 text-left shadow-2xs transition-all ${
@@ -1064,6 +1077,10 @@ export function MunshiGdDeskView() {
                 } else {
                   setActiveTab('DEPARTED');
                   setPrioritySlice('RETURNING_TODAY');
+                  if (typeof window !== 'undefined' && window.location.search) {
+                    suppressNullSyncRef.current = true;
+                    router.replace(pathname, { scroll: false });
+                  }
                 }
               }}
               className={`flex items-center justify-between rounded-2xl border p-4 text-left shadow-2xs transition-all ${
@@ -1113,8 +1130,10 @@ export function MunshiGdDeskView() {
                       setActiveTab(tab.key);
                       setPrioritySlice('NONE');
                       if (tab.key === 'TRANSFER_RAVANAGI') {
+                        suppressNullSyncRef.current = false;
                         router.replace(`${pathname}?tab=transfers`, { scroll: false });
                       } else if (typeof window !== 'undefined' && window.location.search) {
+                        suppressNullSyncRef.current = true;
                         router.replace(pathname, { scroll: false });
                       }
                     }}

@@ -38,6 +38,7 @@ export function AttachmentPreviewModal({
   const { language } = useLanguage();
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [isDownloading, setIsDownloading] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -58,6 +59,39 @@ export function AttachmentPreviewModal({
     attachmentName?.trim() ||
     attachmentPath?.split('/').pop()?.trim() ||
     (language === 'hi' ? 'संलग्न दस्तावेज़' : 'Supporting Document');
+
+  async function handleDownload() {
+    if (isDownloading) return;
+    setIsDownloading(true);
+    try {
+      if (downloadUrl.startsWith('/')) {
+        const res = await fetch(downloadUrl, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error('Download failed');
+        const blob = await res.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = objectUrl;
+        anchor.download = displayName;
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 2000);
+        return;
+      }
+      const anchor = document.createElement('a');
+      anchor.href = downloadUrl;
+      anchor.download = displayName;
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+    } catch {
+      window.open(downloadUrl, '_blank', 'noopener,noreferrer');
+    } finally {
+      setIsDownloading(false);
+    }
+  }
 
   return createPortal(
     <div
@@ -86,16 +120,21 @@ export function AttachmentPreviewModal({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <a
-              href={downloadUrl}
-              download={displayName}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-[#0F2744]"
+            <button
+              type="button"
+              onClick={() => void handleDownload()}
+              disabled={isDownloading}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-[#0F2744] disabled:opacity-60"
             >
-              <Download className="h-3.5 w-3.5" />
+              {isDownloading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
               <span className="hidden sm:inline">
                 {language === 'hi' ? 'डाउनलोड' : 'Download'}
               </span>
-            </a>
+            </button>
 
             <button
               type="button"
@@ -151,16 +190,21 @@ export function AttachmentPreviewModal({
                 >
                   {language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}
                 </button>
-                <a
-                  href={downloadUrl}
-                  download={displayName}
-                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                <button
+                  type="button"
+                  onClick={() => void handleDownload()}
+                  disabled={isDownloading}
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                 >
-                  <Download className="h-4 w-4" />
+                  {isDownloading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
                   <span>
                     {language === 'hi' ? 'डाउनलोड करें' : 'Download'}
                   </span>
-                </a>
+                </button>
               </div>
             </div>
           ) : fileKind === 'pdf' ? (
@@ -188,16 +232,21 @@ export function AttachmentPreviewModal({
                       {language === 'hi' ? 'पीडीएफ खोलें' : 'Open PDF'}
                     </span>
                   </a>
-                  <a
-                    href={downloadUrl}
-                    download={displayName}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+                  <button
+                    type="button"
+                    onClick={() => void handleDownload()}
+                    disabled={isDownloading}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                   >
-                    <Download className="h-3.5 w-3.5" />
+                    {isDownloading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
                     <span>
                       {language === 'hi' ? 'डाउनलोड' : 'Download'}
                     </span>
-                  </a>
+                  </button>
                 </div>
               </div>
             </div>
@@ -224,16 +273,21 @@ export function AttachmentPreviewModal({
                     {language === 'hi' ? 'दस्तावेज़ खोलें' : 'Open Document'}
                   </span>
                 </a>
-                <a
-                  href={downloadUrl}
-                  download={displayName}
-                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                <button
+                  type="button"
+                  onClick={() => void handleDownload()}
+                  disabled={isDownloading}
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                 >
-                  <Download className="h-4 w-4" />
+                  {isDownloading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
                   <span>
                     {language === 'hi' ? 'डाउनलोड करें' : 'Download'}
                   </span>
-                </a>
+                </button>
               </div>
             </div>
           )}

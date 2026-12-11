@@ -695,8 +695,8 @@ export function ApplyLeaveForm() {
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               {language === 'hi'
-                ? `${ytdSummary.year} CL स्वीकृत`
-                : `${ytdSummary.year} CL Taken`}
+                ? `${ytdSummary.year} CL उपयोग / लंबित`
+                : `${ytdSummary.year} CL Used / Pending`}
             </p>
             <p className="mt-0.5 text-lg font-bold text-[#0F2744]">
               {ytdSummary.clDays} {language === 'hi' ? 'दिन' : 'days'}
@@ -705,8 +705,8 @@ export function ApplyLeaveForm() {
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               {language === 'hi'
-                ? `${ytdSummary.year} EL स्वीकृत`
-                : `${ytdSummary.year} EL Taken`}
+                ? `${ytdSummary.year} EL उपयोग / लंबित`
+                : `${ytdSummary.year} EL Used / Pending`}
             </p>
             <p className="mt-0.5 text-lg font-bold text-indigo-700">
               {ytdSummary.elDays} {language === 'hi' ? 'दिन' : 'days'}
@@ -714,7 +714,7 @@ export function ApplyLeaveForm() {
           </div>
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {language === 'hi' ? 'CCL (मातृत्व/बाल्य)' : 'CCL Taken'}
+              {language === 'hi' ? 'CCL उपयोग / लंबित' : 'CCL Used / Pending'}
             </p>
             <p className="mt-0.5 text-lg font-bold text-slate-800">
               {ytdSummary.cclDays} {language === 'hi' ? 'दिन' : 'days'}
@@ -722,7 +722,7 @@ export function ApplyLeaveForm() {
           </div>
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {language === 'hi' ? 'चिकित्सा अवकाश' : 'Medical Taken'}
+              {language === 'hi' ? 'चिकित्सा उपयोग / लंबित' : 'Medical Used / Pending'}
             </p>
             <p className="mt-0.5 text-lg font-bold text-slate-800">
               {ytdSummary.medicalDays} {language === 'hi' ? 'दिन' : 'days'}

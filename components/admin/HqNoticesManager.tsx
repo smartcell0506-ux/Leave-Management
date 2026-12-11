@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Loader2,
   Megaphone,
@@ -45,6 +45,7 @@ export function HqNoticesManager() {
   const [isUrgent, setIsUrgent] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const publishLockRef = useRef(false);
 
   const loadNotices = useCallback(async () => {
     setIsLoading(true);
@@ -97,23 +98,23 @@ export function HqNoticesManager() {
 
   async function handlePublishNotice(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!profile || !titleEn.trim() || !body.trim()) return;
+    if (publishLockRef.current || !profile || !titleEn.trim() || !body.trim()) return;
 
+    publishLockRef.current = true;
     setIsSaving(true);
     let uploadedPath: string | null = null;
     let uploadedName: string | null = null;
     try {
       const supabase = createClient();
       if (file) {
-        const fileToUpload = await compressImageForUpload(file);
-        const cleanName = fileToUpload.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
         const path = `circulars/${Date.now()}-${cleanName}`;
         const { error: upErr } = await supabase.storage
           .from('hq-notices')
-          .upload(path, fileToUpload, { cacheControl: '3600', upsert: false });
+          .upload(path, file, { cacheControl: '3600', upsert: false });
         if (upErr) throw upErr;
         uploadedPath = path;
-        uploadedName = fileToUpload.name;
+        uploadedName = file.name;
       }
 
       const { error } = await supabase.from('hq_notices').insert({
@@ -153,6 +154,7 @@ export function HqNoticesManager() {
         err instanceof Error ? err.message : undefined
       );
     } finally {
+      publishLockRef.current = false;
       setIsSaving(false);
     }
   }
@@ -400,18 +402,54 @@ export function HqNoticesManager() {
               <input
                 type="file"
                 accept="application/pdf,image/jpeg,image/png,image/webp"
-                onChange={(e) => {
+                onChange={async (e) => {
                   const chosen = e.target.files?.[0] ?? null;
-                  if (chosen && chosen.size > 5 * 1024 * 1024) {
+                  if (!chosen) {
+                    setFile(null);
+                    return;
+                  }
+                  const allowedMimeTypes = new Set([
+                    'application/pdf',
+                    'image/jpeg',
+                    'image/jpg',
+                    'image/png',
+                    'image/webp',
+                  ]);
+                  if (!allowedMimeTypes.has(chosen.type)) {
                     toast.error(
-                      'File too large',
-                      'Maximum attachment size is 5 MB.'
+                      language === 'hi' ? 'अमान्य फ़ाइल प्रकार' : 'Unsupported file type',
+                      language === 'hi'
+                        ? 'केवल PDF, JPG, PNG या WEBP फ़ाइल ही संलग्न करें।'
+                        : 'Please attach a PDF, JPG, PNG, or WEBP file only.'
                     );
                     e.target.value = '';
                     setFile(null);
                     return;
                   }
-                  setFile(chosen);
+                  if (chosen.size > 5 * 1024 * 1024) {
+                    toast.error(
+                      language === 'hi' ? 'फ़ाइल बहुत बड़ी है' : 'File too large',
+                      language === 'hi'
+                        ? 'अधिकतम अनुमन्य साइज 5 MB है।'
+                        : 'Maximum attachment size is 5 MB.'
+                    );
+                    e.target.value = '';
+                    setFile(null);
+                    return;
+                  }
+                  const prepared = await compressImageForUpload(chosen);
+                  if (prepared.size > 5 * 1024 * 1024) {
+                    toast.error(
+                      language === 'hi' ? 'फ़ाइल बहुत बड़ी है' : 'File too large',
+                      language === 'hi'
+                        ? 'अधिकतम अनुमन्य साइज 5 MB है।'
+                        : 'Maximum attachment size is 5 MB.'
+                    );
+                    e.target.value = '';
+                    setFile(null);
+                    return;
+                  }
+                  setFile(prepared);
                 }}
                 className="mt-1.5 block w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-[#0F2744] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
               />

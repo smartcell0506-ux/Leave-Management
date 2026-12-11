@@ -176,7 +176,11 @@ export async function POST(request: Request) {
       });
 
     if (insertError) {
-      return NextResponse.json({ error: insertError.message }, { status: 500 });
+      console.error('[forgot-password] insert failed:', insertError.message);
+      return NextResponse.json(
+        { error: 'Unable to submit password reset request. Please try again.' },
+        { status: 500 }
+      );
     }
 
     return NextResponse.json({ success: true });

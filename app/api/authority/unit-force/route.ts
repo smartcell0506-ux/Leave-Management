@@ -414,8 +414,9 @@ export async function POST(request: Request) {
       });
 
     if (insertError) {
+      console.error('[unit-force] discrepancy insert failed:', insertError.message);
       return NextResponse.json(
-        { error: insertError.message },
+        { error: 'Unable to submit discrepancy report. Please try again.' },
         { status: 400 }
       );
     }

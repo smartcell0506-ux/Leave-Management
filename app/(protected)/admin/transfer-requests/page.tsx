@@ -1,5 +1,7 @@
 import { TransferForceRequestsView } from '@/components/admin/TransferForceRequestsView';
+import { enforceSuperAdminPage } from '@/lib/supabase/profile';
 
-export default function AdminTransferRequestsPage() {
+export default async function AdminTransferRequestsPage() {
+  await enforceSuperAdminPage();
   return <TransferForceRequestsView />;
 }

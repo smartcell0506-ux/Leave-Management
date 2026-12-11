@@ -242,7 +242,9 @@ export function MunshiActiveLeavesView() {
               {language === 'hi' ? 'सक्रिय अवकाश' : 'Active Leaves'}
             </h1>
             <p className="text-xs text-slate-500">
-              Personnel currently departed on leave or flagged as overstay
+              {language === 'hi'
+                ? 'वर्तमान में अवकाश पर रवाना अथवा ओवरस्टे चिह्नित कार्मिक'
+                : 'Personnel currently departed on leave or flagged as overstay'}
             </p>
           </div>
         </div>
@@ -298,7 +300,7 @@ export function MunshiActiveLeavesView() {
             href="/munshi/gd-desk"
             className="inline-flex items-center justify-center rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C]"
           >
-            Open GD Desk
+            {language === 'hi' ? 'जीडी डेस्क खोलें' : 'Open GD Desk'}
           </Link>
         </div>
       </div>
@@ -307,8 +309,9 @@ export function MunshiActiveLeavesView() {
         <div className="flex items-center gap-2.5 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-semibold text-red-900">
           <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
           <span>
-            {overstayCount} personnel flagged as OVERSTAY beyond their 12:00 PM
-            return deadline.
+            {language === 'hi'
+              ? `${overstayCount} कार्मिक निर्धारित 12:00 PM आमद समय-सीमा के बाद OVERSTAY के रूप में चिह्नित हैं।`
+              : `${overstayCount} personnel flagged as OVERSTAY beyond their 12:00 PM return deadline.`}
           </span>
         </div>
       )}
@@ -317,7 +320,7 @@ export function MunshiActiveLeavesView() {
         <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
           <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
-            Unit Not Assigned
+            {language === 'hi' ? 'इकाई आवंटित नहीं है' : 'Unit Not Assigned'}
           </p>
         </div>
       ) : isLoading ? (
@@ -326,7 +329,9 @@ export function MunshiActiveLeavesView() {
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <CalendarCheck className="mx-auto h-8 w-8 text-slate-400" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
-            No personnel currently out on leave
+            {language === 'hi'
+              ? 'वर्तमान में कोई कार्मिक अवकाश पर नहीं है'
+              : 'No personnel currently out on leave'}
           </p>
         </div>
       ) : viewMode === 'CALENDAR' ? (

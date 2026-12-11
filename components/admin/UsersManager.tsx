@@ -544,6 +544,33 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           'Personnel updated',
           normalizedPno ? `${trimmedName} (${normalizedPno}) saved.` : `${trimmedName} saved.`
         );
+
+        const nextRank = rankId ? activeRanks.find((r) => r.id === rankId) ?? null : null;
+        const nextUnit = unitId ? units.find((u) => u.id === unitId) ?? null : null;
+        const nextSeatObj = nextSeatId ? seats.find((s) => s.id === nextSeatId) ?? null : null;
+
+        setProfiles((prev) =>
+          prev.map((p) =>
+            p.id === editingProfile.id
+              ? {
+                  ...p,
+                  pno_number: normalizedPno,
+                  full_name: trimmedName,
+                  mobile: normalizedMobile || null,
+                  rank_id: rankId || null,
+                  unit_id: unitId || null,
+                  role,
+                  seat_id: nextSeatId,
+                  is_active: isActive,
+                  rank: nextRank,
+                  unit: nextUnit,
+                  seat: nextSeatObj,
+                }
+              : p
+          )
+        );
+        setIsModalOpen(false);
+        return;
       } else {
         const rawLoginId = email.trim();
         let resolvedAuthEmail = '';
@@ -1148,8 +1175,22 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
         language === 'hi' ? 'यूनिट स्थानांतरण पूर्ण' : 'Unit transferred',
         `${transferTarget.full_name} (${transferTarget.pno_number || 'Gazetted'}) updated without affecting past leave history.`
       );
+      const transferredUnit = units.find((u) => u.id === transferUnitId) ?? null;
+      const transferredSeat = nextSeatId ? seats.find((s) => s.id === nextSeatId) ?? null : null;
+      setProfiles((prev) =>
+        prev.map((p) =>
+          p.id === transferTarget.id
+            ? {
+                ...p,
+                unit_id: transferUnitId,
+                seat_id: transferTarget.role === 'AUTHORITY' ? nextSeatId : p.seat_id,
+                unit: transferredUnit,
+                seat: transferTarget.role === 'AUTHORITY' ? transferredSeat : p.seat,
+              }
+            : p
+        )
+      );
       setTransferTarget(null);
-      await loadData();
     } catch (err) {
       toast.error(
         'Transfer failed',

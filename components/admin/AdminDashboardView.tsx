@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   BarChart3,
@@ -51,12 +52,12 @@ type UnitLoadFilter = 'ALL' | 'THANA' | 'OFFICES';
 
 type ProfileSnippet = Pick<
   Profile,
-  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'unit_id' | 'is_active'
+  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'unit_id' | 'is_active' | 'role' | 'mobile' | 'cug_number'
 >;
 type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
 type SeatSnippet = Pick<
   Seat,
-  'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level'
+  'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level' | 'user_id' | 'acting_user_id' | 'current_officer_mobile' | 'cug_number'
 >;
 
 type DashboardAppSnippet = Pick<
@@ -90,6 +91,7 @@ interface ExecutiveDashboardData {
     ApprovalLog,
     'id' | 'application_id' | 'actor_seat_id' | 'action' | 'created_at'
   >[];
+  routedUnitIds: string[];
   slaConfig: SlaConfig;
 }
 
@@ -116,11 +118,11 @@ async function fetchExecutiveDashboardData(
   const cutoffYmd = addDaysToYmd(getTodayIstYmd(), -180);
   const cutoffIso = `${cutoffYmd}T00:00:00+05:30`;
 
-  const [unitsRes, profiles, ranksRes, seatsRes, applications, approvalLogs, settingsRes] =
+  const [unitsRes, profiles, ranksRes, seatsRes, routingRes, applications, approvalLogs, settingsRes] =
     await Promise.all([
       supabase
         .from('units')
-        .select('id, name_en, name_hi, unit_type, is_active, created_at')
+        .select('id, name_en, name_hi, unit_type, is_active, created_at, gd_unit_id, munshi_user_id')
         .eq('is_active', true)
         .order('unit_type', { ascending: true })
         .order('name_en', { ascending: true })
@@ -128,15 +130,16 @@ async function fetchExecutiveDashboardData(
       fetchAllRange<ProfileSnippet>((from, to) =>
         supabase
           .from('profiles')
-          .select('id, pno_number, full_name, rank_id, unit_id, is_active')
+          .select('id, pno_number, full_name, rank_id, unit_id, is_active, role, mobile, cug_number')
           .order('id', { ascending: true })
           .range(from, to)
       ),
       supabase.from('ranks').select('id, name_en, name_hi, code'),
       supabase
         .from('seats')
-        .select('id, seat_code, title_en, title_hi, authority_level')
+        .select('id, seat_code, title_en, title_hi, authority_level, user_id, acting_user_id, current_officer_mobile, cug_number')
         .range(0, 999),
+      supabase.from('routing_matrix').select('unit_id').range(0, 999),
       fetchAllRange<DashboardAppSnippet>((from, to) => {
         let q = supabase
           .from('leave_applications')
@@ -183,6 +186,7 @@ async function fetchExecutiveDashboardData(
   if (unitsRes.error) throw unitsRes.error;
   if (ranksRes.error) throw ranksRes.error;
   if (seatsRes.error) throw seatsRes.error;
+  if (routingRes.error) throw routingRes.error;
 
   const ranksById: Record<string, RankSnippet> = {};
   ((ranksRes.data ?? []) as RankSnippet[]).forEach((r) => {
@@ -201,6 +205,9 @@ async function fetchExecutiveDashboardData(
     seatsById,
     applications,
     approvalLogs,
+    routedUnitIds: ((routingRes.data ?? []) as Array<{ unit_id: string }>).map(
+      (r) => r.unit_id
+    ),
     slaConfig: parseSlaSettingsRows(
       settingsRes.error
         ? null
@@ -401,6 +408,43 @@ export function AdminDashboardView() {
       movementsToday: departingToday + returningToday,
     };
   }, [data, nowMs, todayYmd, tomorrowYmd, language]);
+
+  const readinessStats = useMemo(() => {
+    if (!data) return null;
+    const routedSet = new Set(data.routedUnitIds);
+    const unitsMissingRouting = data.units.filter((u) => !routedSet.has(u.id)).length;
+    const allSeats = Object.values(data.seatsById);
+    const vacantSeats = allSeats.filter(
+      (s) => !s.user_id && !s.acting_user_id
+    ).length;
+    const seatsMissingPhone = allSeats.filter(
+      (s) => !s.current_officer_mobile?.trim() && !s.cug_number?.trim()
+    ).length;
+
+    const unitMunshiSet = new Set(
+      data.profiles
+        .filter((p) => p.is_active && p.role === 'MUNSHI' && p.unit_id)
+        .map((p) => p.unit_id as string)
+    );
+    const ownGdMissingMunshi = data.units.filter(
+      (u) => !u.gd_unit_id && !u.munshi_user_id && !unitMunshiSet.has(u.id)
+    ).length;
+    const staffMissingPhone = data.profiles.filter(
+      (p) => p.is_active && !p.mobile?.trim() && !p.cug_number?.trim()
+    ).length;
+
+    const totalAttention =
+      unitsMissingRouting + vacantSeats + ownGdMissingMunshi;
+
+    return {
+      unitsMissingRouting,
+      vacantSeats,
+      seatsMissingPhone,
+      ownGdMissingMunshi,
+      staffMissingPhone,
+      totalAttention,
+    };
+  }, [data]);
 
   const overstayItems = useMemo(() => {
     return (data?.applications ?? [])
@@ -779,6 +823,76 @@ export function AdminDashboardView() {
           </button>
         </div>
       </div>
+
+      {/* District Setup Readiness Banner */}
+      {!isLoading && readinessStats && readinessStats.totalAttention > 0 && (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-amber-700" />
+              <h2 className="text-xs font-bold uppercase tracking-wider text-amber-950">
+                {language === 'hi'
+                  ? 'जिला सेटअप तैयारी चेतावनी (Setup Readiness)'
+                  : 'District Setup Readiness Check'}
+              </h2>
+            </div>
+            <span className="text-[11px] font-medium text-amber-800">
+              {language === 'hi'
+                ? 'सुचारू संचालन के लिए नीचे दिए गए अधूरे सेटअप पूर्ण करें'
+                : 'Resolve pending configurations below for seamless district workflow'}
+            </span>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <Link
+              href="/admin/routing"
+              className="rounded-xl border border-amber-200/80 bg-white px-3 py-2 text-xs transition-colors hover:border-[#0F2744]/40"
+            >
+              <p className="text-[11px] text-slate-500">
+                {language === 'hi' ? 'रूटिंग शेष (Units)' : 'Missing Routing'}
+              </p>
+              <p className="mt-0.5 text-base font-bold text-[#0F2744]">
+                {readinessStats.unitsMissingRouting}
+              </p>
+            </Link>
+            <Link
+              href="/admin/seats"
+              className="rounded-xl border border-amber-200/80 bg-white px-3 py-2 text-xs transition-colors hover:border-[#0F2744]/40"
+            >
+              <p className="text-[11px] text-slate-500">
+                {language === 'hi' ? 'रिक्त अधिकारी सीटें' : 'Vacant / No-CUG Seats'}
+              </p>
+              <p className="mt-0.5 text-base font-bold text-amber-700">
+                {readinessStats.vacantSeats}{' '}
+                <span className="text-[11px] font-normal text-slate-500">
+                  ({readinessStats.seatsMissingPhone} no phone)
+                </span>
+              </p>
+            </Link>
+            <Link
+              href="/admin/units"
+              className="rounded-xl border border-amber-200/80 bg-white px-3 py-2 text-xs transition-colors hover:border-[#0F2744]/40"
+            >
+              <p className="text-[11px] text-slate-500">
+                {language === 'hi' ? 'बिना मुंशी GD इकाइयाँ' : 'Own-GD Missing Munshi'}
+              </p>
+              <p className="mt-0.5 text-base font-bold text-rose-700">
+                {readinessStats.ownGdMissingMunshi}
+              </p>
+            </Link>
+            <Link
+              href="/admin/users"
+              className="rounded-xl border border-amber-200/80 bg-white px-3 py-2 text-xs transition-colors hover:border-[#0F2744]/40"
+            >
+              <p className="text-[11px] text-slate-500">
+                {language === 'hi' ? 'बिना मोबाइल कार्मिक' : 'Staff Missing Mobile'}
+              </p>
+              <p className="mt-0.5 text-base font-bold text-slate-800">
+                {readinessStats.staffMissingPhone}
+              </p>
+            </Link>
+          </div>
+        </section>
+      )}
 
       {/* Top 4 KPI Summary Cards */}
       {loadError && !data && (

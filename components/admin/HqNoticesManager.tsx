@@ -339,7 +339,8 @@ export function HqNoticesManager() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Title (English) <span className="text-red-500">*</span>
+                {language === 'hi' ? 'शीर्षक (अंग्रेजी)' : 'Title (English)'}{' '}
+                <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
@@ -352,7 +353,7 @@ export function HqNoticesManager() {
             </div>
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Title (Hindi)
+                {language === 'hi' ? 'शीर्षक (हिंदी)' : 'Title (Hindi)'}
               </label>
               <input
                 type="text"
@@ -397,7 +398,9 @@ export function HqNoticesManager() {
             </div>
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Attach Order PDF / Image
+                {language === 'hi'
+                  ? 'आदेश PDF / इमेज संलग्न करें'
+                  : 'Attach Order PDF / Image'}
               </label>
               <input
                 type="file"
@@ -464,7 +467,9 @@ export function HqNoticesManager() {
                 onChange={(e) => setIsPinned(e.target.checked)}
                 className="h-4 w-4 rounded border-slate-300 text-[#0F2744]"
               />
-              <span>Pin to Top Banner</span>
+              <span>
+                {language === 'hi' ? 'शीर्ष बैनर पर पिन करें' : 'Pin to Top Banner'}
+              </span>
             </label>
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-red-700">
               <input
@@ -473,7 +478,9 @@ export function HqNoticesManager() {
                 onChange={(e) => setIsUrgent(e.target.checked)}
                 className="h-4 w-4 rounded border-red-300 text-red-600"
               />
-              <span>Mark as URGENT</span>
+              <span>
+                {language === 'hi' ? 'अति आवश्यक (URGENT) चिह्नित करें' : 'Mark as URGENT'}
+              </span>
             </label>
           </div>
 
@@ -484,7 +491,7 @@ export function HqNoticesManager() {
               onClick={() => setIsModalOpen(false)}
               className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
-              Cancel
+              {language === 'hi' ? 'रद्द करें' : 'Cancel'}
             </button>
             <button
               type="submit"
@@ -492,7 +499,7 @@ export function HqNoticesManager() {
               className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
             >
               {isSaving && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>Publish</span>
+              <span>{language === 'hi' ? 'प्रकाशित करें' : 'Publish'}</span>
             </button>
           </div>
         </form>

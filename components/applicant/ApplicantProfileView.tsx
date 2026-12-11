@@ -119,6 +119,7 @@ export function ApplicantProfileView() {
   const [issueType, setIssueType] = useState<DiscrepancyIssueType>('OTHER');
   const [details, setDetails] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
   const languageRef = useRef(language);
   const profileId = profile?.id ?? null;
   const profileRankId = profile?.rank_id ?? null;
@@ -190,8 +191,9 @@ export function ApplicantProfileView() {
 
   async function handleSubmitCorrection(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!profile?.unit_id || !details.trim()) return;
+    if (submitLockRef.current || !profile?.unit_id || !details.trim()) return;
 
+    submitLockRef.current = true;
     setIsSubmitting(true);
     try {
       const supabase = createClient();
@@ -201,7 +203,9 @@ export function ApplicantProfileView() {
           unit_id: profile.unit_id,
           reported_by: profile.id,
           issue_type: issueType,
-          pno_or_name: `${profile.pno_number} (${profile.full_name})`,
+          pno_or_name: profile.pno_number
+            ? `${profile.pno_number} (${profile.full_name})`
+            : profile.full_name,
           details: details.trim(),
         })
         .select('*')
@@ -229,6 +233,7 @@ export function ApplicantProfileView() {
         err instanceof Error ? err.message : undefined
       );
     } finally {
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
   }

@@ -265,7 +265,7 @@ export function PwaInstallPrompt() {
                 className="inline-flex min-h-[42px] w-full flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#0F1E3D] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-60"
               >
                 <Download className="h-4 w-4" />
-                <span>Install Now (इंस्टॉल करें)</span>
+                <span>{language === 'hi' ? 'अभी इंस्टॉल करें' : 'Install Now'}</span>
               </button>
             )}
             <button

@@ -749,8 +749,12 @@ export function UnitLeaveStatusView() {
                     </p>
                     <p>
                       <span className="font-semibold text-slate-800">{app.leave_type}</span> (
-                      {decision.isRejected ? 'Rejected' : `${app.current_recommended_days}d`}) ·{' '}
-                      {formatDisplayDate(app.start_date, language)} –{' '}
+                      {decision.isRejected
+                        ? language === 'hi'
+                          ? 'अस्वीकृत'
+                          : 'Rejected'
+                        : `${app.current_recommended_days}${language === 'hi' ? ' दिन' : 'd'}`}
+                      ) · {formatDisplayDate(app.start_date, language)} –{' '}
                       {formatDisplayDate(app.end_date, language)}
                     </p>
                     <p className="text-[11px] text-slate-500">
@@ -856,7 +860,11 @@ export function UnitLeaveStatusView() {
                             {app.leave_type}
                           </span>
                           <span className="text-slate-600">
-                            Applied: <strong>{app.applied_days}d</strong>
+                            {language === 'hi' ? 'आवेदित:' : 'Applied:'}{' '}
+                            <strong>
+                              {app.applied_days}
+                              {language === 'hi' ? ' दिन' : 'd'}
+                            </strong>
                           </span>
                           <span className="text-slate-300">→</span>
                           <span
@@ -867,8 +875,12 @@ export function UnitLeaveStatusView() {
                             }`}
                           >
                             {decision.isRejected
-                              ? 'Rejected'
-                              : `Final: ${app.current_recommended_days}d`}
+                              ? language === 'hi'
+                                ? 'अस्वीकृत'
+                                : 'Rejected'
+                              : `${language === 'hi' ? 'अंतिम:' : 'Final:'} ${
+                                  app.current_recommended_days
+                                }${language === 'hi' ? ' दिन' : 'd'}`}
                           </span>
                         </div>
                       </td>

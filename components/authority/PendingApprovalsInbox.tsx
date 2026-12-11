@@ -1159,11 +1159,16 @@ export function PendingApprovalsInbox() {
         ? overlapping.filter((ul) => ul.rank_id === applicant.rank_id).length
         : 0;
       const pct = totalStaff > 0 ? Math.round((overlapping.length / totalStaff) * 100) : 0;
+      const projectedCount = overlapping.length + 1;
+      const projectedPct =
+        totalStaff > 0 ? Math.round((projectedCount / totalStaff) * 100) : 0;
       return {
         totalStaff,
         overlapCount: overlapping.length,
         sameRankCount,
         pct,
+        projectedCount,
+        projectedPct,
       };
     },
     [data]
@@ -1745,19 +1750,30 @@ export function PendingApprovalsInbox() {
                       <span>
                         {unit ? (language === 'hi' ? unit.name_hi : unit.name_en) : '—'}
                       </span>
-                      {overlap && overlap.overlapCount > 0 && (
+                      {overlap && overlap.totalStaff > 0 && (overlap.overlapCount > 0 || overlap.projectedPct >= 15) && (
                         <>
                           <span>·</span>
                           <span
-                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                              overlap.pct >= 20
-                                ? 'bg-amber-100 text-amber-900'
-                                : 'bg-sky-50 text-sky-800'
+                            className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-semibold ${
+                              overlap.projectedPct >= 20 || overlap.pct >= 20
+                                ? 'border-red-300 bg-red-50 text-red-800'
+                                : overlap.projectedPct >= 15 || overlap.pct >= 15
+                                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                                  : 'border-sky-200 bg-sky-50 text-sky-800'
                             }`}
                           >
                             <Users className="h-3 w-3" />
                             <span>
                               {overlap.overlapCount}/{overlap.totalStaff} ({overlap.pct}%)
+                              {(overlap.projectedPct >= 20 || overlap.pct >= 20)
+                                ? language === 'hi'
+                                  ? ' · उच्च बल चेतावनी'
+                                  : ' · ≥20% Load'
+                                : (overlap.projectedPct >= 15 || overlap.pct >= 15)
+                                  ? language === 'hi'
+                                    ? ' · ≥15% सतर्कता'
+                                    : ' · ≥15% Caution'
+                                  : ''}
                             </span>
                           </span>
                         </>
@@ -2159,20 +2175,41 @@ export function PendingApprovalsInbox() {
             {(() => {
               const overlap = getOverlapInfo(reviewApp);
               if (!overlap || overlap.totalStaff === 0) return null;
+              const isCritical = overlap.projectedPct >= 20 || overlap.pct >= 20;
+              const isCaution = !isCritical && (overlap.projectedPct >= 15 || overlap.pct >= 15);
               return (
                 <div
-                  className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
-                    overlap.pct >= 20
-                      ? 'border-amber-200 bg-amber-50 text-amber-900'
-                      : 'border-sky-200 bg-sky-50 text-sky-900'
+                  className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                    isCritical
+                      ? 'border-red-300 bg-red-50 text-red-900'
+                      : isCaution
+                        ? 'border-amber-300 bg-amber-50 text-amber-900'
+                        : 'border-sky-200 bg-sky-50 text-sky-900'
                   }`}
                 >
-                  <Users className="h-4 w-4 shrink-0" />
-                  <span>
-                    {language === 'hi'
-                      ? `इकाई बल स्थिति (${formatDisplayDate(reviewApp.start_date, language)} – ${formatDisplayDate(reviewApp.end_date, language)}): कुल ${overlap.totalStaff} में से ${overlap.overlapCount} कार्मिक (${overlap.pct}%) पहले से अवकाश/स्वीकृत पर हैं (समान रैंक: ${overlap.sameRankCount})।`
-                      : `Unit Deployment Check (${formatDisplayDate(reviewApp.start_date, language)} – ${formatDisplayDate(reviewApp.end_date, language)}): ${overlap.overlapCount} of ${overlap.totalStaff} staff (${overlap.pct}%) are already approved/on leave (same rank: ${overlap.sameRankCount}).`}
-                  </span>
+                  {isCritical || isCaution ? (
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  ) : (
+                    <Users className="mt-0.5 h-4 w-4 shrink-0" />
+                  )}
+                  <div>
+                    {(isCritical || isCaution) && (
+                      <p className="font-bold">
+                        {isCritical
+                          ? language === 'hi'
+                            ? `⚠️ इकाई बल सीमा चेतावनी (स्वीकृति पर ${overlap.projectedPct}% बल अवकाश पर)`
+                            : `⚠️ Unit Strength Guardrail (${overlap.projectedPct}% on leave if sanctioned)`
+                          : language === 'hi'
+                            ? `⚠️ इकाई बल सतर्कता (स्वीकृति पर ${overlap.projectedPct}% बल अवकाश पर)`
+                            : `⚠️ Unit Strength Caution (${overlap.projectedPct}% on leave if sanctioned)`}
+                      </p>
+                    )}
+                    <p className={isCritical || isCaution ? 'mt-0.5' : ''}>
+                      {language === 'hi'
+                        ? `इकाई बल स्थिति (${formatDisplayDate(reviewApp.start_date, language)} – ${formatDisplayDate(reviewApp.end_date, language)}): कुल ${overlap.totalStaff} में से ${overlap.overlapCount} कार्मिक (${overlap.pct}%) पहले से अवकाश/स्वीकृत पर हैं (समान रैंक: ${overlap.sameRankCount})।`
+                        : `Unit Deployment Check (${formatDisplayDate(reviewApp.start_date, language)} – ${formatDisplayDate(reviewApp.end_date, language)}): ${overlap.overlapCount} of ${overlap.totalStaff} staff (${overlap.pct}%) are already approved/on leave (same rank: ${overlap.sameRankCount}).`}
+                    </p>
+                  </div>
                 </div>
               );
             })()}
@@ -2221,17 +2258,22 @@ export function PendingApprovalsInbox() {
                     : 'Schedule Preview for Selected Days'}
                 </p>
                 <p className="text-slate-700">
-                  <span className="font-medium">रवानगी:</span>{' '}
-                  {formatShortDate(addDaysToYmd(reviewApp.start_date, -1), language)},
-                  12:00 PM के बाद
+                  <span className="font-medium">
+                    {language === 'hi' ? 'रवानगी:' : 'Departure:'}
+                  </span>{' '}
+                  {formatShortDate(addDaysToYmd(reviewApp.start_date, -1), language)},{' '}
+                  {language === 'hi' ? '12:00 PM के बाद' : 'after 12:00 PM'}
                 </p>
                 <p className="text-slate-900 font-semibold">
                   {formatDisplayDate(reviewApp.start_date, language)} –{' '}
                   {formatDisplayDate(recalculatedEndDate, language)}
                 </p>
                 <p className="text-amber-700">
-                  <span className="font-medium">आमद:</span>{' '}
-                  {formatShortDate(recalculatedReturnDay, language)}, 12:00 PM से पहले
+                  <span className="font-medium">
+                    {language === 'hi' ? 'आमद:' : 'Return:'}
+                  </span>{' '}
+                  {formatShortDate(recalculatedReturnDay, language)},{' '}
+                  {language === 'hi' ? '12:00 PM से पहले' : 'before 12:00 PM'}
                 </p>
               </div>
             </div>
@@ -2242,7 +2284,9 @@ export function PendingApprovalsInbox() {
                 <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
                   <History className="h-4 w-4 text-[#0F2744]" />
                   <span>
-                    आवेदक का पिछला अवकाश विवरण (Applicant Leave Profile &amp; History)
+                    {language === 'hi'
+                      ? 'आवेदक का पिछला अवकाश विवरण'
+                      : 'Applicant Leave Profile & History'}
                   </span>
                 </div>
                 {isPastHistoryLoading && (
@@ -2264,22 +2308,28 @@ export function PendingApprovalsInbox() {
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-800">
                       CL ({getTodayIstYmd().slice(0, 4)}):{' '}
-                      {activePastHistory?.totalClYear ?? 0} दिन
+                      {activePastHistory?.totalClYear ?? 0}{' '}
+                      {language === 'hi' ? 'दिन' : 'days'}
                     </span>
                     <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 font-semibold text-emerald-800">
                       EL ({getTodayIstYmd().slice(0, 4)}):{' '}
-                      {activePastHistory?.totalElYear ?? 0} दिन
+                      {activePastHistory?.totalElYear ?? 0}{' '}
+                      {language === 'hi' ? 'दिन' : 'days'}
                     </span>
                     <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 font-medium text-slate-700">
                       {activePastHistory?.lastLeave
-                        ? `पिछली छुट्टी: ${formatShortDate(
+                        ? `${language === 'hi' ? 'पिछली छुट्टी:' : 'Last Leave:'} ${formatShortDate(
                             activePastHistory.lastLeave.application.start_date,
-                            'en'
+                            language
                           )} – ${formatShortDate(
                             activePastHistory.lastLeave.application.end_date,
-                            'en'
-                          )} (${activePastHistory.lastLeave.application.current_recommended_days} दिन, ${activePastHistory.lastLeave.application.leave_type})`
-                        : 'कोई पिछला रिकॉर्ड नहीं'}
+                            language
+                          )} (${activePastHistory.lastLeave.application.current_recommended_days}${
+                            language === 'hi' ? ' दिन' : 'd'
+                          }, ${activePastHistory.lastLeave.application.leave_type})`
+                        : language === 'hi'
+                          ? 'कोई पिछला रिकॉर्ड नहीं'
+                          : 'No prior leave history'}
                     </span>
                   </div>
 
@@ -2289,12 +2339,24 @@ export function PendingApprovalsInbox() {
                       <table className="min-w-full divide-y divide-slate-200 text-left text-[11px]">
                         <thead className="sticky top-0 bg-slate-50 font-semibold uppercase text-slate-500">
                           <tr>
-                            <th className="px-2.5 py-2">Type</th>
-                            <th className="px-2.5 py-2">Dates</th>
-                            <th className="px-2.5 py-2">Days</th>
-                            <th className="px-2.5 py-2">Reason (कारण)</th>
-                            <th className="px-2.5 py-2">Status</th>
-                            <th className="px-2.5 py-2">Approved By</th>
+                            <th className="px-2.5 py-2">
+                              {language === 'hi' ? 'प्रकार' : 'Type'}
+                            </th>
+                            <th className="px-2.5 py-2">
+                              {language === 'hi' ? 'तिथि' : 'Dates'}
+                            </th>
+                            <th className="px-2.5 py-2">
+                              {language === 'hi' ? 'दिन' : 'Days'}
+                            </th>
+                            <th className="px-2.5 py-2">
+                              {language === 'hi' ? 'कारण' : 'Reason'}
+                            </th>
+                            <th className="px-2.5 py-2">
+                              {language === 'hi' ? 'स्थिति' : 'Status'}
+                            </th>
+                            <th className="px-2.5 py-2">
+                              {language === 'hi' ? 'निर्णयकर्ता' : 'Approved By'}
+                            </th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">

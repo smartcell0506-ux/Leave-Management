@@ -8,7 +8,12 @@ import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
-import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
+import {
+  addDaysToYmd,
+  formatDisplayDate,
+  formatTimestampIst,
+  getTodayIstYmd,
+} from '@/lib/leave-schedule';
 import type {
   ApprovalAction,
   ApprovalLog,
@@ -32,7 +37,7 @@ interface ActionHistoryRow {
   application: LeaveApplication | null;
   applicant: Pick<Profile, 'id' | 'pno_number' | 'full_name'> | null;
   unit: Pick<Unit, 'id' | 'name_en' | 'name_hi'> | null;
-  finalDecisionLabel: string | null;
+  finalDecision: { en: string; hi: string } | null;
 }
 
 const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
@@ -50,13 +55,15 @@ const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
 
 async function fetchActionHistory(
   userId: string,
-  profileSeatId: string | null
+  profileSeatId: string | null,
+  includeAllHistory: boolean = false
 ): Promise<{
   seat: Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'> | null;
   heldSeats: Array<Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'>>;
   rows: ActionHistoryRow[];
 }> {
   const supabase = createClient();
+  const cutoffIso = `${addDaysToYmd(getTodayIstYmd(), -180)}T00:00:00+05:30`;
 
   const seatFilter = profileSeatId
     ? `id.eq.${profileSeatId},user_id.eq.${userId},acting_user_id.eq.${userId}`
@@ -96,10 +103,14 @@ async function fetchActionHistory(
     const pageSize = 1000;
     let from = 0;
     while (true) {
-      const { data: logsData, error: logsError } = await supabase
+      let lq = supabase
         .from('approval_logs')
         .select('*')
-        .in('actor_seat_id', seatIds)
+        .in('actor_seat_id', seatIds);
+      if (!includeAllHistory) {
+        lq = lq.gte('created_at', cutoffIso);
+      }
+      const { data: logsData, error: logsError } = await lq
         .order('created_at', { ascending: false })
         .range(from, from + pageSize - 1);
       if (logsError) throw logsError;
@@ -213,30 +224,51 @@ async function fetchActionHistory(
     const fl = app ? finalLogByApp.get(app.id) : undefined;
     const flSeat = fl?.actor_seat_id ? seatsById.get(fl.actor_seat_id) : undefined;
 
-    let finalDecisionLabel: string | null = null;
+    let finalDecision: { en: string; hi: string } | null = null;
     if (app?.status === 'REJECTED') {
-      finalDecisionLabel = flSeat
-        ? `Rejected by ${flSeat.title_en}`
-        : `Rejected by ${fl?.actor_name ?? 'Senior Authority'}`;
+      finalDecision = {
+        en: flSeat
+          ? `Rejected by ${flSeat.title_en}`
+          : `Rejected by ${fl?.actor_name ?? 'Senior Authority'}`,
+        hi: flSeat
+          ? `${flSeat.title_hi} द्वारा अस्वीकृत`
+          : `${fl?.actor_name ?? 'वरिष्ठ अधिकारी'} द्वारा अस्वीकृत`,
+      };
     } else if (
       app &&
       ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(app.status)
     ) {
-      const seatTitle =
+      const seatTitleEn =
         app.approved_by_seat_title || flSeat?.title_en || fl?.actor_name || 'Authority';
-      finalDecisionLabel = `Approved (${app.current_recommended_days}d) by ${seatTitle}`;
+      const seatTitleHi =
+        flSeat?.title_hi || app.approved_by_seat_title || fl?.actor_name || 'अधिकारी';
+      finalDecision = {
+        en: `Approved (${app.current_recommended_days}d) by ${seatTitleEn}`,
+        hi: `${seatTitleHi} द्वारा स्वीकृत (${app.current_recommended_days} दिन)`,
+      };
     } else if (app?.status === 'PENDING') {
       const curSeat = app.current_seat_id ? seatsById.get(app.current_seat_id) : undefined;
-      finalDecisionLabel = curSeat
-        ? `Pending at ${curSeat.title_en}`
-        : 'Pending at Senior Authority';
+      finalDecision = {
+        en: curSeat
+          ? `Pending at ${curSeat.title_en}`
+          : 'Pending at Senior Authority',
+        hi: curSeat
+          ? `${curSeat.title_hi} के पास लंबित`
+          : 'वरिष्ठ अधिकारी के पास लंबित',
+      };
     } else if (app?.status === 'EXPIRED') {
-      finalDecisionLabel = 'Expired (Midnight Auto-Expiry)';
+      finalDecision = {
+        en: 'Expired (Midnight Auto-Expiry)',
+        hi: 'स्वतः निरस्त (अवधि समाप्त)',
+      };
     } else if (app?.status === 'CANCELLED') {
-      finalDecisionLabel = 'Cancelled before departure';
+      finalDecision = {
+        en: 'Cancelled before departure',
+        hi: 'रवानगी से पूर्व निरस्त',
+      };
     }
 
-    return { log, actorSeat, application: app, applicant, unit, finalDecisionLabel };
+    return { log, actorSeat, application: app, applicant, unit, finalDecision };
   });
 
   return { seat: seatInfo, heldSeats, rows };
@@ -259,6 +291,7 @@ export function ActionHistoryView() {
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [actionFilter, setActionFilter] = useState<ActionFilter>('ALL');
+  const [includeAllHistory, setIncludeAllHistory] = useState(false);
   const [passAppId, setPassAppId] = useState<string | null>(null);
   const languageRef = useRef(language);
   const profileId = profile?.id ?? null;
@@ -272,7 +305,7 @@ export function ActionHistoryView() {
     if (!profileId) return;
     let cancelled = false;
 
-    fetchActionHistory(profileId, profileSeatId)
+    fetchActionHistory(profileId, profileSeatId, includeAllHistory)
       .then((res) => {
         if (cancelled) return;
         setSeat(res.seat);
@@ -296,7 +329,7 @@ export function ActionHistoryView() {
     return () => {
       cancelled = true;
     };
-  }, [profileId, profileSeatId, toast]);
+  }, [profileId, profileSeatId, includeAllHistory, toast]);
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -328,22 +361,46 @@ export function ActionHistoryView() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <div className="flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
-          <History className="h-5 w-5" />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
+            <History className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
+              {language === 'hi' ? 'कार्यवाही इतिहास' : 'Action History'}
+            </h1>
+            <p className="text-xs text-slate-500">
+              {seat
+                ? `${language === 'hi' ? seat.title_hi : seat.title_en} (${seat.seat_code})`
+                : language === 'hi'
+                  ? 'आपके पद द्वारा की गई सभी अवकाश कार्यवाहियाँ'
+                  : 'Audit log of all leave decisions recorded from your seat'}
+            </p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
-            {language === 'hi' ? 'कार्यवाही इतिहास' : 'Action History'}
-          </h1>
-          <p className="text-xs text-slate-500">
-            {seat
-              ? `${language === 'hi' ? seat.title_hi : seat.title_en} (${seat.seat_code})`
-              : language === 'hi'
-                ? 'आपके पद द्वारा की गई सभी अवकाश कार्यवाहियाँ'
-                : 'Audit log of all leave decisions recorded from your seat'}
-          </p>
-        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setIsLoading(true);
+            setIncludeAllHistory((prev) => !prev);
+          }}
+          disabled={isLoading}
+          className={`inline-flex min-h-[38px] items-center gap-1.5 self-start rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 sm:self-auto ${
+            includeAllHistory
+              ? 'border-[#0F2744] bg-[#0F2744] text-white'
+              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          {includeAllHistory
+            ? language === 'hi'
+              ? 'अवधि: संपूर्ण इतिहास'
+              : 'Archive: All Time'
+            : language === 'hi'
+              ? 'अवधि: पिछले 180 दिन'
+              : 'Scope: Last 180d'}
+        </button>
       </div>
 
       {/* Filters */}
@@ -402,11 +459,25 @@ export function ActionHistoryView() {
                 ? language === 'hi'
                   ? 'सभी कार्यवाहियाँ'
                   : 'All Actions'
-                : action === 'REMINDER_SENT'
+                : action === 'APPROVE'
                   ? language === 'hi'
-                    ? 'रिमाइंडर'
-                    : 'Follow-Up Reminders'
-                  : action;
+                    ? 'स्वीकृत'
+                    : 'Approved'
+                  : action === 'RECOMMEND'
+                    ? language === 'hi'
+                      ? 'संस्तुत / अग्रेषित'
+                      : 'Recommended'
+                    : action === 'NOT_RECOMMEND'
+                      ? language === 'hi'
+                        ? 'असंस्तुत'
+                        : 'Not Rec.'
+                      : action === 'REJECT'
+                        ? language === 'hi'
+                          ? 'अस्वीकृत'
+                          : 'Rejected'
+                        : language === 'hi'
+                          ? 'रिमाइंडर'
+                          : 'Follow-Up Reminders';
             return (
               <button
                 key={action}
@@ -469,7 +540,7 @@ export function ActionHistoryView() {
           {/* Mobile Cards */}
           <div className="space-y-3 md:hidden">
             {filteredRows.map(
-              ({ log, actorSeat, application, applicant, unit, finalDecisionLabel }) => (
+              ({ log, actorSeat, application, applicant, unit, finalDecision }) => (
                 <div
                   key={log.id}
                   className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5"
@@ -492,11 +563,23 @@ export function ActionHistoryView() {
                         'border-indigo-200 bg-indigo-50 text-indigo-700'
                       }`}
                     >
-                      {log.action === 'NOT_RECOMMEND' || log.action === 'NOT_RECOMMENDED'
+                      {log.action === 'APPROVE'
                         ? language === 'hi'
-                          ? 'असंस्तुत'
-                          : 'Not Rec.'
-                        : log.action}
+                          ? 'स्वीकृत'
+                          : 'Approved'
+                        : log.action === 'RECOMMEND'
+                          ? language === 'hi'
+                            ? 'संस्तुत'
+                            : 'Recommended'
+                          : log.action === 'NOT_RECOMMEND' || log.action === 'NOT_RECOMMENDED'
+                            ? language === 'hi'
+                              ? 'असंस्तुत'
+                              : 'Not Rec.'
+                            : log.action === 'REJECT'
+                              ? language === 'hi'
+                                ? 'अस्वीकृत'
+                                : 'Rejected'
+                              : log.action}
                     </span>
                   </div>
                   <div className="space-y-1 text-xs text-slate-600">
@@ -514,9 +597,9 @@ export function ActionHistoryView() {
                         {language === 'hi' ? actorSeat.title_hi : actorSeat.title_en}
                       </p>
                     )}
-                    {finalDecisionLabel && (
+                    {finalDecision && (
                       <p className="text-[11px] font-medium text-slate-700">
-                        {finalDecisionLabel}
+                        {language === 'hi' ? finalDecision.hi : finalDecision.en}
                       </p>
                     )}
                     {log.remarks && (
@@ -578,7 +661,7 @@ export function ActionHistoryView() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredRows.map(
-                  ({ log, actorSeat, application, applicant, unit, finalDecisionLabel }) => (
+                  ({ log, actorSeat, application, applicant, unit, finalDecision }) => (
                   <tr key={log.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3.5">
                       <p className="font-medium text-slate-900">
@@ -612,11 +695,23 @@ export function ActionHistoryView() {
                           'border-indigo-200 bg-indigo-50 text-indigo-700'
                         }`}
                       >
-                        {log.action === 'NOT_RECOMMEND' || log.action === 'NOT_RECOMMENDED'
+                        {log.action === 'APPROVE'
                           ? language === 'hi'
-                            ? 'असंस्तुत (Not Recommended)'
-                            : 'Not Recommended'
-                          : log.action}
+                            ? 'स्वीकृत'
+                            : 'Approved'
+                          : log.action === 'RECOMMEND'
+                            ? language === 'hi'
+                              ? 'संस्तुत'
+                              : 'Recommended'
+                            : log.action === 'NOT_RECOMMEND' || log.action === 'NOT_RECOMMENDED'
+                              ? language === 'hi'
+                                ? 'असंस्तुत (Not Recommended)'
+                                : 'Not Recommended'
+                              : log.action === 'REJECT'
+                                ? language === 'hi'
+                                  ? 'अस्वीकृत'
+                                  : 'Rejected'
+                                : log.action}
                       </span>
                       {heldSeats.length > 1 && actorSeat && (
                         <p className="mt-1 text-[11px] font-medium text-indigo-700">
@@ -631,7 +726,11 @@ export function ActionHistoryView() {
                       {log.remarks || <span className="text-slate-400">—</span>}
                     </td>
                     <td className="max-w-xs px-4 py-3.5 text-xs font-medium text-slate-700">
-                      {finalDecisionLabel ?? '—'}
+                      {finalDecision
+                        ? language === 'hi'
+                          ? finalDecision.hi
+                          : finalDecision.en
+                        : '—'}
                     </td>
                     <td className="px-4 py-3.5 text-xs text-slate-500">
                       {formatTimestampIst(log.created_at, language)}

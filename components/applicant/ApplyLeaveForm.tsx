@@ -58,7 +58,10 @@ interface YearlyTakenSummary {
   medicalDays: number;
 }
 
-type SeatTitle = Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level'>;
+type SeatTitle = Pick<
+  Seat,
+  'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level' | 'user_id' | 'acting_user_id'
+>;
 
 async function fetchApplicantFormContext(
   applicantId: string,
@@ -162,7 +165,7 @@ async function fetchApplicantFormContext(
     if (firstTarget) {
       const { data: seatData, error: firstSeatErr } = await supabase
         .from('seats')
-        .select('id, seat_code, title_en, title_hi, authority_level')
+        .select('id, seat_code, title_en, title_hi, authority_level, user_id, acting_user_id')
         .eq('id', firstTarget.seatId)
         .maybeSingle();
       if (firstSeatErr) throw firstSeatErr;
@@ -801,6 +804,27 @@ export function ApplyLeaveForm() {
                   {language === 'hi'
                     ? 'आपकी यूनिट के लिए अनुमोदन श्रृंखला सेट नहीं है। कृपया सुपर एडमिन से संपर्क करें।'
                     : 'No approval routing chain is configured for your unit. Please contact Super Admin before submitting.'}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {firstSeat && !firstSeat.user_id && !firstSeat.acting_user_id && (
+            <div
+              role="status"
+              className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <div>
+                <p className="font-semibold">
+                  {language === 'hi'
+                    ? `प्रथम अनुमोदन सीट (${firstSeat.title_hi}) अभी रिक्त है`
+                    : `First Approving Seat (${firstSeat.title_en}) Currently Vacant`}
+                </p>
+                <p className="mt-0.5 text-amber-800">
+                  {language === 'hi'
+                    ? 'आवेदन जमा हो जाएगा, पर वर्तमान में इस सीट पर कोई अधिकारी नियुक्त न होने के कारण अनुमोदन में देरी हो सकती है या SLA के अनुसार उच्च स्तर पर अग्रेषित होगा।'
+                    : 'You can still submit, but no officer is currently assigned to this seat. Approval may wait until filled or auto-escalate per SLA.'}
                 </p>
               </div>
             </div>

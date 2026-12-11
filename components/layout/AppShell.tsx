@@ -173,6 +173,13 @@ function MobileBottomNav({
           isActive: (p, t) => p.startsWith('/munshi/gd-desk') && t !== 'transfers',
         },
         {
+          id: 'mb-active-leaves',
+          href: '/munshi/active-leaves',
+          label: language === 'hi' ? 'अवकाश पर' : 'On Leave',
+          icon: 'calendar-check',
+          isActive: (p) => p.startsWith('/munshi/active-leaves'),
+        },
+        {
           id: 'mb-transfers',
           href: '/munshi/gd-desk?tab=transfers',
           label: language === 'hi' ? 'स्थानान्तरण' : 'Transfers',
@@ -254,7 +261,11 @@ function MobileBottomNav({
         aria-label="Mobile Bottom Navigation"
         className="no-print pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md md:hidden"
       >
-        <div className="grid grid-cols-4 gap-1 px-1.5 py-1">
+        <div
+          className={`grid ${
+            tabs.length === 5 ? 'grid-cols-5' : 'grid-cols-4'
+          } gap-1 px-1.5 py-1`}
+        >
           {tabs.map((tab) => {
             const routeActive = tab.isActive(pathname, tabParam);
             const isNavigatingHere = pendingHref === tab.href;

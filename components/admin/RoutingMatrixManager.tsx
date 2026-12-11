@@ -121,6 +121,24 @@ export function RoutingMatrixManager() {
     };
   }, [seats]);
 
+  const vacantSeatIds = useMemo(
+    () =>
+      new Set(
+        seats
+          .filter((s) => !s.user_id && !s.acting_user_id)
+          .map((s) => s.id)
+      ),
+    [seats]
+  );
+
+  const unitHasVacantSeat = (draft: RoutingDraft) =>
+    [
+      draft.level_1_seat_id,
+      draft.level_2_seat_id,
+      draft.level_3_seat_id,
+      draft.level_4_seat_id,
+    ].some((id) => Boolean(id) && vacantSeatIds.has(id));
+
   const unitCounts = useMemo(() => {
     const counts: Record<RoutingUnitFilter, number> = {
       ALL: units.length,
@@ -531,6 +549,13 @@ export function RoutingMatrixManager() {
                       </span>
                     )}
                   </div>
+                  {unitHasVacantSeat(draft) && (
+                    <span className="inline-flex rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                      {language === 'hi'
+                        ? 'चयनित सीट में से कोई रिक्त है'
+                        : 'Assigned seat currently vacant'}
+                    </span>
+                  )}
                   <div className="space-y-2">
                     {([1, 2, 3, 4] as const).map((lvl) => {
                       const field =
@@ -565,6 +590,7 @@ export function RoutingMatrixManager() {
                             {seatsByLevel[lvl].map((s) => (
                               <option key={s.id} value={s.id}>
                                 {s.title_en} ({s.seat_code})
+                                {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
                               </option>
                             ))}
                           </select>
@@ -654,6 +680,11 @@ export function RoutingMatrixManager() {
                               Not set
                             </span>
                           )}
+                          {unitHasVacantSeat(draft) && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              {language === 'hi' ? 'सीट रिक्त' : 'Vacant seat'}
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -671,6 +702,7 @@ export function RoutingMatrixManager() {
                           {seatsByLevel[1].map((s) => (
                             <option key={s.id} value={s.id}>
                               {s.title_en} ({s.seat_code})
+                              {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
                             </option>
                           ))}
                         </select>
@@ -690,6 +722,7 @@ export function RoutingMatrixManager() {
                           {seatsByLevel[2].map((s) => (
                             <option key={s.id} value={s.id}>
                               {s.title_en} ({s.seat_code})
+                              {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
                             </option>
                           ))}
                         </select>
@@ -709,6 +742,7 @@ export function RoutingMatrixManager() {
                           {seatsByLevel[3].map((s) => (
                             <option key={s.id} value={s.id}>
                               {s.title_en} ({s.seat_code})
+                              {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
                             </option>
                           ))}
                         </select>
@@ -732,6 +766,7 @@ export function RoutingMatrixManager() {
                           {seatsByLevel[4].map((s) => (
                             <option key={s.id} value={s.id}>
                               {s.title_en} ({s.seat_code})
+                              {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
                             </option>
                           ))}
                         </select>

@@ -1,7 +1,9 @@
 import { cache } from 'react';
+import { redirect } from 'next/navigation';
 import { createClient as createSupabaseAdmin } from '@supabase/supabase-js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient, isServerSupabaseConfigured } from '@/lib/supabase/server';
+import { ROLE_DEFAULT_ROUTES } from '@/lib/navigation';
 import type { ProfileWithDetails, Seat } from '@/types/database';
 
 type HeldSeatSnippet = Pick<
@@ -125,3 +127,29 @@ export const getServerAuthContext = cache(async (): Promise<ServerAuthContext> =
     profile: normalizedProfile,
   };
 });
+
+export async function enforceSuperAdminPage(allowSsp: boolean = false): Promise<void> {
+  const { profile } = await getServerAuthContext();
+  if (!profile?.is_active) return;
+  if (profile.role === 'SUPER_ADMIN') return;
+
+  const seats = [
+    ...(profile.held_seats ?? []),
+    ...(profile.seat ? [profile.seat] : []),
+  ];
+  const isSsp =
+    profile.role === 'AUTHORITY' && seats.some((s) => s.authority_level === 4);
+  if (allowSsp && isSsp) return;
+
+  const isHeadClerk =
+    profile.role === 'AUTHORITY' &&
+    seats.some((s) => s.seat_code?.toUpperCase() === 'HEAD_CLERK');
+
+  if (isHeadClerk) {
+    redirect('/admin/hob-register');
+  }
+  if (isSsp) {
+    redirect('/admin/dashboard');
+  }
+  redirect(ROLE_DEFAULT_ROUTES[profile.role]);
+}

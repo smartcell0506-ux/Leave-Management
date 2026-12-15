@@ -21,6 +21,10 @@ import { useToast } from '@/components/providers/ToastProvider';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { formatDisplayDate, getTodayIstYmd } from '@/lib/leave-schedule';
+import {
+  resolveUnitCircleInfo,
+  type CircleInfo,
+} from '@/lib/circle-grouping';
 import type {
   LeaveApplication,
   Profile,
@@ -53,7 +57,10 @@ type SeatSnippet = Pick<
   | 'acting_user_id'
   | 'current_officer_name'
 >;
-type RoutingSnippet = Pick<RoutingMatrix, 'unit_id' | 'level_1_seat_id'>;
+type RoutingSnippet = Pick<
+  RoutingMatrix,
+  'unit_id' | 'level_1_seat_id' | 'level_2_seat_id'
+>;
 type LeaveSnippet = Pick<
   LeaveApplication,
   | 'id'
@@ -76,6 +83,7 @@ interface TvBoardSnapshot {
   allProfiles: ProfileSnippet[];
   seatsById: Record<string, SeatSnippet>;
   l1SeatIdByUnitId: Record<string, string>;
+  l2SeatIdByUnitId: Record<string, string>;
   leaves: LeaveSnippet[];
   syncedAtIso: string;
 }
@@ -84,6 +92,7 @@ type ShoDutyStatus = 'ON_DUTY' | 'ON_LEAVE' | 'OVERSTAY' | 'APPROVED_READY' | 'V
 
 interface UnitBoardRow {
   unit: UnitRowSnippet;
+  circle: CircleInfo;
   totalStrength: number;
   shoName: string | null;
   shoRankCode: string | null;
@@ -195,7 +204,7 @@ async function fetchTvBoardSnapshot(): Promise<TvBoardSnapshot> {
         .range(0, 999),
       supabase
         .from('routing_matrix')
-        .select('unit_id, level_1_seat_id')
+        .select('unit_id, level_1_seat_id, level_2_seat_id')
         .range(0, 999),
       fetchAllRange<ProfileSnippet>((from, to) =>
         supabase
@@ -238,9 +247,13 @@ async function fetchTvBoardSnapshot(): Promise<TvBoardSnapshot> {
   }
 
   const l1SeatIdByUnitId: Record<string, string> = {};
+  const l2SeatIdByUnitId: Record<string, string> = {};
   for (const rm of (routingRes.data ?? []) as RoutingSnippet[]) {
     if (rm.level_1_seat_id) {
       l1SeatIdByUnitId[rm.unit_id] = rm.level_1_seat_id;
+    }
+    if (rm.level_2_seat_id) {
+      l2SeatIdByUnitId[rm.unit_id] = rm.level_2_seat_id;
     }
   }
 
@@ -251,6 +264,7 @@ async function fetchTvBoardSnapshot(): Promise<TvBoardSnapshot> {
     allProfiles,
     seatsById,
     l1SeatIdByUnitId,
+    l2SeatIdByUnitId,
     leaves,
     syncedAtIso: new Date().toISOString(),
   };
@@ -266,6 +280,7 @@ export function LiveTvBoardView() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [unitTab, setUnitTab] = useState<UnitScopeTab>('THANA');
+  const [circleFilter, setCircleFilter] = useState<string>('ALL');
   const [countMode, setCountMode] = useState<LeaveCountMode>('OUT');
   const [isTvFullscreen, setIsTvFullscreen] = useState(false);
   const [autoCycle, setAutoCycle] = useState(false);
@@ -510,6 +525,26 @@ export function LiveTvBoardView() {
 
   const todayYmd = getTodayIstYmd();
 
+  const circleOptions = useMemo(() => {
+    if (!snapshot) return [];
+    const seen = new Map<string, CircleInfo>();
+    for (const u of snapshot.units) {
+      if (unitTab === 'THANA' && u.unit_type !== 'THANA') continue;
+      if (unitTab === 'OFFICES' && u.unit_type === 'THANA') continue;
+      const c = resolveUnitCircleInfo(
+        u.id,
+        u.unit_type,
+        snapshot.l2SeatIdByUnitId,
+        snapshot.seatsById
+      );
+      if (!seen.has(c.circleKey)) seen.set(c.circleKey, c);
+    }
+    return Array.from(seen.values()).sort((a, b) => {
+      if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+      return a.titleEn.localeCompare(b.titleEn);
+    });
+  }, [snapshot, unitTab]);
+
   const boardRows: UnitBoardRow[] = useMemo(() => {
     if (!snapshot) return [];
 
@@ -529,12 +564,27 @@ export function LiveTvBoardView() {
     }
 
     const filteredUnits = snapshot.units.filter((u) => {
-      if (unitTab === 'THANA') return u.unit_type === 'THANA';
-      if (unitTab === 'OFFICES') return u.unit_type !== 'THANA';
+      if (unitTab === 'THANA' && u.unit_type !== 'THANA') return false;
+      if (unitTab === 'OFFICES' && u.unit_type === 'THANA') return false;
+      if (circleFilter !== 'ALL') {
+        const c = resolveUnitCircleInfo(
+          u.id,
+          u.unit_type,
+          snapshot.l2SeatIdByUnitId,
+          snapshot.seatsById
+        );
+        if (c.circleKey !== circleFilter) return false;
+      }
       return true;
     });
 
-    return filteredUnits.map((unit) => {
+    const mapped = filteredUnits.map((unit) => {
+      const circle = resolveUnitCircleInfo(
+        unit.id,
+        unit.unit_type,
+        snapshot.l2SeatIdByUnitId,
+        snapshot.seatsById
+      );
       const unitStaff = staffByUnit[unit.id] ?? [];
       const rankStrength = { CONST: 0, HC: 0, SI: 0, INSP: 0 };
       for (const s of unitStaff) {
@@ -638,6 +688,7 @@ export function LiveTvBoardView() {
 
       return {
         unit,
+        circle,
         totalStrength,
         shoName,
         shoRankCode,
@@ -657,7 +708,33 @@ export function LiveTvBoardView() {
         rankStrength,
       };
     });
-  }, [snapshot, unitTab, countMode, todayYmd]);
+
+    mapped.sort((a, b) => {
+      if (a.circle.sortOrder !== b.circle.sortOrder) {
+        return a.circle.sortOrder - b.circle.sortOrder;
+      }
+      const cCmp = a.circle.titleEn.localeCompare(b.circle.titleEn);
+      if (cCmp !== 0) return cCmp;
+      return a.unit.name_en.localeCompare(b.unit.name_en);
+    });
+
+    return mapped;
+  }, [snapshot, unitTab, circleFilter, countMode, todayYmd]);
+
+  const circleTotalsByKey = useMemo(() => {
+    const map: Record<
+      string,
+      { unitsCount: number; strength: number; out: number }
+    > = {};
+    for (const r of boardRows) {
+      const k = r.circle.circleKey;
+      if (!map[k]) map[k] = { unitsCount: 0, strength: 0, out: 0 };
+      map[k].unitsCount += 1;
+      map[k].strength += r.totalStrength;
+      map[k].out += r.totalWithShoOut;
+    }
+    return map;
+  }, [boardRows]);
 
   const pageSize = unitTab === 'THANA' && !autoCycle ? 100 : 12;
   const totalPages = Math.max(1, Math.ceil(boardRows.length / pageSize));
@@ -824,6 +901,7 @@ export function LiveTvBoardView() {
                   type="button"
                   onClick={() => {
                     setUnitTab(tab.key);
+                    setCircleFilter('ALL');
                     setPageIndex(0);
                   }}
                   className={`rounded-lg px-2.5 py-1.5 font-semibold transition-colors ${
@@ -841,6 +919,31 @@ export function LiveTvBoardView() {
               );
             })}
           </div>
+
+          {circleOptions.length > 1 && (
+            <select
+              aria-label="Filter by Circle"
+              value={circleFilter}
+              onChange={(e) => {
+                setCircleFilter(e.target.value);
+                setPageIndex(0);
+              }}
+              className={`rounded-xl border px-2.5 py-1.5 text-xs font-semibold outline-none ${
+                isTvFullscreen
+                  ? 'border-slate-700 bg-slate-900 text-slate-100'
+                  : 'border-slate-200 bg-white text-slate-700'
+              }`}
+            >
+              <option value="ALL">
+                {language === 'hi' ? 'सभी सर्किल (Circle Wise)' : 'All Circles'}
+              </option>
+              {circleOptions.map((c) => (
+                <option key={c.circleKey} value={c.circleKey}>
+                  {language === 'hi' ? c.titleHi : c.titleEn}
+                </option>
+              ))}
+            </select>
+          )}
 
           {/* Count Mode Toggle */}
           <button
@@ -1062,15 +1165,38 @@ export function LiveTvBoardView() {
         <>
           {/* Mobile Cards (< 768px) */}
           <div className="space-y-2.5 md:hidden">
-            {visibleRows.map((row) => {
+            {visibleRows.map((row, idx) => {
               const isFlashing = Boolean(changedUnitIds[row.unit.id]);
+              const showCircleHeader =
+                idx === 0 ||
+                visibleRows[idx - 1].circle.circleKey !== row.circle.circleKey;
+              const cStats = circleTotalsByKey[row.circle.circleKey];
               return (
-                <div
-                  key={row.unit.id}
-                  className={`rounded-2xl border p-3.5 space-y-2.5 transition-all ${
-                    isFlashing ? 'ring-2 ring-amber-400' : ''
-                  } ${cardSurface}`}
-                >
+                <React.Fragment key={row.unit.id}>
+                  {showCircleHeader && (
+                    <div
+                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold ${
+                        isTvFullscreen
+                          ? 'border-amber-400/30 bg-[#0F2744] text-amber-300'
+                          : 'border-[#0F2744]/20 bg-[#0F2744]/5 text-[#0F2744]'
+                      }`}
+                    >
+                      <span>
+                        {language === 'hi' ? row.circle.titleHi : row.circle.titleEn}
+                        {row.circle.coName ? ` · ${row.circle.coName}` : ''}
+                      </span>
+                      {cStats && (
+                        <span className="font-mono text-[11px] opacity-85">
+                          {cStats.out}/{cStats.strength}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <div
+                    className={`rounded-2xl border p-3.5 space-y-2.5 transition-all ${
+                      isFlashing ? 'ring-2 ring-amber-400' : ''
+                    } ${cardSurface}`}
+                  >
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <p className="text-sm font-bold">
@@ -1171,6 +1297,7 @@ export function LiveTvBoardView() {
                     </div>
                   </div>
                 </div>
+                </React.Fragment>
               );
             })}
           </div>
@@ -1235,6 +1362,10 @@ export function LiveTvBoardView() {
                     const isFlashing = Boolean(changedUnitIds[row.unit.id]);
                     const isShoOut =
                       row.shoStatus === 'ON_LEAVE' || row.shoStatus === 'OVERSTAY';
+                    const showCircleBanner =
+                      idx === 0 ||
+                      visibleRows[idx - 1].circle.circleKey !== row.circle.circleKey;
+                    const cStats = circleTotalsByKey[row.circle.circleKey];
 
                     const rowBg = isFlashing
                       ? isTvFullscreen
@@ -1251,12 +1382,47 @@ export function LiveTvBoardView() {
                     const cellPad = isTvFullscreen ? 'py-2' : 'py-2.5';
 
                     return (
-                      <tr
-                        key={row.unit.id}
-                        className={`transition-colors ${rowBg} ${
-                          isTvFullscreen ? 'hover:bg-white/[0.04]' : 'hover:bg-slate-50/80'
-                        }`}
-                      >
+                      <React.Fragment key={row.unit.id}>
+                        {showCircleBanner && (
+                          <tr
+                            className={
+                              isTvFullscreen
+                                ? 'bg-[#0F2744]/90 text-amber-300'
+                                : 'bg-[#0F2744]/5 text-[#0F2744]'
+                            }
+                          >
+                            <td
+                              colSpan={hasOtherColumn ? 10 : 9}
+                              className="px-3.5 py-1.5 text-xs font-extrabold tracking-wide"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span>
+                                  {language === 'hi'
+                                    ? row.circle.titleHi
+                                    : row.circle.titleEn}
+                                  {row.circle.coName
+                                    ? ` — ${row.circle.coName}`
+                                    : ''}
+                                </span>
+                                {cStats && (
+                                  <span className="font-mono text-[11px] font-bold opacity-85">
+                                    {cStats.unitsCount}{' '}
+                                    {language === 'hi' ? 'इकाइयाँ' : 'units'} ·{' '}
+                                    {language === 'hi' ? 'कुल बल:' : 'Strength:'}{' '}
+                                    {cStats.strength} ·{' '}
+                                    {language === 'hi' ? 'अवकाश पर:' : 'Out:'}{' '}
+                                    {cStats.out}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                        <tr
+                          className={`transition-colors ${rowBg} ${
+                            isTvFullscreen ? 'hover:bg-white/[0.04]' : 'hover:bg-slate-50/80'
+                          }`}
+                        >
                         <td
                           className={`px-3.5 ${cellPad} font-mono text-xs opacity-60`}
                         >
@@ -1438,7 +1604,8 @@ export function LiveTvBoardView() {
                             </span>
                           </div>
                         </td>
-                      </tr>
+                        </tr>
+                      </React.Fragment>
                     );
                   })}
                 </tbody>

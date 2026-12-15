@@ -59,6 +59,15 @@ export const NAV_ITEMS: NavItem[] = [
     section: 'admin',
   },
   {
+    id: 'admin-force-strength',
+    href: '/admin/force-strength',
+    labelKey: 'forceStrength',
+    icon: 'users-round',
+    roles: ['SUPER_ADMIN'],
+    authorityLevels: [4],
+    section: 'admin',
+  },
+  {
     id: 'admin-master-leaves',
     href: '/admin/master-leaves',
     labelKey: 'masterLeaves',

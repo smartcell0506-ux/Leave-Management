@@ -807,6 +807,16 @@ export function AdminDashboardView() {
             <span>{language === 'hi' ? 'लाइव टीवी बोर्ड' : 'Live TV Board'}</span>
           </Link>
 
+          <Link
+            href="/admin/force-strength"
+            className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 shadow-2xs transition-colors hover:bg-emerald-100"
+          >
+            <Users className="h-4 w-4" />
+            <span>
+              {language === 'hi' ? 'बल एवं ड्यूटी स्थिति' : 'Force & Out-Duty Board'}
+            </span>
+          </Link>
+
           <button
             type="button"
             onClick={() => window.print()}

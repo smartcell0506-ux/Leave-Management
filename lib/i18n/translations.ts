@@ -37,6 +37,7 @@ export interface Translations {
   nav: {
     dashboard: string;
     tvBoard: string;
+    forceStrength: string;
     masterLeaves: string;
     transferRequests: string;
     notices: string;
@@ -110,6 +111,7 @@ export const translations: Record<Language, Translations> = {
     nav: {
       dashboard: 'Dashboard',
       tvBoard: 'Live TV Command Board',
+      forceStrength: 'Force & Duty Strength',
       masterLeaves: 'Master Leave Tracker',
       transferRequests: 'Transfer & Force Requests',
       notices: 'HQ Notices & Orders',
@@ -184,6 +186,7 @@ export const translations: Record<Language, Translations> = {
     nav: {
       dashboard: 'डैशबोर्ड',
       tvBoard: 'लाइव टीवी कमांड बोर्ड',
+      forceStrength: 'बल एवं ड्यूटी स्थिति',
       masterLeaves: 'मास्टर अवकाश ट्रैकर',
       transferRequests: 'स्थानान्तरण एवं फोर्स अनुरोध',
       notices: 'मुख्यालय आदेश एवं सूचनाएं',

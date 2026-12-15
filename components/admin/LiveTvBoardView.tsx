@@ -21,11 +21,7 @@ import { useToast } from '@/components/providers/ToastProvider';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { formatDisplayDate, getTodayIstYmd } from '@/lib/leave-schedule';
-import { getDutyToneLight, getDutyToneTvDark } from '@/lib/duty-badges';
 import type {
-  DutyPost,
-  ExternalDutyDeployment,
-  ExternalDutyType,
   LeaveApplication,
   Profile,
   Rank,
@@ -44,7 +40,7 @@ type UnitRowSnippet = Pick<
 type RankSnippet = Pick<Rank, 'id' | 'code' | 'name_en' | 'name_hi'>;
 type ProfileSnippet = Pick<
   Profile,
-  'id' | 'full_name' | 'rank_id' | 'unit_id' | 'role' | 'is_active' | 'duty_post_code'
+  'id' | 'full_name' | 'rank_id' | 'unit_id' | 'role' | 'is_active'
 >;
 type SeatSnippet = Pick<
   Seat,
@@ -81,9 +77,6 @@ interface TvBoardSnapshot {
   seatsById: Record<string, SeatSnippet>;
   l1SeatIdByUnitId: Record<string, string>;
   leaves: LeaveSnippet[];
-  dutyPosts: DutyPost[];
-  externalDutyTypes: ExternalDutyType[];
-  activeDeployments: ExternalDutyDeployment[];
   syncedAtIso: string;
 }
 
@@ -95,7 +88,6 @@ interface UnitBoardRow {
   shoName: string | null;
   shoRankCode: string | null;
   actingShoName: string | null;
-  ssiName: string | null;
   shoStatus: ShoDutyStatus;
   shoLeave: LeaveSnippet | null;
   constCount: number;
@@ -108,15 +100,6 @@ interface UnitBoardRow {
   overstayCount: number;
   approvedReadyCount: number;
   pctOut: number;
-  rjbCount: number;
-  yellowCount: number;
-  otherExternalCount: number;
-  externalOutTotal: number;
-  externalBreakdown: Array<{ code: string; shortLabel: string; tone: string; count: number }>;
-  stationDeskPills: Array<{ code: string; shortLabel: string; count: number }>;
-  stationDeskPresent: number;
-  actualPresent: number;
-  pctPresent: number;
   rankStrength: {
     CONST: number;
     HC: number;
@@ -157,16 +140,10 @@ function computeBoardSignature(
   for (const lv of snap.leaves) {
     activeByApp[lv.applicant_id] = lv;
   }
-  const depsByUnit: Record<string, number> = {};
-  for (const dep of snap.activeDeployments) {
-    depsByUnit[dep.unit_id] = (depsByUnit[dep.unit_id] ?? 0) + 1;
-  }
-
   for (const u of snap.units) {
     const l1Id = snap.l1SeatIdByUnitId[u.id];
     const l1Seat = l1Id ? snap.seatsById[l1Id] : undefined;
     const shoId = l1Seat?.user_id ?? null;
-    const actingId = l1Seat?.acting_user_id ?? '';
     const shoLeave = shoId ? activeByApp[shoId] : undefined;
     const shoCounted = Boolean(
       shoLeave &&
@@ -187,7 +164,7 @@ function computeBoardSignature(
           lv.start_date <= todayYmd);
       if (isCounted) unitOut += 1;
     }
-    counts[u.id] = `${unitOut}:${shoCounted ? 1 : 0}:${depsByUnit[u.id] ?? 0}:${actingId}`;
+    counts[u.id] = `${unitOut}:${shoCounted ? 1 : 0}`;
   }
   return counts;
 }
@@ -200,79 +177,50 @@ async function fetchTvBoardSnapshot(): Promise<TvBoardSnapshot> {
     supabase.rpc('expire_unactioned_leaves'),
   ]);
 
-  const [
-    unitsRes,
-    ranksRes,
-    seatsRes,
-    routingRes,
-    allProfiles,
-    leaves,
-    postsRes,
-    typesRes,
-    activeDeployments,
-  ] = await Promise.all([
-    supabase
-      .from('units')
-      .select('id, name_en, name_hi, unit_type, is_active')
-      .eq('is_active', true)
-      .order('unit_type', { ascending: true })
-      .order('name_en', { ascending: true })
-      .range(0, 999),
-    supabase.from('ranks').select('id, code, name_en, name_hi'),
-    supabase
-      .from('seats')
-      .select(
-        'id, seat_code, title_en, title_hi, authority_level, user_id, acting_user_id, current_officer_name'
-      )
-      .range(0, 999),
-    supabase
-      .from('routing_matrix')
-      .select('unit_id, level_1_seat_id')
-      .range(0, 999),
-    fetchAllRange<ProfileSnippet>((from, to) =>
+  const [unitsRes, ranksRes, seatsRes, routingRes, allProfiles, leaves] =
+    await Promise.all([
       supabase
-        .from('profiles')
-        .select('id, full_name, rank_id, unit_id, role, is_active, duty_post_code')
+        .from('units')
+        .select('id, name_en, name_hi, unit_type, is_active')
         .eq('is_active', true)
-        .order('id', { ascending: true })
-        .range(from, to)
-    ),
-    fetchAllRange<LeaveSnippet>((from, to) =>
+        .order('unit_type', { ascending: true })
+        .order('name_en', { ascending: true })
+        .range(0, 999),
+      supabase.from('ranks').select('id, code, name_en, name_hi'),
       supabase
-        .from('leave_applications')
+        .from('seats')
         .select(
-          'id, applicant_id, unit_id, status, leave_type, start_date, end_date, current_recommended_days, gd_departure_no, departed_at, return_deadline_at'
+          'id, seat_code, title_en, title_hi, authority_level, user_id, acting_user_id, current_officer_name'
         )
-        .in('status', ['APPROVED', 'DEPARTED', 'OVERSTAY'])
-        .order('start_date', { ascending: true })
-        .range(from, to)
-    ),
-    supabase
-      .from('duty_posts')
-      .select('*')
-      .eq('is_active', true)
-      .order('sort_order', { ascending: true }),
-    supabase
-      .from('external_duty_types')
-      .select('*')
-      .eq('is_active', true)
-      .order('sort_order', { ascending: true }),
-    fetchAllRange<ExternalDutyDeployment>((from, to) =>
+        .range(0, 999),
       supabase
-        .from('external_duty_deployments')
-        .select('*')
-        .eq('status', 'ACTIVE')
-        .order('id', { ascending: true })
-        .range(from, to)
-    ),
-  ]);
+        .from('routing_matrix')
+        .select('unit_id, level_1_seat_id')
+        .range(0, 999),
+      fetchAllRange<ProfileSnippet>((from, to) =>
+        supabase
+          .from('profiles')
+          .select('id, full_name, rank_id, unit_id, role, is_active')
+          .eq('is_active', true)
+          .order('id', { ascending: true })
+          .range(from, to)
+      ),
+      fetchAllRange<LeaveSnippet>((from, to) =>
+        supabase
+          .from('leave_applications')
+          .select(
+            'id, applicant_id, unit_id, status, leave_type, start_date, end_date, current_recommended_days, gd_departure_no, departed_at, return_deadline_at'
+          )
+          .in('status', ['APPROVED', 'DEPARTED', 'OVERSTAY'])
+          .order('start_date', { ascending: true })
+          .range(from, to)
+      ),
+    ]);
 
   if (unitsRes.error) throw unitsRes.error;
   if (ranksRes.error) throw ranksRes.error;
   if (seatsRes.error) throw seatsRes.error;
   if (routingRes.error) throw routingRes.error;
-  if (postsRes.error) throw postsRes.error;
-  if (typesRes.error) throw typesRes.error;
 
   const ranksById: Record<string, RankSnippet> = {};
   for (const r of (ranksRes.data ?? []) as RankSnippet[]) {
@@ -304,9 +252,6 @@ async function fetchTvBoardSnapshot(): Promise<TvBoardSnapshot> {
     seatsById,
     l1SeatIdByUnitId,
     leaves,
-    dutyPosts: (postsRes.data ?? []) as DutyPost[],
-    externalDutyTypes: (typesRes.data ?? []) as ExternalDutyType[],
-    activeDeployments,
     syncedAtIso: new Date().toISOString(),
   };
 }
@@ -470,32 +415,20 @@ export function LiveTvBoardView() {
       .channel('ssp-tv-command-board-live')
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'leave_applications' },
+        {
+          event: '*',
+          schema: 'public',
+          table: 'leave_applications',
+        },
         queueRealtimeSync
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'external_duty_deployments' },
-        queueRealtimeSync
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'seats' },
-        queueRealtimeSync
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'profiles' },
-        queueRealtimeSync
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'duty_posts' },
-        queueRealtimeSync
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'external_duty_types' },
+        {
+          event: '*',
+          schema: 'public',
+          table: 'seats',
+        },
         queueRealtimeSync
       )
       .subscribe((status) => {
@@ -595,23 +528,6 @@ export function LiveTvBoardView() {
       leavesByUnit[lv.unit_id].push(lv);
     }
 
-    const activeDepsByUnit: Record<string, ExternalDutyDeployment[]> = {};
-    const activeDepByPerson: Record<string, ExternalDutyDeployment> = {};
-    for (const dep of snapshot.activeDeployments) {
-      activeDepByPerson[dep.personnel_id] = dep;
-      if (!activeDepsByUnit[dep.unit_id]) activeDepsByUnit[dep.unit_id] = [];
-      activeDepsByUnit[dep.unit_id].push(dep);
-    }
-
-    const dutyTypesByCode: Record<string, ExternalDutyType> = {};
-    for (const dt of snapshot.externalDutyTypes) {
-      dutyTypesByCode[dt.code] = dt;
-    }
-
-    const stationDeskDefs = snapshot.dutyPosts.filter(
-      (dp) => dp.is_station_desk && dp.code !== 'THANA_PRABHARI'
-    );
-
     const filteredUnits = snapshot.units.filter((u) => {
       if (unitTab === 'THANA') return u.unit_type === 'THANA';
       if (unitTab === 'OFFICES') return u.unit_type !== 'THANA';
@@ -644,10 +560,6 @@ export function LiveTvBoardView() {
         shoProfile?.rank_id
           ? snapshot.ranksById[shoProfile.rank_id]?.code ?? null
           : null;
-      const ssiMember = unitStaff.find(
-        (m) => m.duty_post_code === 'SSI' && m.id !== shoUserId
-      );
-      const ssiName = ssiMember?.full_name ?? null;
       const actingShoName = actingProfile?.full_name ?? null;
       const shoLeave = shoUserId ? leaveByApplicant[shoUserId] ?? null : null;
 
@@ -681,11 +593,6 @@ export function LiveTvBoardView() {
       let overstayCount = shoStatus === 'OVERSTAY' ? 1 : 0;
       let approvedReadyCount = shoStatus === 'APPROVED_READY' ? 1 : 0;
 
-      const unitLeaveOutIds = new Set<string>();
-      if (shoCountedAsOut && shoUserId) {
-        unitLeaveOutIds.add(shoUserId);
-      }
-
       const unitLeaves = leavesByUnit[unit.id] ?? [];
       for (const lv of unitLeaves) {
         const isShoApplicant = Boolean(shoUserId && lv.applicant_id === shoUserId);
@@ -707,7 +614,6 @@ export function LiveTvBoardView() {
 
         if (!countedInBoard) continue;
 
-        unitLeaveOutIds.add(lv.applicant_id);
         if (lv.status === 'OVERSTAY') {
           overstayCount += 1;
         }
@@ -724,63 +630,11 @@ export function LiveTvBoardView() {
         else otherCount += 1;
       }
 
-      // External deployments (skip anyone simultaneously counted on leave)
-      const unitDeps = (activeDepsByUnit[unit.id] ?? []).filter(
-        (d) => !unitLeaveOutIds.has(d.personnel_id)
-      );
-      const rjbCount = unitDeps.filter((d) => d.duty_type_code === 'RJB_DUTY').length;
-      const yellowCount = unitDeps.filter(
-        (d) => d.duty_type_code === 'YELLOW_ZONE'
-      ).length;
-      const externalOutTotal = unitDeps.length;
-      const otherExternalCount = Math.max(0, externalOutTotal - rjbCount - yellowCount);
-
-      const depCountByType: Record<string, number> = {};
-      for (const d of unitDeps) {
-        depCountByType[d.duty_type_code] = (depCountByType[d.duty_type_code] ?? 0) + 1;
-      }
-      const externalBreakdown = Object.entries(depCountByType)
-        .filter(([code]) => code !== 'RJB_DUTY' && code !== 'YELLOW_ZONE')
-        .map(([code, count]) => ({
-          code,
-          shortLabel: dutyTypesByCode[code]?.short_label ?? code,
-          tone: dutyTypesByCode[code]?.badge_tone ?? 'indigo',
-          count,
-        }));
-
-      // Count stationary station desk posts among physically present staff
-      const deskCountByCode: Record<string, number> = {};
-      for (const m of unitStaff) {
-        if (unitLeaveOutIds.has(m.id)) continue;
-        if (activeDepByPerson[m.id]) continue;
-        if (m.duty_post_code) {
-          deskCountByCode[m.duty_post_code] =
-            (deskCountByCode[m.duty_post_code] ?? 0) + 1;
-        }
-      }
-      const stationDeskPills = stationDeskDefs
-        .map((dp) => ({
-          code: dp.code,
-          shortLabel: dp.short_label,
-          count: deskCountByCode[dp.code] ?? 0,
-        }))
-        .filter((p) => p.count > 0);
-      const stationDeskPresent = stationDeskPills.reduce(
-        (acc, p) => acc + p.count,
-        0
-      );
-
       const totalRankOut = constCount + hcCount + siCount + inspCount + otherCount;
       const totalWithShoOut = totalRankOut + (shoCountedAsOut ? 1 : 0);
       const totalStrength = unitStaff.length;
       const pctOut =
         totalStrength > 0 ? Math.round((totalWithShoOut / totalStrength) * 100) : 0;
-      const actualPresent = Math.max(
-        0,
-        totalStrength - totalWithShoOut - externalOutTotal
-      );
-      const pctPresent =
-        totalStrength > 0 ? Math.round((actualPresent / totalStrength) * 100) : 0;
 
       return {
         unit,
@@ -788,7 +642,6 @@ export function LiveTvBoardView() {
         shoName,
         shoRankCode,
         actingShoName,
-        ssiName,
         shoStatus,
         shoLeave,
         constCount,
@@ -801,15 +654,6 @@ export function LiveTvBoardView() {
         overstayCount,
         approvedReadyCount,
         pctOut,
-        rjbCount,
-        yellowCount,
-        otherExternalCount,
-        externalOutTotal,
-        externalBreakdown,
-        stationDeskPills,
-        stationDeskPresent,
-        actualPresent,
-        pctPresent,
         rankStrength,
       };
     });
@@ -844,12 +688,6 @@ export function LiveTvBoardView() {
     let shoOutCount = 0;
     let overstayTotal = 0;
     let approvedReadyTotal = 0;
-    let rjbTotal = 0;
-    let yellowTotal = 0;
-    let otherExternalTotal = 0;
-    let externalOutTotal = 0;
-    let stationDeskTotal = 0;
-    let actualPresentTotal = 0;
     const shoOutThanaNames: string[] = [];
 
     for (const r of boardRows) {
@@ -862,20 +700,11 @@ export function LiveTvBoardView() {
       otherOut += r.otherCount;
       overstayTotal += r.overstayCount;
       approvedReadyTotal += r.approvedReadyCount;
-      rjbTotal += r.rjbCount;
-      yellowTotal += r.yellowCount;
-      otherExternalTotal += r.otherExternalCount;
-      externalOutTotal += r.externalOutTotal;
-      stationDeskTotal += r.stationDeskPresent;
-      actualPresentTotal += r.actualPresent;
       if (r.shoStatus === 'ON_LEAVE' || r.shoStatus === 'OVERSTAY') {
         shoOutCount += 1;
         shoOutThanaNames.push(language === 'hi' ? r.unit.name_hi : r.unit.name_en);
       }
     }
-
-    const actualPresentPct =
-      totalStrength > 0 ? Math.round((actualPresentTotal / totalStrength) * 100) : 0;
 
     return {
       totalUnits: boardRows.length,
@@ -889,13 +718,6 @@ export function LiveTvBoardView() {
       shoOutCount,
       overstayTotal,
       approvedReadyTotal,
-      rjbTotal,
-      yellowTotal,
-      otherExternalTotal,
-      externalOutTotal,
-      stationDeskTotal,
-      actualPresentTotal,
-      actualPresentPct,
       shoOutThanaNames,
     };
   }, [boardRows, language]);
@@ -1113,111 +935,24 @@ export function LiveTvBoardView() {
       </header>
 
       {/* Top District Summary Strip */}
-      <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-8">
-        <div className={`rounded-2xl border p-3 shadow-2xs ${cardSurface}`}>
-          <p className="text-[10px] font-semibold uppercase tracking-wider opacity-70">
-            {language === 'hi' ? 'कुल तैनात बल' : 'Total Strength'}
+      <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+        <div className={`rounded-2xl border p-3.5 shadow-2xs ${cardSurface}`}>
+          <p className="text-[11px] font-semibold uppercase tracking-wider opacity-70">
+            {language === 'hi' ? 'कुल अवकाश पर' : 'Total Out on Leave'}
           </p>
           <p className="mt-1 text-2xl font-extrabold sm:text-3xl">
-            {isLoading ? '—' : summary.totalStrength}
-          </p>
-          <p className="mt-0.5 text-[10px] opacity-70">
-            {language === 'hi'
-              ? `${summary.totalUnits} इकाइयाँ`
-              : `${summary.totalUnits} units`}
-          </p>
-        </div>
-
-        <div
-          className={`rounded-2xl border p-3 shadow-2xs ${
-            isTvFullscreen
-              ? 'border-emerald-500/50 bg-emerald-950/45 text-emerald-100'
-              : 'border-emerald-300 bg-emerald-50 text-emerald-950'
-          }`}
-        >
-          <p className="text-[10px] font-bold uppercase tracking-wider">
-            {language === 'hi' ? 'वास्तविक उपलब्ध बल' : 'Actual Present'}
-          </p>
-          <div className="mt-1 flex items-baseline gap-1.5">
-            <p className="text-2xl font-extrabold sm:text-3xl">
-              {isLoading ? '—' : summary.actualPresentTotal}
-            </p>
-            <span className="text-xs font-bold opacity-85">
-              ({summary.actualPresentPct}%)
-            </span>
-          </div>
-          <p className="mt-0.5 text-[10px] opacity-80">
-            {language === 'hi'
-              ? `डेस्क: ${summary.stationDeskTotal}`
-              : `Desk: ${summary.stationDeskTotal}`}
-          </p>
-        </div>
-
-        <div className={`rounded-2xl border p-3 shadow-2xs ${cardSurface}`}>
-          <p className="text-[10px] font-semibold uppercase tracking-wider opacity-70">
-            {language === 'hi' ? 'अवकाश पर कुल' : 'On Leave'}
-          </p>
-          <p className="mt-1 text-2xl font-extrabold text-sky-400 sm:text-3xl">
             {isLoading ? '—' : summary.totalOut}
           </p>
-          <p className="mt-0.5 truncate text-[10px] opacity-70">
-            I:{summary.inspOut} · S:{summary.siOut} · H:{summary.hcOut} · C:{summary.constOut}
-          </p>
-        </div>
-
-        <div
-          className={`rounded-2xl border p-3 shadow-2xs ${
-            isTvFullscreen
-              ? 'border-amber-500/40 bg-amber-950/35 text-amber-100'
-              : 'border-amber-300 bg-amber-50 text-amber-950'
-          }`}
-        >
-          <p className="text-[10px] font-bold uppercase tracking-wider">
-            RJB Duty
-          </p>
-          <p className="mt-1 text-2xl font-extrabold sm:text-3xl">
-            {isLoading ? '—' : summary.rjbTotal}
-          </p>
-          <p className="mt-0.5 text-[10px] opacity-80">
-            {language === 'hi' ? 'राम जन्मभूमि ड्यूटी' : 'RJB deployed'}
-          </p>
-        </div>
-
-        <div
-          className={`rounded-2xl border p-3 shadow-2xs ${
-            isTvFullscreen
-              ? 'border-orange-500/40 bg-orange-950/35 text-orange-100'
-              : 'border-orange-300 bg-orange-50 text-orange-950'
-          }`}
-        >
-          <p className="text-[10px] font-bold uppercase tracking-wider">
-            Yellow Zone
-          </p>
-          <p className="mt-1 text-2xl font-extrabold sm:text-3xl">
-            {isLoading ? '—' : summary.yellowTotal}
-          </p>
-          <p className="mt-0.5 text-[10px] opacity-80">
-            {language === 'hi' ? 'येलो ज़ोन ड्यूटी' : 'Yellow zone'}
-          </p>
-        </div>
-
-        <div className={`rounded-2xl border p-3 shadow-2xs ${cardSurface}`}>
-          <p className="text-[10px] font-semibold uppercase tracking-wider opacity-70">
-            {language === 'hi' ? 'अन्य बाहरी ड्यूटी' : 'Other Out-Duty'}
-          </p>
-          <p className="mt-1 text-2xl font-extrabold text-indigo-400 sm:text-3xl">
-            {isLoading ? '—' : summary.otherExternalTotal}
-          </p>
-          <p className="mt-0.5 text-[10px] opacity-70">
+          <p className="mt-0.5 text-[11px] opacity-70">
             {language === 'hi'
-              ? `कुल बाहर: ${summary.externalOutTotal}`
-              : `Total ext: ${summary.externalOutTotal}`}
+              ? `कुल बल: ${summary.totalStrength} (${summary.totalUnits} इकाइयाँ)`
+              : `of ${summary.totalStrength} strength (${summary.totalUnits} units)`}
           </p>
         </div>
 
         {/* Dedicated Thana Prabhari Card */}
         <div
-          className={`rounded-2xl border p-3 shadow-2xs ${
+          className={`rounded-2xl border p-3.5 shadow-2xs ${
             summary.shoOutCount > 0
               ? isTvFullscreen
                 ? 'border-rose-500/50 bg-rose-950/50 text-rose-100'
@@ -1228,52 +963,78 @@ export function LiveTvBoardView() {
           }`}
         >
           <div className="flex items-center justify-between">
-            <p className="text-[10px] font-bold uppercase tracking-wider">
-              {language === 'hi' ? 'प्रभारी अवकाश' : 'SHO Out'}
+            <p className="text-[11px] font-bold uppercase tracking-wider">
+              {language === 'hi' ? 'थाना प्रभारी अवकाश पर' : 'Thana Prabhari Out'}
             </p>
-            <Shield className="h-3.5 w-3.5 shrink-0 opacity-80" />
+            <Shield className="h-4 w-4 shrink-0 opacity-80" />
           </div>
           <p className="mt-1 text-2xl font-extrabold sm:text-3xl">
             {isLoading ? '—' : summary.shoOutCount}
           </p>
-          <p className="mt-0.5 truncate text-[10px] font-medium opacity-85">
+          <p className="mt-0.5 truncate text-[11px] font-medium opacity-85">
             {summary.shoOutThanaNames.length > 0
               ? summary.shoOutThanaNames.join(', ')
               : language === 'hi'
-                ? 'सभी प्रभारी मौजूद'
+                ? 'सभी प्रभारी ड्यूटी पर'
                 : 'All SHOs on duty'}
           </p>
         </div>
 
-        <div className={`rounded-2xl border p-3 shadow-2xs ${cardSurface}`}>
-          <p className="text-[10px] font-semibold uppercase tracking-wider opacity-70">
-            {summary.overstayTotal > 0
-              ? language === 'hi'
-                ? 'ओवरस्टे अलर्ट'
-                : 'Overstay Alert'
-              : language === 'hi'
-                ? 'रवानगी शेष'
-                : 'Approved Ready'}
+        <div className={`rounded-2xl border p-3.5 shadow-2xs ${cardSurface}`}>
+          <p className="text-[11px] font-semibold uppercase tracking-wider opacity-70">
+            {language === 'hi' ? 'निरीक्षक (INSP)' : 'Inspector (INSP)'}
           </p>
-          <p
-            className={`mt-1 text-2xl font-extrabold sm:text-3xl ${
-              summary.overstayTotal > 0 ? 'text-rose-500' : 'text-slate-400'
-            }`}
-          >
-            {isLoading
-              ? '—'
-              : summary.overstayTotal > 0
-                ? summary.overstayTotal
-                : summary.approvedReadyTotal}
+          <p className="mt-1 text-2xl font-extrabold text-indigo-400 sm:text-3xl">
+            {isLoading ? '—' : summary.inspOut}
           </p>
-          <p className="mt-0.5 text-[10px] opacity-70">
-            {summary.overstayTotal > 0
-              ? language === 'hi'
-                ? 'तत्काल संज्ञान लें'
-                : 'Late returnees'
-              : language === 'hi'
-                ? 'GD रवानगी प्रतीक्षित'
-                : 'Pending GD dep.'}
+          <p className="mt-0.5 text-[11px] opacity-65">
+            {language === 'hi' ? 'प्रभारी के अतिरिक्त' : 'Excl. Prabhari col'}
+          </p>
+        </div>
+
+        <div className={`rounded-2xl border p-3.5 shadow-2xs ${cardSurface}`}>
+          <p className="text-[11px] font-semibold uppercase tracking-wider opacity-70">
+            {language === 'hi' ? 'उप-निरीक्षक (SI)' : 'Sub-Inspector (SI)'}
+          </p>
+          <p className="mt-1 text-2xl font-extrabold text-sky-400 sm:text-3xl">
+            {isLoading ? '—' : summary.siOut}
+          </p>
+          <p className="mt-0.5 text-[11px] opacity-65">
+            {language === 'hi' ? 'अवकाश पर उ०नि०' : 'SIs out on leave'}
+          </p>
+        </div>
+
+        <div className={`rounded-2xl border p-3.5 shadow-2xs ${cardSurface}`}>
+          <p className="text-[11px] font-semibold uppercase tracking-wider opacity-70">
+            {language === 'hi' ? 'मुख्य आरक्षी (HC)' : 'Head Constable (HC)'}
+          </p>
+          <p className="mt-1 text-2xl font-extrabold text-amber-400 sm:text-3xl">
+            {isLoading ? '—' : summary.hcOut}
+          </p>
+          <p className="mt-0.5 text-[11px] opacity-65">
+            {language === 'hi' ? 'अवकाश पर मुख्य आरक्षी' : 'HCs out on leave'}
+          </p>
+        </div>
+
+        <div className={`rounded-2xl border p-3.5 shadow-2xs ${cardSurface}`}>
+          <p className="text-[11px] font-semibold uppercase tracking-wider opacity-70">
+            {language === 'hi' ? 'आरक्षी (CONST)' : 'Constable (CONST)'}
+          </p>
+          <p className="mt-1 text-2xl font-extrabold text-emerald-400 sm:text-3xl">
+            {isLoading ? '—' : summary.constOut}
+          </p>
+          <p className="mt-0.5 text-[11px] opacity-65">
+            {summary.overstayTotal > 0 ? (
+              <span className="font-bold text-rose-500">
+                {summary.overstayTotal} OVERSTAY
+              </span>
+            ) : (
+              <span>
+                {language === 'hi'
+                  ? `रवानगी हेतु तैयार: ${summary.approvedReadyTotal}`
+                  : `Approved ready: ${summary.approvedReadyTotal}`}
+              </span>
+            )}
           </p>
         </div>
       </section>
@@ -1385,16 +1146,12 @@ export function LiveTvBoardView() {
                         <p className="mt-0.5 text-[11px] opacity-85">
                           {formatDisplayDate(row.shoLeave.start_date, language)} –{' '}
                           {formatDisplayDate(row.shoLeave.end_date, language)}
-                          {row.actingShoName
-                            ? ` · प्रभार: ${row.actingShoName}`
-                            : row.ssiName
-                              ? ` · कार्यवाहक SSI: ${row.ssiName}`
-                              : ''}
+                          {row.actingShoName ? ` · प्रभार: ${row.actingShoName}` : ''}
                         </p>
                       )}
                   </div>
 
-                  {/* Rank Leave Grid */}
+                  {/* Rank Grid */}
                   <div className="grid grid-cols-4 gap-1.5 text-center text-xs">
                     <div className="rounded-lg bg-slate-500/10 py-1.5">
                       <p className="text-[10px] opacity-70">INSP</p>
@@ -1413,42 +1170,6 @@ export function LiveTvBoardView() {
                       <p className="font-bold">{row.constCount}</p>
                     </div>
                   </div>
-
-                  {/* Mobile Actual Present + Out-Duty Strip */}
-                  <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-slate-500/10 px-2.5 py-2 text-[11px]">
-                    <div className="flex flex-wrap gap-1.5">
-                      <span className="font-semibold text-amber-500">
-                        RJB: {row.rjbCount}
-                      </span>
-                      <span>·</span>
-                      <span className="font-semibold text-orange-500">
-                        Yellow: {row.yellowCount}
-                      </span>
-                      {row.otherExternalCount > 0 && (
-                        <>
-                          <span>·</span>
-                          <span>Other: {row.otherExternalCount}</span>
-                        </>
-                      )}
-                    </div>
-                    <span className="font-bold text-emerald-500">
-                      {language === 'hi' ? 'उपलब्ध:' : 'Present:'}{' '}
-                      {row.actualPresent}/{row.totalStrength} ({row.pctPresent}%)
-                    </span>
-                  </div>
-
-                  {row.stationDeskPills.length > 0 && (
-                    <div className="flex flex-wrap gap-1 text-[10px]">
-                      {row.stationDeskPills.map((p) => (
-                        <span
-                          key={p.code}
-                          className="rounded border border-slate-500/30 px-1.5 py-0.5 font-semibold"
-                        >
-                          {p.shortLabel}: {p.count}
-                        </span>
-                      ))}
-                    </div>
-                  )}
                 </div>
               );
             })}
@@ -1468,42 +1189,37 @@ export function LiveTvBoardView() {
                   }
                 >
                   <tr>
-                    <th className="px-2.5 py-2.5">#</th>
-                    <th className="px-3 py-2.5">
+                    <th className="px-3.5 py-2.5">#</th>
+                    <th className="px-3.5 py-2.5">
                       {language === 'hi' ? 'थाना / इकाई' : 'Thana / Unit'}
                     </th>
-                    <th className="px-2 py-2.5 text-center">
-                      {language === 'hi' ? 'कुल बल' : 'Total'}
+                    <th className="px-3 py-2.5 text-center">
+                      {language === 'hi' ? 'कुल बल' : 'Strength'}
                     </th>
-                    <th className="px-3 py-2.5">
+                    <th className="px-3.5 py-2.5">
                       {language === 'hi'
-                        ? 'थाना प्रभारी / कार्यवाहक SSI'
-                        : 'Thana Prabhari / SSI'}
+                        ? 'थाना प्रभारी / प्रमुख (SHO)'
+                        : 'Thana Prabhari (SHO)'}
                     </th>
-                    <th className="px-2 py-2.5 text-center">INSP</th>
-                    <th className="px-2 py-2.5 text-center">SI</th>
-                    <th className="px-2 py-2.5 text-center">HC</th>
-                    <th className="px-2 py-2.5 text-center">CONST</th>
+                    <th className="px-3 py-2.5 text-center">
+                      {language === 'hi' ? 'निरीक्षक (INSP)' : 'Inspector'}
+                    </th>
+                    <th className="px-3 py-2.5 text-center">
+                      {language === 'hi' ? 'उ०नि० (SI)' : 'SI'}
+                    </th>
+                    <th className="px-3 py-2.5 text-center">
+                      {language === 'hi' ? 'मु०आ० (HC)' : 'Head Const.'}
+                    </th>
+                    <th className="px-3 py-2.5 text-center">
+                      {language === 'hi' ? 'आरक्षी (CONST)' : 'Constable'}
+                    </th>
                     {hasOtherColumn && (
-                      <th className="px-2 py-2.5 text-center">
+                      <th className="px-3 py-2.5 text-center">
                         {language === 'hi' ? 'अन्य' : 'Other'}
                       </th>
                     )}
-                    <th className="px-2 py-2.5 text-center">
-                      {language === 'hi' ? 'कुल छुट्टी' : 'Leave Out'}
-                    </th>
-                    <th className="px-2 py-2.5 text-center text-amber-500">RJB</th>
-                    <th className="px-2 py-2.5 text-center text-orange-500">Yellow</th>
-                    <th className="px-2 py-2.5 text-center">
-                      {language === 'hi' ? 'अन्य बाहर' : 'Ext. Oth'}
-                    </th>
-                    <th className="px-2.5 py-2.5">
-                      {language === 'hi'
-                        ? 'थाना डेस्क (SSI / CCTNS / GD / माल.)'
-                        : 'Station Desk Roles'}
-                    </th>
-                    <th className="px-3 py-2.5 text-right text-emerald-500">
-                      {language === 'hi' ? 'वास्तविक उपलब्ध (%)' : 'Actual Present (%)'}
+                    <th className="px-3.5 py-2.5 text-right">
+                      {language === 'hi' ? 'कुल अवकाश (%)' : 'Total Out (%)'}
                     </th>
                   </tr>
                 </thead>
@@ -1625,14 +1341,7 @@ export function LiveTvBoardView() {
                               {formatDisplayDate(row.shoLeave.end_date, language)}
                               {row.actingShoName
                                 ? ` · ${language === 'hi' ? 'कार्यवाहक:' : 'Acting:'} ${row.actingShoName}`
-                                : row.ssiName
-                                  ? ` · ${language === 'hi' ? 'कार्यवाहक SSI:' : 'Acting SSI:'} ${row.ssiName}`
-                                  : ''}
-                            </p>
-                          )}
-                          {!isShoOut && row.ssiName && (
-                            <p className="mt-0.5 text-[10px] opacity-65">
-                              SSI: {row.ssiName}
+                                : ''}
                             </p>
                           )}
                           {row.shoStatus === 'APPROVED_READY' && row.shoLeave && (
@@ -1693,7 +1402,7 @@ export function LiveTvBoardView() {
 
                         {hasOtherColumn && (
                           <td
-                            className={`px-2 ${cellPad} text-center font-mono text-sm font-bold`}
+                            className={`px-3 ${cellPad} text-center font-mono text-sm font-bold`}
                           >
                             <span className={row.otherCount > 0 ? '' : 'opacity-30'}>
                               {row.otherCount}
@@ -1701,118 +1410,33 @@ export function LiveTvBoardView() {
                           </td>
                         )}
 
-                        {/* Total On Leave */}
-                        <td className={`px-2 ${cellPad} text-center font-mono`}>
-                          <div className="inline-flex flex-col items-center">
-                            <span
-                              className={`text-sm font-extrabold ${
-                                row.totalWithShoOut > 0 ? '' : 'opacity-30'
-                              }`}
-                            >
-                              {row.totalWithShoOut}
-                            </span>
+                        <td className={`px-3.5 ${cellPad} text-right`}>
+                          <div className="inline-flex items-center justify-end gap-2">
                             {row.overstayCount > 0 && (
-                              <span className="mt-0.5 rounded bg-rose-600 px-1 py-0.2 text-[9px] font-bold text-white">
-                                {row.overstayCount} OS
+                              <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                {row.overstayCount} OVERSTAY
                               </span>
                             )}
-                          </div>
-                        </td>
-
-                        {/* RJB Duty */}
-                        <td className={`px-2 ${cellPad} text-center font-mono`}>
-                          <span
-                            className={`text-base font-extrabold ${
-                              row.rjbCount > 0
-                                ? isTvFullscreen
-                                  ? 'text-amber-300'
-                                  : 'text-amber-700'
-                                : 'opacity-30'
-                            }`}
-                          >
-                            {row.rjbCount}
-                          </span>
-                        </td>
-
-                        {/* Yellow Zone */}
-                        <td className={`px-2 ${cellPad} text-center font-mono`}>
-                          <span
-                            className={`text-base font-extrabold ${
-                              row.yellowCount > 0
-                                ? isTvFullscreen
-                                  ? 'text-orange-300'
-                                  : 'text-orange-700'
-                                : 'opacity-30'
-                            }`}
-                          >
-                            {row.yellowCount}
-                          </span>
-                        </td>
-
-                        {/* Other External Duties */}
-                        <td className={`px-2 ${cellPad} text-center font-mono`}>
-                          {row.otherExternalCount > 0 ? (
-                            <div className="flex flex-wrap justify-center gap-1">
-                              {row.externalBreakdown.map((item) => (
-                                <span
-                                  key={item.code}
-                                  className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                                    isTvFullscreen
-                                      ? getDutyToneTvDark(item.tone)
-                                      : getDutyToneLight(item.tone)
-                                  }`}
-                                >
-                                  {item.shortLabel}:{item.count}
-                                </span>
-                              ))}
-                            </div>
-                          ) : (
-                            <span className="text-sm opacity-30">0</span>
-                          )}
-                        </td>
-
-                        {/* Station Desk Breakup (SSI / CCTNS / GD / Malkhana) */}
-                        <td className={`px-2.5 ${cellPad}`}>
-                          {row.stationDeskPills.length > 0 ? (
-                            <div className="flex flex-wrap gap-1">
-                              {row.stationDeskPills.map((p) => (
-                                <span
-                                  key={p.code}
-                                  className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                                    isTvFullscreen
-                                      ? 'border-slate-700 bg-slate-800/90 text-slate-200'
-                                      : 'border-slate-200 bg-slate-100 text-slate-700'
-                                  }`}
-                                >
-                                  {p.shortLabel}:{' '}
-                                  <span className="font-bold">{p.count}</span>
-                                </span>
-                              ))}
-                            </div>
-                          ) : (
-                            <span className="text-[11px] opacity-35">—</span>
-                          )}
-                        </td>
-
-                        {/* Actual Present Strength */}
-                        <td className={`px-3 ${cellPad} text-right`}>
-                          <span
-                            className={`inline-flex min-w-[78px] items-center justify-center rounded-lg border px-2 py-0.5 font-mono text-sm font-extrabold ${
-                              row.pctPresent < 65
-                                ? isTvFullscreen
-                                  ? 'border-rose-500/50 bg-rose-500/25 text-rose-200'
-                                  : 'border-rose-300 bg-rose-50 text-rose-800'
-                                : row.pctPresent < 80
+                            <span
+                              className={`inline-flex min-w-[68px] items-center justify-center rounded-lg border px-2 py-0.5 font-mono text-sm font-extrabold ${
+                                row.pctOut >= 20
                                   ? isTvFullscreen
-                                    ? 'border-amber-500/50 bg-amber-500/25 text-amber-200'
-                                    : 'border-amber-300 bg-amber-50 text-amber-900'
-                                  : isTvFullscreen
-                                    ? 'border-emerald-500/40 bg-emerald-500/20 text-emerald-200'
-                                    : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                            }`}
-                          >
-                            {row.actualPresent} ({row.pctPresent}%)
-                          </span>
+                                    ? 'border-rose-500/50 bg-rose-500/25 text-rose-200'
+                                    : 'border-rose-300 bg-rose-50 text-rose-800'
+                                  : row.pctOut >= 15
+                                    ? isTvFullscreen
+                                      ? 'border-amber-500/50 bg-amber-500/25 text-amber-200'
+                                      : 'border-amber-300 bg-amber-50 text-amber-900'
+                                    : row.totalWithShoOut > 0
+                                      ? isTvFullscreen
+                                        ? 'border-slate-700 bg-slate-800 text-white'
+                                        : 'border-slate-200 bg-slate-100 text-slate-900'
+                                      : 'border-transparent opacity-45'
+                              }`}
+                            >
+                              {row.totalWithShoOut} ({row.pctOut}%)
+                            </span>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1828,15 +1452,15 @@ export function LiveTvBoardView() {
                         : 'border-t-2 border-slate-300 bg-slate-100 text-sm font-extrabold text-slate-900'
                     }
                   >
-                    <td className="px-3 py-2.5" colSpan={2}>
+                    <td className="px-3.5 py-2.5" colSpan={2}>
                       {language === 'hi'
                         ? `कुल योग (${summary.totalUnits} इकाइयाँ)`
                         : `District Total (${summary.totalUnits} units)`}
                     </td>
-                    <td className="px-2 py-2.5 text-center font-mono">
+                    <td className="px-3 py-2.5 text-center font-mono">
                       {summary.totalStrength}
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td className="px-3.5 py-2.5">
                       <span
                         className={
                           summary.shoOutCount > 0 ? 'text-rose-400' : 'text-emerald-500'
@@ -1847,42 +1471,29 @@ export function LiveTvBoardView() {
                           : `${summary.shoOutCount} SHO(s) on leave`}
                       </span>
                     </td>
-                    <td className="px-2 py-2.5 text-center font-mono text-indigo-400">
+                    <td className="px-3 py-2.5 text-center font-mono text-indigo-400">
                       {summary.inspOut}
                     </td>
-                    <td className="px-2 py-2.5 text-center font-mono text-sky-400">
+                    <td className="px-3 py-2.5 text-center font-mono text-sky-400">
                       {summary.siOut}
                     </td>
-                    <td className="px-2 py-2.5 text-center font-mono text-amber-400">
+                    <td className="px-3 py-2.5 text-center font-mono text-amber-400">
                       {summary.hcOut}
                     </td>
-                    <td className="px-2 py-2.5 text-center font-mono text-emerald-400">
+                    <td className="px-3 py-2.5 text-center font-mono text-emerald-400">
                       {summary.constOut}
                     </td>
                     {hasOtherColumn && (
-                      <td className="px-2 py-2.5 text-center font-mono">
+                      <td className="px-3 py-2.5 text-center font-mono">
                         {summary.otherOut}
                       </td>
                     )}
-                    <td className="px-2 py-2.5 text-center font-mono">
-                      {summary.totalOut}
-                    </td>
-                    <td className="px-2 py-2.5 text-center font-mono text-amber-400">
-                      {summary.rjbTotal}
-                    </td>
-                    <td className="px-2 py-2.5 text-center font-mono text-orange-400">
-                      {summary.yellowTotal}
-                    </td>
-                    <td className="px-2 py-2.5 text-center font-mono text-indigo-300">
-                      {summary.otherExternalTotal}
-                    </td>
-                    <td className="px-2.5 py-2.5 font-mono text-xs">
-                      {language === 'hi'
-                        ? `डेस्क योग: ${summary.stationDeskTotal}`
-                        : `Desk Total: ${summary.stationDeskTotal}`}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono text-emerald-400">
-                      {summary.actualPresentTotal} ({summary.actualPresentPct}%)
+                    <td className="px-3.5 py-2.5 text-right font-mono">
+                      {summary.totalOut} (
+                      {summary.totalStrength > 0
+                        ? Math.round((summary.totalOut / summary.totalStrength) * 100)
+                        : 0}
+                      %)
                     </td>
                   </tr>
                 </tfoot>

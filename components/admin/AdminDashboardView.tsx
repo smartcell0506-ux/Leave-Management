@@ -16,6 +16,7 @@ import {
   Printer,
   RefreshCw,
   Search,
+  Tv,
   Users,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
@@ -797,6 +798,14 @@ export function AdminDashboardView() {
                 : 'Run SLA Escalation & Overstay Sync'}
             </span>
           </button>
+
+          <Link
+            href="/admin/tv-board"
+            className="inline-flex items-center gap-2 rounded-xl border border-[#0F2744]/25 bg-[#0F2744]/5 px-3.5 py-2 text-xs font-semibold text-[#0F2744] shadow-2xs transition-colors hover:bg-[#0F2744]/10"
+          >
+            <Tv className="h-4 w-4" />
+            <span>{language === 'hi' ? 'लाइव टीवी बोर्ड' : 'Live TV Board'}</span>
+          </Link>
 
           <button
             type="button"

@@ -17,6 +17,7 @@ import {
   Scale,
   ScrollText,
   ShieldCheck,
+  Tv,
   UserCheck,
   Users,
   UsersRound,
@@ -70,5 +71,7 @@ export function NavIcon({ name, className = 'h-4 w-4' }: NavIconProps) {
       return <Megaphone className={className} />;
     case 'scroll-text':
       return <ScrollText className={className} />;
+    case 'tv':
+      return <Tv className={className} />;
   }
 }

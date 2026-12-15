@@ -21,7 +21,8 @@ export type NavIconKey =
   | 'users-round'
   | 'user-check'
   | 'megaphone'
-  | 'scroll-text';
+  | 'scroll-text'
+  | 'tv';
 
 export type NavSection = 'admin' | 'authority' | 'personal' | 'munshi';
 
@@ -44,6 +45,15 @@ export const NAV_ITEMS: NavItem[] = [
     href: '/admin/dashboard',
     labelKey: 'dashboard',
     icon: 'layout-dashboard',
+    roles: ['SUPER_ADMIN'],
+    authorityLevels: [4],
+    section: 'admin',
+  },
+  {
+    id: 'admin-tv-board',
+    href: '/admin/tv-board',
+    labelKey: 'tvBoard',
+    icon: 'tv',
     roles: ['SUPER_ADMIN'],
     authorityLevels: [4],
     section: 'admin',

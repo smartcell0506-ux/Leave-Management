@@ -7,6 +7,7 @@ import {
   Clock,
   Download,
   Loader2,
+  MapPin,
   Phone,
   Plus,
   RefreshCw,
@@ -21,6 +22,8 @@ import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import { UnitDutiesWorkspace } from '@/components/duties/UnitDutiesWorkspace';
+import { getDutyToneLight } from '@/lib/duty-badges';
 import {
   downloadCsv,
   formatDisplayDate,
@@ -29,6 +32,9 @@ import {
 } from '@/lib/leave-schedule';
 import type {
   DiscrepancyIssueType,
+  DutyPost,
+  ExternalDutyDeployment,
+  ExternalDutyType,
   ForceDiscrepancyReport,
   LeaveApplication,
   Profile,
@@ -40,14 +46,23 @@ type UnitSnippet = Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'>;
 type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
 type StaffSnippet = Pick<
   Profile,
-  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'unit_id' | 'role' | 'mobile' | 'cug_number'
+  | 'id'
+  | 'pno_number'
+  | 'full_name'
+  | 'rank_id'
+  | 'unit_id'
+  | 'role'
+  | 'mobile'
+  | 'cug_number'
+  | 'duty_post_code'
+  | 'duty_post_note'
 >;
 type ActiveLeaveSnippet = Pick<
   LeaveApplication,
   'id' | 'applicant_id' | 'status' | 'leave_type' | 'start_date' | 'end_date'
 >;
 
-type DutyStatus = 'ON_DUTY' | 'ON_LEAVE' | 'OVERSTAY';
+type DutyStatus = 'ON_DUTY' | 'OUT_DUTY' | 'ON_LEAVE' | 'OVERSTAY';
 type RankBucketKey = 'INSP' | 'SI' | 'HC' | 'CONST' | 'CO' | 'OTHER';
 
 const ISSUE_TYPE_LABELS: Record<
@@ -104,6 +119,9 @@ interface UnitForceApiResponse {
   ranks: RankSnippet[];
   activeLeavesByApplicant: Record<string, ActiveLeaveSnippet>;
   reports: ForceDiscrepancyReport[];
+  dutyPosts?: DutyPost[];
+  externalDutyTypes?: ExternalDutyType[];
+  activeDeployments?: ExternalDutyDeployment[];
   error?: string;
 }
 
@@ -137,6 +155,11 @@ export function UnitForceView() {
     Record<string, ActiveLeaveSnippet>
   >({});
   const [reports, setReports] = useState<ForceDiscrepancyReport[]>([]);
+  const [dutyPosts, setDutyPosts] = useState<DutyPost[]>([]);
+  const [externalDutyTypes, setExternalDutyTypes] = useState<ExternalDutyType[]>([]);
+  const [activeDeployments, setActiveDeployments] = useState<ExternalDutyDeployment[]>([]);
+  const [viewMode, setViewMode] = useState<'ROSTER' | 'OUT_DUTIES'>('ROSTER');
+  const [savingPostMemberId, setSavingPostMemberId] = useState<string | null>(null);
 
   const [isLoadingUnits, setIsLoadingUnits] = useState(true);
   const [isLoadingForce, setIsLoadingForce] = useState(false);
@@ -168,6 +191,9 @@ export function UnitForceView() {
     setRanks(res.ranks);
     setActiveLeavesByApplicant(res.activeLeavesByApplicant);
     setReports(res.reports);
+    setDutyPosts(res.dutyPosts ?? []);
+    setExternalDutyTypes(res.externalDutyTypes ?? []);
+    setActiveDeployments(res.activeDeployments ?? []);
   }, []);
 
   const showDedupedError = useCallback(
@@ -244,19 +270,43 @@ export function UnitForceView() {
     return map;
   }, [ranks]);
 
+  const activeDeploymentByPerson = useMemo(() => {
+    const map: Record<string, ExternalDutyDeployment> = {};
+    for (const d of activeDeployments) map[d.personnel_id] = d;
+    return map;
+  }, [activeDeployments]);
+
+  const dutyTypesByCode = useMemo(() => {
+    const map: Record<string, ExternalDutyType> = {};
+    for (const t of externalDutyTypes) map[t.code] = t;
+    return map;
+  }, [externalDutyTypes]);
+
+  const dutyPostsByCode = useMemo(() => {
+    const map: Record<string, DutyPost> = {};
+    for (const p of dutyPosts) map[p.code] = p;
+    return map;
+  }, [dutyPosts]);
+
   const staffWithStatus = useMemo(() => {
     return staff.map((member) => {
       const rank = member.rank_id ? ranksById[member.rank_id] ?? null : null;
       const activeLeave = activeLeavesByApplicant[member.id] ?? null;
-      const dutyStatus: DutyStatus = !activeLeave
-        ? 'ON_DUTY'
-        : activeLeave.status === 'OVERSTAY'
+      const activeDeployment = activeDeploymentByPerson[member.id] ?? null;
+      const dutyStatus: DutyStatus =
+        activeLeave?.status === 'OVERSTAY'
           ? 'OVERSTAY'
-          : 'ON_LEAVE';
+          : activeLeave?.status === 'DEPARTED'
+            ? 'ON_LEAVE'
+            : activeDeployment
+              ? 'OUT_DUTY'
+              : activeLeave
+                ? 'ON_LEAVE'
+                : 'ON_DUTY';
       const bucket = getRankBucket(rank);
-      return { member, rank, activeLeave, dutyStatus, bucket };
+      return { member, rank, activeLeave, activeDeployment, dutyStatus, bucket };
     });
-  }, [staff, ranksById, activeLeavesByApplicant]);
+  }, [staff, ranksById, activeLeavesByApplicant, activeDeploymentByPerson]);
 
   const summary = useMemo(() => {
     const buckets: Record<RankBucketKey, number> = {
@@ -269,20 +319,68 @@ export function UnitForceView() {
     };
     let onLeaveCount = 0;
     let overstayCount = 0;
+    let outDutyCount = 0;
+    let rjbCount = 0;
+    let yellowCount = 0;
 
     for (const item of staffWithStatus) {
       buckets[item.bucket] += 1;
       if (item.dutyStatus === 'ON_LEAVE') onLeaveCount += 1;
       if (item.dutyStatus === 'OVERSTAY') overstayCount += 1;
+      if (item.dutyStatus === 'OUT_DUTY') {
+        outDutyCount += 1;
+        if (item.activeDeployment?.duty_type_code === 'RJB_DUTY') rjbCount += 1;
+        else if (item.activeDeployment?.duty_type_code === 'YELLOW_ZONE') yellowCount += 1;
+      }
     }
 
+    const total = staffWithStatus.length;
+    const onLeaveTotal = onLeaveCount + overstayCount;
+    const actualPresent = Math.max(0, total - onLeaveTotal - outDutyCount);
+    const actualPct = total > 0 ? Math.round((actualPresent / total) * 100) : 0;
+
     return {
-      total: staffWithStatus.length,
-      onLeaveTotal: onLeaveCount + overstayCount,
+      total,
+      onLeaveTotal,
       overstayCount,
+      outDutyCount,
+      rjbCount,
+      yellowCount,
+      actualPresent,
+      actualPct,
       buckets,
     };
   }, [staffWithStatus]);
+
+  async function handleQuickPostChange(memberId: string, dutyPostCode: string | null) {
+    if (!selectedUnitId) return;
+    setSavingPostMemberId(memberId);
+    try {
+      const res = await fetch('/api/unit-duties', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'ASSIGN_DUTY_POST',
+          unitId: selectedUnitId,
+          personnelIds: [memberId],
+          dutyPostCode,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error || 'Failed to assign duty post');
+      toast.success(
+        language === 'hi' ? 'कार्य-पद अपडेट हुआ' : 'Duty post updated'
+      );
+      await loadUnitForce(selectedUnitId);
+    } catch (err) {
+      toast.error(
+        'Update Failed',
+        err instanceof Error ? err.message : 'Unable to update duty post.'
+      );
+    } finally {
+      setSavingPostMemberId(null);
+    }
+  }
 
   const filteredStaff = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -413,20 +511,26 @@ export function UnitForceView() {
                 'Full Name',
                 'Role',
                 'Rank',
+                'Station Duty Post',
                 'Mobile / CUG',
                 'Current Status',
-                'Leave Period',
+                'Out-Duty / Leave Details',
               ];
-              const rows = filteredStaff.map(({ member, rank, activeLeave, dutyStatus }) => [
+              const rows = filteredStaff.map(({ member, rank, activeLeave, activeDeployment, dutyStatus }) => [
                 member.pno_number || '—',
                 member.full_name,
                 member.role,
                 rank ? `${rank.name_en} (${rank.code})` : '',
+                member.duty_post_code
+                  ? dutyPostsByCode[member.duty_post_code]?.name_en || member.duty_post_code
+                  : '',
                 member.mobile || member.cug_number || '',
                 dutyStatus,
-                activeLeave
-                  ? `${activeLeave.leave_type}: ${activeLeave.start_date} to ${activeLeave.end_date}`
-                  : '',
+                activeDeployment
+                  ? `${dutyTypesByCode[activeDeployment.duty_type_code]?.name_en || activeDeployment.duty_type_code} (GD: ${activeDeployment.ravanagi_gd_no})`
+                  : activeLeave
+                    ? `${activeLeave.leave_type}: ${activeLeave.start_date} to ${activeLeave.end_date}`
+                    : '',
               ]);
               downloadCsv(
                 `unit-force-${selectedUnit?.name_en ?? 'unit'}-${getTodayIstYmd()}.csv`,
@@ -484,21 +588,101 @@ export function UnitForceView() {
         </div>
       ) : (
         <>
+          {/* Mode Tabs: Roster vs Out-Duty (RJB / Yellow Zone) & Posts */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-2xs">
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setViewMode('ROSTER')}
+                className={`rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+                  viewMode === 'ROSTER'
+                    ? 'bg-[#0F2744] text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {language === 'hi'
+                  ? `बल रोस्टर व कार्य-पद (${summary.total})`
+                  : `Force Roster & Posts (${summary.total})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('OUT_DUTIES')}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+                  viewMode === 'OUT_DUTIES'
+                    ? 'bg-[#0F2744] text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <MapPin className="h-3.5 w-3.5 text-amber-400" />
+                <span>
+                  {language === 'hi'
+                    ? `बाहरी ड्यूटी (RJB / Yellow Zone) व पद (${summary.outDutyCount})`
+                    : `Out-Duty (RJB / Yellow) & Posts (${summary.outDutyCount})`}
+                </span>
+              </button>
+            </div>
+            <p className="px-2 text-xs font-semibold text-emerald-700">
+              {language === 'hi'
+                ? `वास्तविक उपलब्ध बल: ${summary.actualPresent} / ${summary.total} (${summary.actualPct}%)`
+                : `Actual Present: ${summary.actualPresent} / ${summary.total} (${summary.actualPct}%)`}
+            </p>
+          </div>
+
+          {viewMode === 'OUT_DUTIES' ? (
+            <UnitDutiesWorkspace
+              language={language}
+              preferredUnitId={selectedUnitId}
+              onDataChanged={() => void loadUnitForce(selectedUnitId)}
+            />
+          ) : (
+          <>
           {/* Top Summary Cards */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {/* Total Posted Strength */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {/* Total Posted & Actual Present Strength */}
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  {language === 'hi' ? 'कुल तैनात बल' : 'Total Posted Strength'}
+                  {language === 'hi'
+                    ? 'कुल बनाम वास्तविक उपलब्ध बल'
+                    : 'Total vs Actual Present'}
                 </span>
                 <Users className="h-4 w-4 text-[#0F2744]" />
               </div>
-              <p className="mt-2 text-3xl font-bold text-slate-900">{summary.total}</p>
+              <div className="mt-2 flex items-baseline gap-2">
+                <p className="text-3xl font-bold text-emerald-700">
+                  {summary.actualPresent}
+                </p>
+                <span className="text-sm font-semibold text-slate-500">
+                  / {summary.total} ({summary.actualPct}%)
+                </span>
+              </div>
               <p className="mt-1 text-xs text-slate-500">
                 {language === 'hi'
-                  ? `ड्यूटी पर: ${summary.total - summary.onLeaveTotal} कार्मिक`
-                  : `On Duty: ${summary.total - summary.onLeaveTotal} personnel`}
+                  ? `थाने पर उपस्थित (अवकाश व बाहरी ड्यूटी घटाकर)`
+                  : 'Physically present at unit (excluding Leave & Out-Duty)'}
+              </p>
+            </div>
+
+            {/* External / Out-Duty Breakdown */}
+            <div className="rounded-2xl border border-amber-200/80 bg-white p-4 shadow-2xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-800">
+                  {language === 'hi'
+                    ? 'बाहरी ड्यूटी (RJB / Yellow)'
+                    : 'Out-Duty (RJB / Yellow)'}
+                </span>
+                <MapPin className="h-4 w-4 text-amber-600" />
+              </div>
+              <p className="mt-2 text-3xl font-bold text-amber-800">
+                {summary.outDutyCount}
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                RJB: <span className="font-bold">{summary.rjbCount}</span> · Yellow:{' '}
+                <span className="font-bold">{summary.yellowCount}</span> ·{' '}
+                {language === 'hi' ? 'अन्य:' : 'Other:'}{' '}
+                <span className="font-bold">
+                  {Math.max(0, summary.outDutyCount - summary.rjbCount - summary.yellowCount)}
+                </span>
               </p>
             </div>
 
@@ -559,7 +743,7 @@ export function UnitForceView() {
             </div>
 
             {/* Currently On Leave */}
-            <div className="rounded-2xl border border-sky-200/80 bg-white p-4 shadow-2xs sm:col-span-2 lg:col-span-1">
+            <div className="rounded-2xl border border-sky-200/80 bg-white p-4 shadow-2xs">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-700">
                   {language === 'hi' ? 'वर्तमान में अवकाश पर' : 'Currently On Leave'}
@@ -628,7 +812,10 @@ export function UnitForceView() {
                 {language === 'hi' ? 'सभी ड्यूटी स्थिति' : 'All Statuses'}
               </option>
               <option value="ON_DUTY">
-                {language === 'hi' ? 'ड्यूटी पर (On Duty)' : 'On Duty'}
+                {language === 'hi' ? 'थाने पर उपस्थित (On Duty)' : 'Present at Unit'}
+              </option>
+              <option value="OUT_DUTY">
+                {language === 'hi' ? 'बाहरी ड्यूटी (RJB / Yellow)' : 'Out-Duty (RJB / Yellow)'}
               </option>
               <option value="ON_LEAVE">
                 {language === 'hi' ? 'अवकाश पर (On Leave)' : 'On Leave'}
@@ -655,7 +842,7 @@ export function UnitForceView() {
             <>
               {/* Mobile Card View (< 768px) */}
               <div className="space-y-3 md:hidden">
-                {filteredStaff.map(({ member, rank, activeLeave, dutyStatus }) => (
+                {filteredStaff.map(({ member, rank, activeLeave, activeDeployment, dutyStatus }) => (
                   <div
                     key={member.id}
                     className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
@@ -680,7 +867,22 @@ export function UnitForceView() {
                       {dutyStatus === 'ON_DUTY' ? (
                         <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
                           <CheckCircle2 className="h-3 w-3" />
-                          <span>{language === 'hi' ? 'ड्यूटी पर' : 'On Duty'}</span>
+                          <span>{language === 'hi' ? 'थाने पर ड्यूटी' : 'At Unit'}</span>
+                        </span>
+                      ) : dutyStatus === 'OUT_DUTY' && activeDeployment ? (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getDutyToneLight(
+                            dutyTypesByCode[activeDeployment.duty_type_code]?.badge_tone
+                          )}`}
+                        >
+                          <MapPin className="h-3 w-3" />
+                          <span>
+                            {language === 'hi'
+                              ? dutyTypesByCode[activeDeployment.duty_type_code]?.name_hi ||
+                                activeDeployment.duty_type_code
+                              : dutyTypesByCode[activeDeployment.duty_type_code]?.short_label ||
+                                activeDeployment.duty_type_code}
+                          </span>
                         </span>
                       ) : dutyStatus === 'OVERSTAY' ? (
                         <span className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
@@ -699,6 +901,13 @@ export function UnitForceView() {
                       {rank && (
                         <span className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800">
                           {language === 'hi' ? rank.name_hi : rank.name_en} ({rank.code})
+                        </span>
+                      )}
+                      {member.duty_post_code && dutyPostsByCode[member.duty_post_code] && (
+                        <span className="inline-flex items-center rounded border border-slate-300 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-[#0F2744]">
+                          {language === 'hi'
+                            ? dutyPostsByCode[member.duty_post_code].name_hi
+                            : dutyPostsByCode[member.duty_post_code].short_label}
                         </span>
                       )}
                       {(member.mobile || member.cug_number) && (
@@ -739,6 +948,9 @@ export function UnitForceView() {
                         {language === 'hi' ? 'रैंक' : 'Rank'}
                       </th>
                       <th className="px-4 py-3.5">
+                        {language === 'hi' ? 'कार्य-पद (Duty Post)' : 'Station Duty Post'}
+                      </th>
+                      <th className="px-4 py-3.5">
                         {language === 'hi' ? 'मोबाइल' : 'Mobile'}
                       </th>
                       <th className="px-4 py-3.5">
@@ -747,7 +959,7 @@ export function UnitForceView() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredStaff.map(({ member, rank, activeLeave, dutyStatus }) => (
+                    {filteredStaff.map(({ member, rank, activeLeave, activeDeployment, dutyStatus }) => (
                       <tr key={member.id} className="hover:bg-slate-50/70">
                         <td className="px-4 py-3 font-mono font-semibold text-slate-800">
                           {member.pno_number || '—'}
@@ -773,6 +985,34 @@ export function UnitForceView() {
                             <span className="text-slate-400">—</span>
                           )}
                         </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              aria-label={`Duty post for ${member.full_name}`}
+                              value={member.duty_post_code ?? ''}
+                              disabled={savingPostMemberId === member.id}
+                              onChange={(e) =>
+                                void handleQuickPostChange(
+                                  member.id,
+                                  e.target.value || null
+                                )
+                              }
+                              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-[#0F2744] outline-none focus:border-[#0F2744] disabled:opacity-60"
+                            >
+                              <option value="">
+                                {language === 'hi' ? '— सामान्य —' : '— Unassigned —'}
+                              </option>
+                              {dutyPosts.map((p) => (
+                                <option key={p.code} value={p.code}>
+                                  {language === 'hi' ? p.name_hi : p.name_en}
+                                </option>
+                              ))}
+                            </select>
+                            {savingPostMemberId === member.id && (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F2744]" />
+                            )}
+                          </div>
+                        </td>
                         <td className="px-4 py-3 font-mono text-slate-700">
                           {member.mobile || member.cug_number ? (
                             <span className="inline-flex items-center gap-1">
@@ -787,8 +1027,31 @@ export function UnitForceView() {
                           {dutyStatus === 'ON_DUTY' ? (
                             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
                               <CheckCircle2 className="h-3 w-3" />
-                              <span>{language === 'hi' ? 'ड्यूटी पर' : 'On Duty'}</span>
+                              <span>{language === 'hi' ? 'थाने पर ड्यूटी' : 'On Duty'}</span>
                             </span>
+                          ) : dutyStatus === 'OUT_DUTY' && activeDeployment ? (
+                            <div>
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getDutyToneLight(
+                                  dutyTypesByCode[activeDeployment.duty_type_code]?.badge_tone
+                                )}`}
+                              >
+                                <MapPin className="h-3 w-3" />
+                                <span>
+                                  {language === 'hi'
+                                    ? dutyTypesByCode[activeDeployment.duty_type_code]?.name_hi ||
+                                      activeDeployment.duty_type_code
+                                    : dutyTypesByCode[activeDeployment.duty_type_code]?.name_en ||
+                                      activeDeployment.duty_type_code}
+                                </span>
+                              </span>
+                              <p className="mt-0.5 text-[10px] text-slate-500">
+                                GD: {activeDeployment.ravanagi_gd_no}
+                                {activeDeployment.duty_location
+                                  ? ` · ${activeDeployment.duty_location}`
+                                  : ''}
+                              </p>
+                            </div>
                           ) : dutyStatus === 'OVERSTAY' ? (
                             <div>
                               <span className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
@@ -826,6 +1089,8 @@ export function UnitForceView() {
               </div>
             </div>
             </>
+          )}
+          </>
           )}
 
           {/* Previously Submitted Discrepancy Reports */}

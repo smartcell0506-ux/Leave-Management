@@ -26,6 +26,7 @@ import { Modal } from '@/components/ui/Modal';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
+import { UnitDutiesWorkspace } from '@/components/duties/UnitDutiesWorkspace';
 import {
   resolveMunshiCoveredUnits,
   type CoveredUnitSnippet,
@@ -50,7 +51,8 @@ type DeskTab =
   | 'DEPARTED'
   | 'OVERSTAY'
   | 'RETURNED'
-  | 'TRANSFER_RAVANAGI';
+  | 'TRANSFER_RAVANAGI'
+  | 'UNIT_DUTIES';
 
 function MunshiTabQuerySync({
   onSelectTab,
@@ -71,6 +73,9 @@ function MunshiTabQuerySync({
     if (tabParam === 'transfers') {
       suppressNullSyncRef.current = false;
       queueMicrotask(() => onSelectRef.current('TRANSFER_RAVANAGI'));
+    } else if (tabParam === 'duties') {
+      suppressNullSyncRef.current = false;
+      queueMicrotask(() => onSelectRef.current('UNIT_DUTIES'));
     } else if (tabParam === null) {
       if (suppressNullSyncRef.current) {
         suppressNullSyncRef.current = false;
@@ -136,6 +141,7 @@ async function fetchMunshiDeskData(
   gdUnits: UnitSnippet[];
   coveredUnits: UnitSnippet[];
   transferRequests: UnitTransferRequest[];
+  activeOutDutyCount: number;
 }> {
   const supabase = createClient();
 
@@ -160,6 +166,7 @@ async function fetchMunshiDeskData(
       gdUnits,
       coveredUnits,
       transferRequests: [],
+      activeOutDutyCount: 0,
     };
   }
 
@@ -170,38 +177,44 @@ async function fetchMunshiDeskData(
 
   const cutoffYmd = addDaysToYmd(getTodayIstYmd(), -180);
 
-  const [applications, ranksRes, unitStaff, transferRequests] = await Promise.all([
-    fetchAllRange<LeaveApplication>((from, to) =>
+  const [applications, ranksRes, unitStaff, transferRequests, activeOutRes] =
+    await Promise.all([
+      fetchAllRange<LeaveApplication>((from, to) =>
+        supabase
+          .from('leave_applications')
+          .select('*')
+          .in('unit_id', coveredUnitIds)
+          .or(
+            `status.in.(APPROVED,DEPARTED,OVERSTAY),and(status.eq.RETURNED,start_date.gte.${cutoffYmd})`
+          )
+          .order('start_date', { ascending: true })
+          .range(from, to)
+      ),
+      supabase.from('ranks').select('id, name_en, name_hi, code'),
+      fetchAllRange<UnitStaffSnippet>((from, to) =>
+        supabase
+          .from('profiles')
+          .select('id, pno_number, full_name, rank_id, role, unit_id')
+          .in('unit_id', coveredUnitIds)
+          .eq('is_active', true)
+          .neq('role', 'SUPER_ADMIN')
+          .order('full_name', { ascending: true })
+          .range(from, to)
+      ),
+      fetchAllRange<UnitTransferRequest>((from, to) =>
+        supabase
+          .from('unit_transfer_requests')
+          .select('*')
+          .or(transferOrFilter)
+          .order('created_at', { ascending: false })
+          .range(from, to)
+      ),
       supabase
-        .from('leave_applications')
-        .select('*')
+        .from('external_duty_deployments')
+        .select('id', { count: 'exact', head: true })
         .in('unit_id', coveredUnitIds)
-        .or(
-          `status.in.(APPROVED,DEPARTED,OVERSTAY),and(status.eq.RETURNED,start_date.gte.${cutoffYmd})`
-        )
-        .order('start_date', { ascending: true })
-        .range(from, to)
-    ),
-    supabase.from('ranks').select('id, name_en, name_hi, code'),
-    fetchAllRange<UnitStaffSnippet>((from, to) =>
-      supabase
-        .from('profiles')
-        .select('id, pno_number, full_name, rank_id, role, unit_id')
-        .in('unit_id', coveredUnitIds)
-        .eq('is_active', true)
-        .neq('role', 'SUPER_ADMIN')
-        .order('full_name', { ascending: true })
-        .range(from, to)
-    ),
-    fetchAllRange<UnitTransferRequest>((from, to) =>
-      supabase
-        .from('unit_transfer_requests')
-        .select('*')
-        .or(transferOrFilter)
-        .order('created_at', { ascending: false })
-        .range(from, to)
-    ),
-  ]);
+        .eq('status', 'ACTIVE'),
+    ]);
 
   if (ranksRes.error) throw ranksRes.error;
   const ranksById: Record<string, RankSnippet> = {};
@@ -241,6 +254,7 @@ async function fetchMunshiDeskData(
     gdUnits,
     coveredUnits,
     transferRequests,
+    activeOutDutyCount: activeOutRes.count ?? 0,
   };
 }
 
@@ -260,6 +274,7 @@ export function MunshiGdDeskView() {
   const [coveredUnits, setCoveredUnits] = useState<UnitSnippet[]>([]);
   const [unitFilter, setUnitFilter] = useState<string>('ALL');
   const [transferRequests, setTransferRequests] = useState<UnitTransferRequest[]>([]);
+  const [activeOutDutyCount, setActiveOutDutyCount] = useState<number>(0);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<DeskTab>('APPROVED');
   const [transferSubTab, setTransferSubTab] = useState<'OUTGOING' | 'INCOMING'>(
@@ -327,6 +342,7 @@ export function MunshiGdDeskView() {
       setGdUnits(res.gdUnits);
       setCoveredUnits(res.coveredUnits);
       setTransferRequests(res.transferRequests);
+      setActiveOutDutyCount(res.activeOutDutyCount ?? 0);
     } catch (err) {
       toast.error(
         languageRef.current === 'hi'
@@ -354,6 +370,7 @@ export function MunshiGdDeskView() {
         setGdUnits(res.gdUnits);
         setCoveredUnits(res.coveredUnits);
         setTransferRequests(res.transferRequests);
+        setActiveOutDutyCount(res.activeOutDutyCount ?? 0);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -959,6 +976,14 @@ export function MunshiGdDeskView() {
           : 'Transfer Ravanagi (स्थानान्तरण रवानगी)',
       count: counts.TRANSFER_RAVANAGI,
     },
+    {
+      key: 'UNIT_DUTIES',
+      label:
+        language === 'hi'
+          ? 'बाहरी ड्यूटी (RJB / Yellow Zone) व पद'
+          : 'Out-Duty (RJB / Yellow) & Posts',
+      count: activeOutDutyCount,
+    },
   ];
 
   return (
@@ -1132,6 +1157,9 @@ export function MunshiGdDeskView() {
                       if (tab.key === 'TRANSFER_RAVANAGI') {
                         suppressNullSyncRef.current = false;
                         router.replace(`${pathname}?tab=transfers`, { scroll: false });
+                      } else if (tab.key === 'UNIT_DUTIES') {
+                        suppressNullSyncRef.current = false;
+                        router.replace(`${pathname}?tab=duties`, { scroll: false });
                       } else if (typeof window !== 'undefined' && window.location.search) {
                         suppressNullSyncRef.current = true;
                         router.replace(pathname, { scroll: false });
@@ -1156,6 +1184,7 @@ export function MunshiGdDeskView() {
               })}
             </div>
 
+            {activeTab !== 'UNIT_DUTIES' && (
             <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
               <div className="flex flex-1 flex-col gap-2.5 sm:flex-row sm:items-center">
                 <div className="relative w-full sm:max-w-xs">
@@ -1251,11 +1280,17 @@ export function MunshiGdDeskView() {
                 </div>
               )}
             </div>
+            )}
           </div>
 
           {/* Table */}
           {isLoading ? (
             <TableSkeleton rows={5} columns={6} />
+          ) : activeTab === 'UNIT_DUTIES' ? (
+            <UnitDutiesWorkspace
+              language={language}
+              onDataChanged={() => void reloadDesk()}
+            />
           ) : activeTab === 'TRANSFER_RAVANAGI' ? (
             filteredTransferRequests.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">

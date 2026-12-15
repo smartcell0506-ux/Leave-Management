@@ -80,7 +80,7 @@ async function fetchAllUnitStaff(
     const { data, error } = await adminClient
       .from('profiles')
       .select(
-        'id, pno_number, full_name, rank_id, unit_id, role, mobile, cug_number'
+        'id, pno_number, full_name, rank_id, unit_id, role, mobile, cug_number, duty_post_code, duty_post_note'
       )
       .eq('unit_id', unitId)
       .eq('is_active', true)
@@ -216,24 +216,43 @@ export async function GET(request: Request) {
     // Ensure overstay status is current (respecting 2-min authenticated cooldown)
     await serverSupabase.rpc('flag_overstay_leaves');
 
-    const [staff, ranksRes, leavesRes, reportsRes] = await Promise.all([
-      fetchAllUnitStaff(adminClient, selectedUnitId),
-      adminClient
-        .from('ranks')
-        .select('id, name_en, name_hi, code')
-        .order('is_gazetted', { ascending: true })
-        .order('name_en', { ascending: true }),
-      adminClient
-        .from('leave_applications')
-        .select('id, applicant_id, status, leave_type, start_date, end_date')
-        .eq('unit_id', selectedUnitId)
-        .in('status', ['APPROVED', 'DEPARTED', 'OVERSTAY']),
-      adminClient
-        .from('force_discrepancy_reports')
-        .select('*')
-        .eq('unit_id', selectedUnitId)
-        .order('created_at', { ascending: false }),
-    ]);
+    const [staff, ranksRes, leavesRes, reportsRes, postsRes, typesRes, activeDepRes] =
+      await Promise.all([
+        fetchAllUnitStaff(adminClient, selectedUnitId),
+        adminClient
+          .from('ranks')
+          .select('id, name_en, name_hi, code')
+          .order('is_gazetted', { ascending: true })
+          .order('name_en', { ascending: true }),
+        adminClient
+          .from('leave_applications')
+          .select('id, applicant_id, status, leave_type, start_date, end_date')
+          .eq('unit_id', selectedUnitId)
+          .in('status', ['APPROVED', 'DEPARTED', 'OVERSTAY']),
+        adminClient
+          .from('force_discrepancy_reports')
+          .select('*')
+          .eq('unit_id', selectedUnitId)
+          .order('created_at', { ascending: false }),
+        adminClient
+          .from('duty_posts')
+          .select('*')
+          .eq('is_active', true)
+          .order('sort_order', { ascending: true })
+          .order('name_en', { ascending: true }),
+        adminClient
+          .from('external_duty_types')
+          .select('*')
+          .eq('is_active', true)
+          .order('sort_order', { ascending: true })
+          .order('name_en', { ascending: true }),
+        adminClient
+          .from('external_duty_deployments')
+          .select('*')
+          .eq('unit_id', selectedUnitId)
+          .eq('status', 'ACTIVE')
+          .order('started_at', { ascending: false }),
+      ]);
 
     if (ranksRes.error) {
       return NextResponse.json({ error: ranksRes.error.message }, { status: 400 });
@@ -285,6 +304,19 @@ export async function GET(request: Request) {
       }
     }
 
+    if (postsRes.error) {
+      return NextResponse.json({ error: postsRes.error.message }, { status: 400 });
+    }
+    if (typesRes.error) {
+      return NextResponse.json({ error: typesRes.error.message }, { status: 400 });
+    }
+    if (activeDepRes.error) {
+      return NextResponse.json(
+        { error: activeDepRes.error.message },
+        { status: 400 }
+      );
+    }
+
     return NextResponse.json({
       units,
       selectedUnitId,
@@ -292,6 +324,9 @@ export async function GET(request: Request) {
       ranks: ranksRes.data ?? [],
       activeLeavesByApplicant,
       reports: reportsRes.data ?? [],
+      dutyPosts: postsRes.data ?? [],
+      externalDutyTypes: typesRes.data ?? [],
+      activeDeployments: activeDepRes.data ?? [],
     });
   } catch (err) {
     return NextResponse.json(

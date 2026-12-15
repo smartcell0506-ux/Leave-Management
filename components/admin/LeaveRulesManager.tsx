@@ -20,6 +20,7 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
+import { DutyCatalogManager } from '@/components/admin/DutyCatalogManager';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { formatDisplayDate, getTodayIstYmd } from '@/lib/leave-schedule';
 import {
@@ -1511,6 +1512,9 @@ export function LeaveRulesManager() {
           ))}
         </div>
       )}
+
+      {/* Extensible Master Catalog: Station Duty Posts & External Duty Types */}
+      <DutyCatalogManager />
 
       {/* Add / Edit Rule Modal */}
       <Modal

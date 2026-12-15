@@ -100,6 +100,9 @@ export interface Profile {
   seat_id: string | null;
   mobile: string | null;
   cug_number?: string | null;
+  duty_post_code?: string | null;
+  duty_post_note?: string | null;
+  duty_post_updated_at?: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -238,6 +241,66 @@ export interface SystemSetting {
   description: string | null;
   updated_at: string;
   updated_by: string | null;
+}
+
+export type DutyBadgeTone =
+  | 'amber'
+  | 'orange'
+  | 'rose'
+  | 'sky'
+  | 'violet'
+  | 'indigo'
+  | 'emerald'
+  | 'slate';
+
+export type ExternalDutyStatus = 'ACTIVE' | 'RETURNED' | 'CANCELLED';
+
+export interface DutyPost {
+  code: string;
+  name_en: string;
+  name_hi: string;
+  short_label: string;
+  is_station_desk: boolean;
+  is_system: boolean;
+  sort_order: number;
+  is_active: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExternalDutyType {
+  code: string;
+  name_en: string;
+  name_hi: string;
+  short_label: string;
+  badge_tone: DutyBadgeTone;
+  show_dedicated_tv_col: boolean;
+  is_system: boolean;
+  sort_order: number;
+  is_active: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExternalDutyDeployment {
+  id: string;
+  personnel_id: string;
+  unit_id: string;
+  duty_type_code: string;
+  duty_location: string | null;
+  ravanagi_gd_no: string;
+  started_at: string;
+  expected_return_date: string | null;
+  status: ExternalDutyStatus;
+  return_gd_no: string | null;
+  returned_at: string | null;
+  return_remarks: string | null;
+  marked_by: string | null;
+  returned_by: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export type BlackoutEnforcementMode = 'BLOCK_NON_MEDICAL' | 'WARN';

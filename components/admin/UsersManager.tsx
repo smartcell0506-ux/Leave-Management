@@ -1117,7 +1117,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
 
   function openTransferModal(profile: ProfileWithDetails) {
     setTransferTarget(profile);
-    setTransferUnitId(profile.unit_id ?? units[0]?.id ?? '');
+    setTransferUnitId('');
     setTransferSeatId(profile.seat_id ?? '');
   }
 
@@ -1126,7 +1126,22 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
     if (!transferTarget) return;
 
     if (!transferUnitId) {
-      toast.error('Unit required', 'Please select a destination unit.');
+      toast.error(
+        language === 'hi' ? 'यूनिट चुनना आवश्यक है' : 'Unit required',
+        language === 'hi'
+          ? 'कृपया गंतव्य यूनिट / थाना चुनें।'
+          : 'Please select a destination unit.'
+      );
+      return;
+    }
+
+    if (transferTarget.unit_id && transferUnitId === transferTarget.unit_id) {
+      toast.error(
+        language === 'hi' ? 'समान यूनिट चयनित' : 'Same unit selected',
+        language === 'hi'
+          ? 'कृपया वर्तमान यूनिट से भिन्न कोई नया थाना / कार्यालय चुनें।'
+          : 'Please choose a destination unit different from the current unit.'
+      );
       return;
     }
 
@@ -1135,6 +1150,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
       const supabase = createClient();
       const nextSeatId =
         transferTarget.role === 'AUTHORITY' && transferSeatId ? transferSeatId : null;
+      const isUnitChanged = transferTarget.unit_id !== transferUnitId;
 
       const { error } = await supabase
         .from('profiles')
@@ -1144,10 +1160,25 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
             transferTarget.role === 'AUTHORITY'
               ? nextSeatId
               : transferTarget.seat_id,
+          ...(isUnitChanged
+            ? { duty_post_code: null, duty_post_note: null }
+            : {}),
         })
         .eq('id', transferTarget.id);
 
       if (error) throw error;
+
+      if (isUnitChanged) {
+        await supabase
+          .from('external_duty_deployments')
+          .update({
+            status: 'RETURNED',
+            returned_at: new Date().toISOString(),
+            return_remarks: 'Auto-closed on Admin Unit Transfer',
+          })
+          .eq('personnel_id', transferTarget.id)
+          .eq('status', 'ACTIVE');
+      }
 
       if (
         transferTarget.role === 'MUNSHI' &&
@@ -2524,15 +2555,23 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
         title={language === 'hi' ? '1-क्लिक यूनिट स्थानांतरण' : 'Transfer Personnel Unit'}
         subtitle={
           transferTarget
-            ? `${transferTarget.full_name} (PNO: ${transferTarget.pno_number})`
+            ? `${transferTarget.full_name} (PNO: ${transferTarget.pno_number || 'Gazetted'})`
             : undefined
         }
-        maxWidthClass="max-w-md"
+        maxWidthClass="max-w-lg"
       >
         <form onSubmit={handleTransferUnit} className="space-y-4">
           <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-            <span className="font-semibold text-slate-800">Current Unit:</span>{' '}
-            {transferTarget?.unit?.name_en ?? 'Unassigned'}
+            <span className="font-semibold text-slate-800">
+              {language === 'hi' ? 'वर्तमान यूनिट:' : 'Current Unit:'}
+            </span>{' '}
+            {transferTarget?.unit
+              ? language === 'hi'
+                ? `${transferTarget.unit.name_hi} (${transferTarget.unit.name_en})`
+                : transferTarget.unit.name_en
+              : language === 'hi'
+                ? 'अनिर्धारित'
+                : 'Unassigned'}
           </div>
 
           <div>
@@ -2543,10 +2582,18 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
             <SearchableSelect
               value={transferUnitId}
               onChange={setTransferUnitId}
-              options={unitSelectOptions}
-              placeholder="Select Destination Unit..."
-              emptyLabel="None"
-              searchPlaceholder="Search unit or thana..."
+              options={unitSelectOptions.filter(
+                (opt) => opt.value !== (transferTarget?.unit_id ?? '')
+              )}
+              allowClear={false}
+              placeholder={
+                language === 'hi'
+                  ? 'गंतव्य यूनिट / थाना चुनें...'
+                  : 'Select Destination Unit...'
+              }
+              searchPlaceholder={
+                language === 'hi' ? 'यूनिट या थाना खोजें...' : 'Search unit or thana...'
+              }
             />
           </div>
 
@@ -2559,15 +2606,21 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                 value={transferSeatId}
                 onChange={setTransferSeatId}
                 options={seatSelectOptions}
-                placeholder="Keep Unassigned / None"
-                emptyLabel="Unassigned"
-                searchPlaceholder="Search seat code or title..."
+                placeholder={
+                  language === 'hi' ? 'अनिर्धारित रखें / None' : 'Keep Unassigned / None'
+                }
+                emptyLabel={language === 'hi' ? 'अनिर्धारित' : 'Unassigned'}
+                searchPlaceholder={
+                  language === 'hi' ? 'सीट कोड या नाम खोजें...' : 'Search seat code or title...'
+                }
               />
             </div>
           )}
 
           <p className="text-[11px] text-slate-500">
-            Historical leave applications retain their original unit snapshot and remain unaffected.
+            {language === 'hi'
+              ? 'ऐतिहासिक अवकाश आवेदनों पर मूल यूनिट रिकॉर्ड सुरक्षित रहेगा; नई यूनिट के अनुसार सक्रिय बाहरी ड्यूटी व डेस्क पद स्वतः रीसेट होंगे।'
+              : 'Historical leave applications retain their original unit snapshot; old station desk tags and active out-duties will close automatically.'}
           </p>
 
           <div className="flex justify-end gap-2.5 pt-2">
@@ -2577,11 +2630,11 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
               onClick={() => setTransferTarget(null)}
               className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
-              Cancel
+              {language === 'hi' ? 'रद्द करें' : 'Cancel'}
             </button>
             <button
               type="submit"
-              disabled={isTransferring}
+              disabled={isTransferring || !transferUnitId}
               className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
             >
               {isTransferring && <Loader2 className="h-4 w-4 animate-spin" />}

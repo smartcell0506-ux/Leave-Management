@@ -92,6 +92,7 @@ interface ExecutiveDashboardData {
     ApprovalLog,
     'id' | 'application_id' | 'actor_seat_id' | 'action' | 'created_at'
   >[];
+  activeDeployments: Array<{ id: string; unit_id: string; duty_type_code: string }>;
   routedUnitIds: string[];
   slaConfig: SlaConfig;
 }
@@ -119,70 +120,87 @@ async function fetchExecutiveDashboardData(
   const cutoffYmd = addDaysToYmd(getTodayIstYmd(), -180);
   const cutoffIso = `${cutoffYmd}T00:00:00+05:30`;
 
-  const [unitsRes, profiles, ranksRes, seatsRes, routingRes, applications, approvalLogs, settingsRes] =
-    await Promise.all([
+  const [
+    unitsRes,
+    profiles,
+    ranksRes,
+    seatsRes,
+    routingRes,
+    applications,
+    approvalLogs,
+    settingsRes,
+    activeDeployments,
+  ] = await Promise.all([
+    supabase
+      .from('units')
+      .select('id, name_en, name_hi, unit_type, is_active, created_at, gd_unit_id, munshi_user_id')
+      .eq('is_active', true)
+      .order('unit_type', { ascending: true })
+      .order('name_en', { ascending: true })
+      .range(0, 999),
+    fetchAllRange<ProfileSnippet>((from, to) =>
       supabase
-        .from('units')
-        .select('id, name_en, name_hi, unit_type, is_active, created_at, gd_unit_id, munshi_user_id')
-        .eq('is_active', true)
-        .order('unit_type', { ascending: true })
-        .order('name_en', { ascending: true })
-        .range(0, 999),
-      fetchAllRange<ProfileSnippet>((from, to) =>
-        supabase
-          .from('profiles')
-          .select('id, pno_number, full_name, rank_id, unit_id, is_active, role, mobile, cug_number')
-          .order('id', { ascending: true })
-          .range(from, to)
-      ),
-      supabase.from('ranks').select('id, name_en, name_hi, code'),
+        .from('profiles')
+        .select('id, pno_number, full_name, rank_id, unit_id, is_active, role, mobile, cug_number')
+        .order('id', { ascending: true })
+        .range(from, to)
+    ),
+    supabase.from('ranks').select('id, name_en, name_hi, code'),
+    supabase
+      .from('seats')
+      .select('id, seat_code, title_en, title_hi, authority_level, user_id, acting_user_id, current_officer_mobile, cug_number')
+      .range(0, 999),
+    supabase.from('routing_matrix').select('unit_id').range(0, 999),
+    fetchAllRange<DashboardAppSnippet>((from, to) => {
+      let q = supabase
+        .from('leave_applications')
+        .select(
+          'id, applicant_id, unit_id, leave_type, applied_days, current_recommended_days, start_date, end_date, status, current_stage, current_seat_id, stage_received_at, current_level_assigned_at, return_deadline_at, gd_departure_no, gd_return_no, created_at'
+        );
+      if (!includeAllHistory) {
+        q = q.or(
+          `status.in.(PENDING,APPROVED,DEPARTED,OVERSTAY),start_date.gte.${cutoffYmd}`
+        );
+      }
+      return q.order('created_at', { ascending: false }).range(from, to);
+    }),
+    fetchAllRange<
+      Pick<ApprovalLog, 'id' | 'application_id' | 'actor_seat_id' | 'action' | 'created_at'>
+    >((from, to) => {
+      let lq = supabase
+        .from('approval_logs')
+        .select('id, application_id, actor_seat_id, action, created_at')
+        .in('action', [
+          'APPROVE',
+          'RECOMMEND',
+          'NOT_RECOMMEND',
+          'NOT_RECOMMENDED',
+          'REJECT',
+          'AUTO_ESCALATE',
+        ]);
+      if (!includeAllHistory) {
+        lq = lq.gte('created_at', cutoffIso);
+      }
+      return lq.order('created_at', { ascending: true }).range(from, to);
+    }),
+    supabase
+      .from('system_settings')
+      .select('key, value')
+      .in('key', [
+        SLA_SETTING_KEYS.L1_HOURS,
+        SLA_SETTING_KEYS.L2_HOURS,
+        SLA_SETTING_KEYS.L3_HOURS,
+        SLA_SETTING_KEYS.BREACH_ACTION,
+      ]),
+    fetchAllRange<{ id: string; unit_id: string; duty_type_code: string }>((from, to) =>
       supabase
-        .from('seats')
-        .select('id, seat_code, title_en, title_hi, authority_level, user_id, acting_user_id, current_officer_mobile, cug_number')
-        .range(0, 999),
-      supabase.from('routing_matrix').select('unit_id').range(0, 999),
-      fetchAllRange<DashboardAppSnippet>((from, to) => {
-        let q = supabase
-          .from('leave_applications')
-          .select(
-            'id, applicant_id, unit_id, leave_type, applied_days, current_recommended_days, start_date, end_date, status, current_stage, current_seat_id, stage_received_at, current_level_assigned_at, return_deadline_at, gd_departure_no, gd_return_no, created_at'
-          );
-        if (!includeAllHistory) {
-          q = q.or(
-            `status.in.(PENDING,APPROVED,DEPARTED,OVERSTAY),start_date.gte.${cutoffYmd}`
-          );
-        }
-        return q.order('created_at', { ascending: false }).range(from, to);
-      }),
-      fetchAllRange<
-        Pick<ApprovalLog, 'id' | 'application_id' | 'actor_seat_id' | 'action' | 'created_at'>
-      >((from, to) => {
-        let lq = supabase
-          .from('approval_logs')
-          .select('id, application_id, actor_seat_id, action, created_at')
-          .in('action', [
-            'APPROVE',
-            'RECOMMEND',
-            'NOT_RECOMMEND',
-            'NOT_RECOMMENDED',
-            'REJECT',
-            'AUTO_ESCALATE',
-          ]);
-        if (!includeAllHistory) {
-          lq = lq.gte('created_at', cutoffIso);
-        }
-        return lq.order('created_at', { ascending: true }).range(from, to);
-      }),
-      supabase
-        .from('system_settings')
-        .select('key, value')
-        .in('key', [
-          SLA_SETTING_KEYS.L1_HOURS,
-          SLA_SETTING_KEYS.L2_HOURS,
-          SLA_SETTING_KEYS.L3_HOURS,
-          SLA_SETTING_KEYS.BREACH_ACTION,
-        ]),
-    ]);
+        .from('external_duty_deployments')
+        .select('id, unit_id, duty_type_code')
+        .eq('status', 'ACTIVE')
+        .order('id', { ascending: true })
+        .range(from, to)
+    ),
+  ]);
 
   if (unitsRes.error) throw unitsRes.error;
   if (ranksRes.error) throw ranksRes.error;
@@ -206,6 +224,7 @@ async function fetchExecutiveDashboardData(
     seatsById,
     applications,
     approvalLogs,
+    activeDeployments,
     routedUnitIds: ((routingRes.data ?? []) as Array<{ unit_id: string }>).map(
       (r) => r.unit_id
     ),
@@ -603,17 +622,23 @@ export function AdminDashboardView() {
 
     const countsByUnit: Record<
       string,
-      { onLeave: number; pending: number; overstay: number }
+      { onLeave: number; outDuty: number; pending: number; overstay: number }
     > = {};
     for (const a of apps) {
       let bucket = countsByUnit[a.unit_id];
       if (!bucket) {
-        bucket = { onLeave: 0, pending: 0, overstay: 0 };
+        bucket = { onLeave: 0, outDuty: 0, pending: 0, overstay: 0 };
         countsByUnit[a.unit_id] = bucket;
       }
       if (a.status === 'DEPARTED') bucket.onLeave += 1;
       else if (a.status === 'PENDING') bucket.pending += 1;
       else if (a.status === 'OVERSTAY') bucket.overstay += 1;
+    }
+    for (const dep of data?.activeDeployments ?? []) {
+      if (!countsByUnit[dep.unit_id]) {
+        countsByUnit[dep.unit_id] = { onLeave: 0, outDuty: 0, pending: 0, overstay: 0 };
+      }
+      countsByUnit[dep.unit_id].outDuty += 1;
     }
 
     return units
@@ -638,6 +663,7 @@ export function AdminDashboardView() {
           unit,
           totalPersonnel: personnelCountByUnit[unit.id] ?? 0,
           onLeave: counts?.onLeave ?? 0,
+          outDuty: counts?.outDuty ?? 0,
           pending: counts?.pending ?? 0,
           overstay: counts?.overstay ?? 0,
         };
@@ -982,7 +1008,11 @@ export function AdminDashboardView() {
           >
             {isLoading ? '—' : kpis.overstay}
           </p>
-          <p className="mt-1 text-[11px] text-red-700/80">
+          <p
+            className={`mt-1 text-[11px] ${
+              kpis.overstay > 0 ? 'text-red-700/80' : 'text-slate-500'
+            }`}
+          >
             {language === 'hi'
               ? 'आमद समय-सीमा से अधिक (OVERSTAY)'
               : 'Past 12:00 PM return deadline'}
@@ -1118,7 +1148,64 @@ export function AdminDashboardView() {
               </p>
             </div>
 
-            <div className="overflow-x-auto">
+            {/* Mobile Card View (< 768px) */}
+            <div className="divide-y divide-slate-100 md:hidden print:hidden">
+              {unitRows.map((row) => {
+                const totalOutOnLeave = row.onLeave + row.overstay;
+                const availableStrength = Math.max(
+                  0,
+                  row.totalPersonnel - totalOutOnLeave - row.outDuty
+                );
+                return (
+                  <div key={row.unit.id} className="space-y-1.5 p-4 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold text-slate-900">
+                        {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
+                      </p>
+                      <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                        {row.unit.unit_type}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 pt-1 text-center">
+                      <div className="rounded bg-slate-50 p-1.5">
+                        <p className="text-[10px] text-slate-500">
+                          {language === 'hi' ? 'कुल' : 'Total'}
+                        </p>
+                        <p className="font-bold text-slate-800">{row.totalPersonnel}</p>
+                      </div>
+                      <div className="rounded bg-sky-50 p-1.5">
+                        <p className="text-[10px] text-sky-700">
+                          {language === 'hi' ? 'अवकाश' : 'Leave'}
+                        </p>
+                        <p className="font-bold text-sky-800">{totalOutOnLeave}</p>
+                      </div>
+                      <div className="rounded bg-emerald-50 p-1.5">
+                        <p className="text-[10px] text-emerald-700">
+                          {language === 'hi' ? 'उपलब्ध' : 'Present'}
+                        </p>
+                        <p className="font-bold text-emerald-800">{availableStrength}</p>
+                      </div>
+                    </div>
+                    <div className="flex justify-between text-[11px] text-slate-600">
+                      <span>
+                        {language === 'hi' ? 'बाहरी ड्यूटी:' : 'Out-Duty:'}{' '}
+                        <strong className="text-amber-700">{row.outDuty}</strong>
+                      </span>
+                      <span>
+                        {language === 'hi' ? 'लंबित:' : 'Pending:'}{' '}
+                        <strong>{row.pending}</strong> ·{' '}
+                        {language === 'hi' ? 'ओवरस्टे:' : 'Overstay:'}{' '}
+                        <strong className={row.overstay > 0 ? 'text-red-600' : ''}>
+                          {row.overstay}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block print:block">
               <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
                 <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
@@ -1135,6 +1222,9 @@ export function AdminDashboardView() {
                       {language === 'hi' ? 'अवकाश पर' : 'On Leave'}
                     </th>
                     <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'बाहरी ड्यूटी' : 'Out-Duty'}
+                    </th>
+                    <th className="px-4 py-3.5">
                       {language === 'hi' ? 'उपलब्ध बल' : 'Present Strength'}
                     </th>
                     <th className="px-4 py-3.5">
@@ -1147,7 +1237,11 @@ export function AdminDashboardView() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {unitRows.map((row) => {
-                    const availableStrength = Math.max(0, row.totalPersonnel - row.onLeave);
+                    const totalOutOnLeave = row.onLeave + row.overstay;
+                    const availableStrength = Math.max(
+                      0,
+                      row.totalPersonnel - totalOutOnLeave - row.outDuty
+                    );
                     return (
                       <tr key={row.unit.id} className="hover:bg-slate-50/70">
                         <td className="px-4 py-3 font-medium text-slate-900">
@@ -1162,7 +1256,10 @@ export function AdminDashboardView() {
                           {row.totalPersonnel}
                         </td>
                         <td className="px-4 py-3 text-xs font-semibold text-sky-700">
-                          {row.onLeave}
+                          {totalOutOnLeave}
+                        </td>
+                        <td className="px-4 py-3 text-xs font-semibold text-amber-700">
+                          {row.outDuty}
                         </td>
                         <td className="px-4 py-3 text-xs font-semibold text-emerald-700">
                           {availableStrength}
@@ -1517,13 +1614,17 @@ export function AdminDashboardView() {
             ? 'अवकाश रिपोर्ट निर्यात (CSV / Excel)'
             : 'Export Official Leave Report (CSV)'
         }
-        subtitle="UTF-8 with BOM encoding for clean Hindi & English display in Microsoft Excel"
+        subtitle={
+          language === 'hi'
+            ? 'Microsoft Excel में हिंदी व अंग्रेज़ी सही दिखने हेतु UTF-8 (BOM) फ़ॉर्मेट'
+            : 'UTF-8 with BOM encoding for clean Hindi & English display in Microsoft Excel'
+        }
       >
         <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                From Date (Start Date)
+                {language === 'hi' ? 'प्रारंभ तिथि से (From Date)' : 'From Date (Start Date)'}
               </label>
               <input
                 type="date"
@@ -1535,7 +1636,7 @@ export function AdminDashboardView() {
 
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                To Date (Start Date)
+                {language === 'hi' ? 'अंतिम तिथि तक (To Date)' : 'To Date (Start Date)'}
               </label>
               <input
                 type="date"
@@ -1548,17 +1649,19 @@ export function AdminDashboardView() {
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              Unit / Thana
+              {language === 'hi' ? 'इकाई / थाना' : 'Unit / Thana'}
             </label>
             <select
               value={exportUnitId}
               onChange={(e) => setExportUnitId(e.target.value)}
               className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
             >
-              <option value="ALL">All Units</option>
+              <option value="ALL">
+                {language === 'hi' ? 'सभी इकाइयाँ (All Units)' : 'All Units'}
+              </option>
               {(data?.units ?? []).map((u) => (
                 <option key={u.id} value={u.id}>
-                  {u.name_en} ({u.unit_type})
+                  {language === 'hi' ? u.name_hi : u.name_en} ({u.unit_type})
                 </option>
               ))}
             </select>
@@ -1567,7 +1670,7 @@ export function AdminDashboardView() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Leave Type
+                {language === 'hi' ? 'अवकाश प्रकार' : 'Leave Type'}
               </label>
               <select
                 value={exportLeaveType}
@@ -1576,7 +1679,9 @@ export function AdminDashboardView() {
                 }
                 className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               >
-                <option value="ALL">All Leave Types</option>
+                <option value="ALL">
+                  {language === 'hi' ? 'सभी प्रकार' : 'All Leave Types'}
+                </option>
                 <option value="CL">CL</option>
                 <option value="EL">EL</option>
                 <option value="CCL">CCL</option>
@@ -1586,7 +1691,7 @@ export function AdminDashboardView() {
 
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Status
+                {language === 'hi' ? 'स्थिति' : 'Status'}
               </label>
               <select
                 value={exportStatus}
@@ -1595,7 +1700,9 @@ export function AdminDashboardView() {
                 }
                 className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               >
-                <option value="ALL">All Statuses</option>
+                <option value="ALL">
+                  {language === 'hi' ? 'सभी स्थितियाँ' : 'All Statuses'}
+                </option>
                 <option value="PENDING">PENDING</option>
                 <option value="APPROVED">APPROVED</option>
                 <option value="REJECTED">REJECTED</option>
@@ -1611,7 +1718,7 @@ export function AdminDashboardView() {
           <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
             <span className="inline-flex items-center gap-2 font-medium text-slate-700">
               <FileSpreadsheet className="h-4 w-4 text-[#0F2744]" />
-              Matching Records
+              {language === 'hi' ? 'कुल प्रविष्टियाँ' : 'Matching Records'}
             </span>
             <span className="font-bold text-slate-900">
               {filteredExportApps.length}
@@ -1624,7 +1731,7 @@ export function AdminDashboardView() {
               onClick={() => setIsExportOpen(false)}
               className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
-              Cancel
+              {language === 'hi' ? 'रद्द करें' : 'Cancel'}
             </button>
             <button
               type="button"
@@ -1632,7 +1739,11 @@ export function AdminDashboardView() {
               className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C]"
             >
               <Download className="h-4 w-4" />
-              <span>Download CSV ({filteredExportApps.length})</span>
+              <span>
+                {language === 'hi'
+                  ? `CSV डाउनलोड करें (${filteredExportApps.length})`
+                  : `Download CSV (${filteredExportApps.length})`}
+              </span>
             </button>
           </div>
         </div>

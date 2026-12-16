@@ -44,7 +44,7 @@ type UnitRowSnippet = Pick<
 type RankSnippet = Pick<Rank, 'id' | 'code' | 'name_en' | 'name_hi'>;
 type ProfileSnippet = Pick<
   Profile,
-  'id' | 'full_name' | 'rank_id' | 'unit_id' | 'role' | 'is_active'
+  'id' | 'full_name' | 'rank_id' | 'unit_id' | 'role' | 'is_active' | 'duty_post_code'
 >;
 type SeatSnippet = Pick<
   Seat,
@@ -97,6 +97,7 @@ interface UnitBoardRow {
   shoName: string | null;
   shoRankCode: string | null;
   actingShoName: string | null;
+  ssiName: string | null;
   shoStatus: ShoDutyStatus;
   shoLeave: LeaveSnippet | null;
   constCount: number;
@@ -209,7 +210,7 @@ async function fetchTvBoardSnapshot(): Promise<TvBoardSnapshot> {
       fetchAllRange<ProfileSnippet>((from, to) =>
         supabase
           .from('profiles')
-          .select('id, full_name, rank_id, unit_id, role, is_active')
+          .select('id, full_name, rank_id, unit_id, role, is_active, duty_post_code')
           .eq('is_active', true)
           .order('id', { ascending: true })
           .range(from, to)
@@ -446,6 +447,15 @@ export function LiveTvBoardView() {
         },
         queueRealtimeSync
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'profiles',
+        },
+        queueRealtimeSync
+      )
       .subscribe((status) => {
         if (isMounted) {
           setRealtimeLive(status === 'SUBSCRIBED');
@@ -485,7 +495,7 @@ export function LiveTvBoardView() {
   useEffect(() => {
     function onFsChange() {
       if (!document.fullscreenElement && tvFullscreenRef.current) {
-        // Keep high-contrast view or exit cleanly only on button/ESC
+        setIsTvFullscreen(false);
       }
     }
     function onKeyDown(e: KeyboardEvent) {
@@ -535,7 +545,8 @@ export function LiveTvBoardView() {
         u.id,
         u.unit_type,
         snapshot.l2SeatIdByUnitId,
-        snapshot.seatsById
+        snapshot.seatsById,
+        snapshot.profilesById
       );
       if (!seen.has(c.circleKey)) seen.set(c.circleKey, c);
     }
@@ -571,7 +582,8 @@ export function LiveTvBoardView() {
           u.id,
           u.unit_type,
           snapshot.l2SeatIdByUnitId,
-          snapshot.seatsById
+          snapshot.seatsById,
+          snapshot.profilesById
         );
         if (c.circleKey !== circleFilter) return false;
       }
@@ -583,7 +595,8 @@ export function LiveTvBoardView() {
         unit.id,
         unit.unit_type,
         snapshot.l2SeatIdByUnitId,
-        snapshot.seatsById
+        snapshot.seatsById,
+        snapshot.profilesById
       );
       const unitStaff = staffByUnit[unit.id] ?? [];
       const rankStrength = { CONST: 0, HC: 0, SI: 0, INSP: 0 };
@@ -611,6 +624,12 @@ export function LiveTvBoardView() {
           ? snapshot.ranksById[shoProfile.rank_id]?.code ?? null
           : null;
       const actingShoName = actingProfile?.full_name ?? null;
+      const ssiMember = unitStaff.find((m) => {
+        if (m.duty_post_code !== 'SSI' || m.id === shoUserId) return false;
+        const lv = leaveByApplicant[m.id];
+        return !(lv && (lv.status === 'DEPARTED' || lv.status === 'OVERSTAY'));
+      });
+      const ssiName = ssiMember?.full_name ?? null;
       const shoLeave = shoUserId ? leaveByApplicant[shoUserId] ?? null : null;
 
       let shoStatus: ShoDutyStatus = 'ON_DUTY';
@@ -693,6 +712,7 @@ export function LiveTvBoardView() {
         shoName,
         shoRankCode,
         actingShoName,
+        ssiName,
         shoStatus,
         shoLeave,
         constCount,
@@ -736,7 +756,7 @@ export function LiveTvBoardView() {
     return map;
   }, [boardRows]);
 
-  const pageSize = unitTab === 'THANA' && !autoCycle ? 100 : 12;
+  const pageSize = autoCycle ? 12 : 500;
   const totalPages = Math.max(1, Math.ceil(boardRows.length / pageSize));
   const safePageIndex = pageIndex % totalPages;
 
@@ -869,7 +889,13 @@ export function LiveTvBoardView() {
                 </span>
               )}{' '}
               {totalPages > 1 && (
-                <span className="ml-2 rounded bg-white/10 px-1.5 py-0.5 font-mono text-[11px]">
+                <span
+                  className={`ml-2 rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold ${
+                    isTvFullscreen
+                      ? 'bg-white/10 text-slate-200'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
                   Page {safePageIndex + 1}/{totalPages}
                 </span>
               )}
@@ -1087,7 +1113,11 @@ export function LiveTvBoardView() {
           <p className="text-[11px] font-semibold uppercase tracking-wider opacity-70">
             {language === 'hi' ? 'निरीक्षक (INSP)' : 'Inspector (INSP)'}
           </p>
-          <p className="mt-1 text-2xl font-extrabold text-indigo-400 sm:text-3xl">
+          <p
+            className={`mt-1 text-2xl font-extrabold sm:text-3xl ${
+              isTvFullscreen ? 'text-indigo-400' : 'text-indigo-700'
+            }`}
+          >
             {isLoading ? '—' : summary.inspOut}
           </p>
           <p className="mt-0.5 text-[11px] opacity-65">
@@ -1099,7 +1129,11 @@ export function LiveTvBoardView() {
           <p className="text-[11px] font-semibold uppercase tracking-wider opacity-70">
             {language === 'hi' ? 'उप-निरीक्षक (SI)' : 'Sub-Inspector (SI)'}
           </p>
-          <p className="mt-1 text-2xl font-extrabold text-sky-400 sm:text-3xl">
+          <p
+            className={`mt-1 text-2xl font-extrabold sm:text-3xl ${
+              isTvFullscreen ? 'text-sky-400' : 'text-sky-700'
+            }`}
+          >
             {isLoading ? '—' : summary.siOut}
           </p>
           <p className="mt-0.5 text-[11px] opacity-65">
@@ -1111,7 +1145,11 @@ export function LiveTvBoardView() {
           <p className="text-[11px] font-semibold uppercase tracking-wider opacity-70">
             {language === 'hi' ? 'मुख्य आरक्षी (HC)' : 'Head Constable (HC)'}
           </p>
-          <p className="mt-1 text-2xl font-extrabold text-amber-400 sm:text-3xl">
+          <p
+            className={`mt-1 text-2xl font-extrabold sm:text-3xl ${
+              isTvFullscreen ? 'text-amber-400' : 'text-amber-700'
+            }`}
+          >
             {isLoading ? '—' : summary.hcOut}
           </p>
           <p className="mt-0.5 text-[11px] opacity-65">
@@ -1123,7 +1161,11 @@ export function LiveTvBoardView() {
           <p className="text-[11px] font-semibold uppercase tracking-wider opacity-70">
             {language === 'hi' ? 'आरक्षी (CONST)' : 'Constable (CONST)'}
           </p>
-          <p className="mt-1 text-2xl font-extrabold text-emerald-400 sm:text-3xl">
+          <p
+            className={`mt-1 text-2xl font-extrabold sm:text-3xl ${
+              isTvFullscreen ? 'text-emerald-400' : 'text-emerald-700'
+            }`}
+          >
             {isLoading ? '—' : summary.constOut}
           </p>
           <p className="mt-0.5 text-[11px] opacity-65">
@@ -1161,6 +1203,14 @@ export function LiveTvBoardView() {
       {/* Main Board */}
       {isLoading ? (
         <TableSkeleton rows={10} columns={8} />
+      ) : visibleRows.length === 0 ? (
+        <div
+          className={`rounded-2xl border border-dashed p-10 text-center text-xs ${cardSurface}`}
+        >
+          {language === 'hi'
+            ? 'चयनित सर्किल/फ़िल्टर में कोई इकाई नहीं मिली।'
+            : 'No units match the selected filter.'}
+        </div>
       ) : (
         <>
           {/* Mobile Cards (< 768px) */}
@@ -1272,7 +1322,11 @@ export function LiveTvBoardView() {
                         <p className="mt-0.5 text-[11px] opacity-85">
                           {formatDisplayDate(row.shoLeave.start_date, language)} –{' '}
                           {formatDisplayDate(row.shoLeave.end_date, language)}
-                          {row.actingShoName ? ` · प्रभार: ${row.actingShoName}` : ''}
+                          {row.actingShoName
+                            ? ` · प्रभार: ${row.actingShoName}`
+                            : row.ssiName
+                              ? ` · कार्यवाहक SSI: ${row.ssiName}`
+                              : ''}
                         </p>
                       )}
                   </div>
@@ -1463,7 +1517,13 @@ export function LiveTvBoardView() {
                                 <span>{language === 'hi' ? 'प्रभारी ओवरस्टे' : 'SHO OVERSTAY'}</span>
                               </span>
                             ) : row.shoStatus === 'ON_LEAVE' ? (
-                              <span className="inline-flex items-center rounded-md border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[11px] font-bold text-rose-500">
+                              <span
+                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                                  isTvFullscreen
+                                    ? 'border-rose-400/60 bg-rose-600/35 text-rose-100'
+                                    : 'border-rose-300 bg-rose-100 text-rose-800'
+                                }`}
+                              >
                                 {language === 'hi' ? 'अवकाश पर' : 'ON LEAVE'}
                               </span>
                             ) : row.shoStatus === 'VACANT' ? (
@@ -1507,7 +1567,9 @@ export function LiveTvBoardView() {
                               {formatDisplayDate(row.shoLeave.end_date, language)}
                               {row.actingShoName
                                 ? ` · ${language === 'hi' ? 'कार्यवाहक:' : 'Acting:'} ${row.actingShoName}`
-                                : ''}
+                                : row.ssiName
+                                  ? ` · ${language === 'hi' ? 'कार्यवाहक SSI:' : 'Acting SSI:'} ${row.ssiName}`
+                                  : ''}
                             </p>
                           )}
                           {row.shoStatus === 'APPROVED_READY' && row.shoLeave && (
@@ -1630,7 +1692,13 @@ export function LiveTvBoardView() {
                     <td className="px-3.5 py-2.5">
                       <span
                         className={
-                          summary.shoOutCount > 0 ? 'text-rose-400' : 'text-emerald-500'
+                          summary.shoOutCount > 0
+                            ? isTvFullscreen
+                              ? 'text-rose-300'
+                              : 'text-rose-700'
+                            : isTvFullscreen
+                              ? 'text-emerald-400'
+                              : 'text-emerald-700'
                         }
                       >
                         {language === 'hi'
@@ -1638,16 +1706,32 @@ export function LiveTvBoardView() {
                           : `${summary.shoOutCount} SHO(s) on leave`}
                       </span>
                     </td>
-                    <td className="px-3 py-2.5 text-center font-mono text-indigo-400">
+                    <td
+                      className={`px-3 py-2.5 text-center font-mono ${
+                        isTvFullscreen ? 'text-indigo-300' : 'text-indigo-700'
+                      }`}
+                    >
                       {summary.inspOut}
                     </td>
-                    <td className="px-3 py-2.5 text-center font-mono text-sky-400">
+                    <td
+                      className={`px-3 py-2.5 text-center font-mono ${
+                        isTvFullscreen ? 'text-sky-300' : 'text-sky-700'
+                      }`}
+                    >
                       {summary.siOut}
                     </td>
-                    <td className="px-3 py-2.5 text-center font-mono text-amber-400">
+                    <td
+                      className={`px-3 py-2.5 text-center font-mono ${
+                        isTvFullscreen ? 'text-amber-300' : 'text-amber-700'
+                      }`}
+                    >
                       {summary.hcOut}
                     </td>
-                    <td className="px-3 py-2.5 text-center font-mono text-emerald-400">
+                    <td
+                      className={`px-3 py-2.5 text-center font-mono ${
+                        isTvFullscreen ? 'text-emerald-300' : 'text-emerald-700'
+                      }`}
+                    >
                       {summary.constOut}
                     </td>
                     {hasOtherColumn && (

@@ -8,8 +8,6 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
-import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
@@ -50,82 +48,33 @@ function escapeCsvCell(value: string | number | null | undefined): string {
 }
 
 async function fetchHobRegisterData(): Promise<HobRegisterData> {
-  const supabase = createClient();
-
-  const [applications, unitsRes, ranksRes, seatsRes] = await Promise.all([
-    fetchAllRange<LeaveApplication>((from, to) =>
-      supabase
-        .from('leave_applications')
-        .select('*')
-        .eq('leave_type', 'EL')
-        .in('status', ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'])
-        .order('start_date', { ascending: false })
-        .range(from, to)
-    ),
-    supabase
-      .from('units')
-      .select('*')
-      .eq('is_active', true)
-      .order('name_en', { ascending: true })
-      .range(0, 999),
-    supabase.from('ranks').select('id, name_en, name_hi, code'),
-    supabase.from('seats').select('id, seat_code, title_en, title_hi').range(0, 999),
-  ]);
-
-  if (unitsRes.error) throw unitsRes.error;
-  if (ranksRes.error) throw ranksRes.error;
-  if (seatsRes.error) throw seatsRes.error;
-  const ranksById: Record<string, RankSnippet> = {};
-  for (const r of (ranksRes.data ?? []) as RankSnippet[]) {
-    ranksById[r.id] = r;
+  const res = await fetch('/api/admin/hob-register', { cache: 'no-store' });
+  const json = (await res.json()) as {
+    applications?: LeaveApplication[];
+    units?: Unit[];
+    ranks?: RankSnippet[];
+    seats?: SeatSnippet[];
+    profilesById?: Record<string, ProfileSnippet>;
+    approveLogsByApp?: Record<string, ApprovalLog>;
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(json.error || 'Failed to load HOB register.');
   }
+
+  const ranksById: Record<string, RankSnippet> = {};
+  for (const r of json.ranks ?? []) ranksById[r.id] = r;
 
   const seatsById: Record<string, SeatSnippet> = {};
-  for (const s of (seatsRes.data ?? []) as SeatSnippet[]) {
-    seatsById[s.id] = s;
-  }
-
-  const profilesById: Record<string, ProfileSnippet> = {};
-  const approveLogsByApp: Record<string, ApprovalLog> = {};
-
-  if (applications.length > 0) {
-    const applicantIds = Array.from(new Set(applications.map((a) => a.applicant_id)));
-    const appIds = applications.map((a) => a.id);
-
-    for (let i = 0; i < applicantIds.length; i += 150) {
-      const { data: profData, error: profErr } = await supabase
-        .from('profiles')
-        .select('id, pno_number, full_name, rank_id, unit_id, mobile')
-        .in('id', applicantIds.slice(i, i + 150));
-      if (profErr) throw profErr;
-      for (const p of (profData ?? []) as ProfileSnippet[]) {
-        profilesById[p.id] = p;
-      }
-    }
-
-    for (let i = 0; i < appIds.length; i += 150) {
-      const { data: logData, error: logErr } = await supabase
-        .from('approval_logs')
-        .select('*')
-        .in('application_id', appIds.slice(i, i + 150))
-        .eq('action', 'APPROVE')
-        .order('created_at', { ascending: false });
-      if (logErr) throw logErr;
-      for (const log of (logData ?? []) as ApprovalLog[]) {
-        if (!approveLogsByApp[log.application_id]) {
-          approveLogsByApp[log.application_id] = log;
-        }
-      }
-    }
-  }
+  for (const s of json.seats ?? []) seatsById[s.id] = s;
 
   return {
-    applications,
-    units: (unitsRes.data ?? []) as Unit[],
-    profilesById,
+    applications: json.applications ?? [],
+    units: json.units ?? [],
+    profilesById: json.profilesById ?? {},
     ranksById,
     seatsById,
-    approveLogsByApp,
+    approveLogsByApp: json.approveLogsByApp ?? {},
   };
 }
 

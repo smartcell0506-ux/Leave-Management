@@ -33,7 +33,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-2.5 backdrop-blur-[1px] sm:p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-2.5 backdrop-blur-[1px] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"

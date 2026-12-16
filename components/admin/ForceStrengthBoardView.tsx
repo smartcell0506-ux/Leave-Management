@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ChevronRight,
   Download,
   Maximize2,
   Minimize2,
@@ -21,8 +22,14 @@ import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
+import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
-import { downloadCsv, formatDisplayDate, getTodayIstYmd } from '@/lib/leave-schedule';
+import {
+  downloadCsv,
+  formatDisplayDate,
+  formatTimestampIst,
+  getTodayIstYmd,
+} from '@/lib/leave-schedule';
 import { getDutyToneLight, getDutyToneTvDark } from '@/lib/duty-badges';
 import {
   resolveUnitCircleInfo,
@@ -50,7 +57,15 @@ type UnitRowSnippet = Pick<
 type RankSnippet = Pick<Rank, 'id' | 'code' | 'name_en' | 'name_hi'>;
 type ProfileSnippet = Pick<
   Profile,
-  'id' | 'full_name' | 'rank_id' | 'unit_id' | 'role' | 'is_active' | 'duty_post_code'
+  | 'id'
+  | 'full_name'
+  | 'pno_number'
+  | 'rank_id'
+  | 'unit_id'
+  | 'role'
+  | 'is_active'
+  | 'duty_post_code'
+  | 'duty_post_note'
 >;
 type SeatSnippet = Pick<
   Seat,
@@ -121,6 +136,7 @@ interface UnitBoardRow {
   pctOut: number;
   rjbCount: number;
   yellowCount: number;
+  dedicatedCounts: Record<string, number>;
   otherExternalCount: number;
   externalOutTotal: number;
   externalBreakdown: Array<{ code: string; shortLabel: string; tone: string; count: number }>;
@@ -243,7 +259,9 @@ async function fetchTvBoardSnapshot(): Promise<TvBoardSnapshot> {
     fetchAllRange<ProfileSnippet>((from, to) =>
       supabase
         .from('profiles')
-        .select('id, full_name, rank_id, unit_id, role, is_active, duty_post_code')
+        .select(
+          'id, full_name, pno_number, rank_id, unit_id, role, is_active, duty_post_code, duty_post_note'
+        )
         .eq('is_active', true)
         .order('id', { ascending: true })
         .range(from, to)
@@ -346,6 +364,7 @@ export function ForceStrengthBoardView() {
   const [realtimeLive, setRealtimeLive] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [changedUnitIds, setChangedUnitIds] = useState<Record<string, boolean>>({});
+  const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
 
   const inFlightRef = useRef(false);
   const pendingRef = useRef(false);
@@ -354,10 +373,16 @@ export function ForceStrengthBoardView() {
   const prevRowSignatureRef = useRef<Record<string, string>>({});
   const lastYmdRef = useRef<string>(getTodayIstYmd());
   const tvFullscreenRef = useRef(false);
+  const selectedUnitIdRef = useRef<string | null>(null);
+  const wasNativeFsRef = useRef(false);
 
   useEffect(() => {
     tvFullscreenRef.current = isTvFullscreen;
   }, [isTvFullscreen]);
+
+  useEffect(() => {
+    selectedUnitIdRef.current = selectedUnitId;
+  }, [selectedUnitId]);
 
   const countModeRef = useRef(countMode);
   useEffect(() => {
@@ -554,12 +579,20 @@ export function ForceStrengthBoardView() {
   // Sync browser Fullscreen state on Esc
   useEffect(() => {
     function onFsChange() {
-      if (!document.fullscreenElement && tvFullscreenRef.current) {
-        // Keep high-contrast view or exit cleanly only on button/ESC
+      if (document.fullscreenElement) {
+        wasNativeFsRef.current = true;
+      } else if (wasNativeFsRef.current && tvFullscreenRef.current) {
+        wasNativeFsRef.current = false;
+        setIsTvFullscreen(false);
       }
     }
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && tvFullscreenRef.current) {
+      if (
+        e.key === 'Escape' &&
+        tvFullscreenRef.current &&
+        !selectedUnitIdRef.current
+      ) {
+        wasNativeFsRef.current = false;
         setIsTvFullscreen(false);
       }
     }
@@ -577,11 +610,14 @@ export function ForceStrengthBoardView() {
       try {
         if (document.documentElement.requestFullscreen) {
           await document.documentElement.requestFullscreen();
+          wasNativeFsRef.current = Boolean(document.fullscreenElement);
         }
       } catch {
         // Fallback overlay fullscreen works even when browser blocks requestFullscreen
+        wasNativeFsRef.current = false;
       }
     } else {
+      wasNativeFsRef.current = false;
       setIsTvFullscreen(false);
       try {
         if (document.fullscreenElement && document.exitFullscreen) {
@@ -605,7 +641,8 @@ export function ForceStrengthBoardView() {
         u.id,
         u.unit_type,
         snapshot.l2SeatIdByUnitId,
-        snapshot.seatsById
+        snapshot.seatsById,
+        snapshot.profilesById
       );
       if (!seen.has(c.circleKey)) seen.set(c.circleKey, c);
     }
@@ -614,6 +651,11 @@ export function ForceStrengthBoardView() {
       return a.titleEn.localeCompare(b.titleEn);
     });
   }, [snapshot, unitTab]);
+
+  const dedicatedDutyTypes = useMemo(() => {
+    if (!snapshot) return [] as ExternalDutyType[];
+    return snapshot.externalDutyTypes.filter((dt) => dt.show_dedicated_tv_col);
+  }, [snapshot]);
 
   const boardRows: UnitBoardRow[] = useMemo(() => {
     if (!snapshot) return [];
@@ -645,6 +687,7 @@ export function ForceStrengthBoardView() {
     for (const dt of snapshot.externalDutyTypes) {
       dutyTypesByCode[dt.code] = dt;
     }
+    const dedicatedCodes = new Set(dedicatedDutyTypes.map((dt) => dt.code));
 
     const stationDeskDefs = snapshot.dutyPosts.filter(
       (dp) => dp.is_station_desk && dp.code !== 'THANA_PRABHARI'
@@ -658,7 +701,8 @@ export function ForceStrengthBoardView() {
         u.id,
         u.unit_type,
         snapshot.l2SeatIdByUnitId,
-        snapshot.seatsById
+        snapshot.seatsById,
+        snapshot.profilesById
       );
       if (circleFilter !== 'ALL' && c.circleKey !== circleFilter) return false;
       if (!q) return true;
@@ -674,7 +718,8 @@ export function ForceStrengthBoardView() {
         unit.id,
         unit.unit_type,
         snapshot.l2SeatIdByUnitId,
-        snapshot.seatsById
+        snapshot.seatsById,
+        snapshot.profilesById
       );
       const unitStaff = staffByUnit[unit.id] ?? [];
       const rankStrength = { CONST: 0, HC: 0, SI: 0, INSP: 0 };
@@ -701,9 +746,15 @@ export function ForceStrengthBoardView() {
         shoProfile?.rank_id
           ? snapshot.ranksById[shoProfile.rank_id]?.code ?? null
           : null;
-      const ssiMember = unitStaff.find(
-        (m) => m.duty_post_code === 'SSI' && m.id !== shoUserId
-      );
+      const ssiMember = unitStaff.find((m) => {
+        if (m.duty_post_code !== 'SSI' || m.id === shoUserId) return false;
+        const ssiLv = leaveByApplicant[m.id];
+        if (ssiLv?.status === 'DEPARTED' || ssiLv?.status === 'OVERSTAY') {
+          return false;
+        }
+        if (activeDepByPerson[m.id]) return false;
+        return true;
+      });
       const ssiName = ssiMember?.full_name ?? null;
       const actingShoName = actingProfile?.full_name ?? null;
       const shoLeave = shoUserId ? leaveByApplicant[shoUserId] ?? null : null;
@@ -785,25 +836,30 @@ export function ForceStrengthBoardView() {
       const unitDeps = (activeDepsByUnit[unit.id] ?? []).filter(
         (d) => !unitLeaveOutIds.has(d.personnel_id)
       );
-      const rjbCount = unitDeps.filter((d) => d.duty_type_code === 'RJB_DUTY').length;
-      const yellowCount = unitDeps.filter(
-        (d) => d.duty_type_code === 'YELLOW_ZONE'
-      ).length;
-      const externalOutTotal = unitDeps.length;
-      const otherExternalCount = Math.max(0, externalOutTotal - rjbCount - yellowCount);
-
       const depCountByType: Record<string, number> = {};
       for (const d of unitDeps) {
         depCountByType[d.duty_type_code] = (depCountByType[d.duty_type_code] ?? 0) + 1;
       }
+      const rjbCount = depCountByType['RJB_DUTY'] ?? 0;
+      const yellowCount = depCountByType['YELLOW_ZONE'] ?? 0;
+      const externalOutTotal = unitDeps.length;
+      const dedicatedCounts: Record<string, number> = {};
+      for (const dt of dedicatedDutyTypes) {
+        dedicatedCounts[dt.code] = depCountByType[dt.code] ?? 0;
+      }
+
       const externalBreakdown = Object.entries(depCountByType)
-        .filter(([code]) => code !== 'RJB_DUTY' && code !== 'YELLOW_ZONE')
+        .filter(([code]) => !dedicatedCodes.has(code))
         .map(([code, count]) => ({
           code,
           shortLabel: dutyTypesByCode[code]?.short_label ?? code,
           tone: dutyTypesByCode[code]?.badge_tone ?? 'indigo',
           count,
         }));
+      const otherExternalCount = externalBreakdown.reduce(
+        (acc, item) => acc + item.count,
+        0
+      );
 
       // Count stationary station desk posts among physically present staff
       const deskCountByCode: Record<string, number> = {};
@@ -861,6 +917,7 @@ export function ForceStrengthBoardView() {
         pctOut,
         rjbCount,
         yellowCount,
+        dedicatedCounts,
         otherExternalCount,
         externalOutTotal,
         externalBreakdown,
@@ -882,7 +939,15 @@ export function ForceStrengthBoardView() {
     });
 
     return mapped;
-  }, [snapshot, unitTab, circleFilter, searchQuery, countMode, todayYmd]);
+  }, [
+    snapshot,
+    unitTab,
+    circleFilter,
+    searchQuery,
+    countMode,
+    todayYmd,
+    dedicatedDutyTypes,
+  ]);
 
   const circleTotalsByKey = useMemo(() => {
     const map: Record<
@@ -954,6 +1019,7 @@ export function ForceStrengthBoardView() {
     let stationDeskTotal = 0;
     let actualPresentTotal = 0;
     const shoOutThanaNames: string[] = [];
+    const dedicatedTotals: Record<string, number> = {};
 
     for (const r of boardRows) {
       totalStrength += r.totalStrength;
@@ -967,6 +1033,10 @@ export function ForceStrengthBoardView() {
       approvedReadyTotal += r.approvedReadyCount;
       rjbTotal += r.rjbCount;
       yellowTotal += r.yellowCount;
+      for (const dt of dedicatedDutyTypes) {
+        dedicatedTotals[dt.code] =
+          (dedicatedTotals[dt.code] ?? 0) + (r.dedicatedCounts[dt.code] ?? 0);
+      }
       otherExternalTotal += r.otherExternalCount;
       externalOutTotal += r.externalOutTotal;
       stationDeskTotal += r.stationDeskPresent;
@@ -994,6 +1064,7 @@ export function ForceStrengthBoardView() {
       approvedReadyTotal,
       rjbTotal,
       yellowTotal,
+      dedicatedTotals,
       otherExternalTotal,
       externalOutTotal,
       stationDeskTotal,
@@ -1001,7 +1072,127 @@ export function ForceStrengthBoardView() {
       actualPresentPct,
       shoOutThanaNames,
     };
-  }, [boardRows, language]);
+  }, [boardRows, language, dedicatedDutyTypes]);
+
+  const selectedUnitDetails = useMemo(() => {
+    if (!snapshot || !selectedUnitId) return null;
+    const row = boardRows.find((r) => r.unit.id === selectedUnitId);
+    if (!row) return null;
+
+    const unitStaff = snapshot.allProfiles.filter((p) => p.unit_id === row.unit.id);
+    const l1SeatId = snapshot.l1SeatIdByUnitId[row.unit.id];
+    const shoUserId = l1SeatId ? snapshot.seatsById[l1SeatId]?.user_id ?? null : null;
+
+    const leaveByApplicant: Record<string, LeaveSnippet> = {};
+    for (const lv of snapshot.leaves) {
+      if (lv.unit_id === row.unit.id) {
+        leaveByApplicant[lv.applicant_id] = lv;
+      }
+    }
+
+    const countedLeaveIds = new Set<string>();
+    const leaveMembers: Array<{
+      leave: LeaveSnippet;
+      person: ProfileSnippet | undefined;
+      rankCode: string;
+      isSho: boolean;
+      isCounted: boolean;
+    }> = [];
+
+    for (const lv of snapshot.leaves) {
+      if (lv.unit_id !== row.unit.id) continue;
+      const isCounted =
+        lv.status === 'DEPARTED' ||
+        lv.status === 'OVERSTAY' ||
+        (countMode === 'OUT_AND_APPROVED' &&
+          lv.status === 'APPROVED' &&
+          lv.start_date <= todayYmd);
+      if (isCounted) {
+        countedLeaveIds.add(lv.applicant_id);
+      }
+      const person = snapshot.profilesById[lv.applicant_id];
+      const rankCode = person?.rank_id
+        ? snapshot.ranksById[person.rank_id]?.code ?? '—'
+        : '—';
+      leaveMembers.push({
+        leave: lv,
+        person,
+        rankCode,
+        isSho: Boolean(shoUserId && lv.applicant_id === shoUserId),
+        isCounted,
+      });
+    }
+
+    leaveMembers.sort((a, b) => {
+      if (a.leave.status === 'OVERSTAY' && b.leave.status !== 'OVERSTAY') return -1;
+      if (b.leave.status === 'OVERSTAY' && a.leave.status !== 'OVERSTAY') return 1;
+      if (a.isCounted !== b.isCounted) return a.isCounted ? -1 : 1;
+      return (a.person?.full_name ?? '').localeCompare(b.person?.full_name ?? '');
+    });
+
+    const dutyTypesByCode: Record<string, ExternalDutyType> = {};
+    for (const dt of snapshot.externalDutyTypes) {
+      dutyTypesByCode[dt.code] = dt;
+    }
+
+    const activeDepPersonIds = new Set<string>();
+    const outDutyMembers = snapshot.activeDeployments
+      .filter((d) => d.unit_id === row.unit.id)
+      .map((dep) => {
+        activeDepPersonIds.add(dep.personnel_id);
+        const person = snapshot.profilesById[dep.personnel_id];
+        const rankCode = person?.rank_id
+          ? snapshot.ranksById[person.rank_id]?.code ?? '—'
+          : '—';
+        const dutyType = dutyTypesByCode[dep.duty_type_code] ?? null;
+        return {
+          dep,
+          person,
+          rankCode,
+          dutyType,
+          onLeaveAlso: countedLeaveIds.has(dep.personnel_id),
+        };
+      })
+      .sort((a, b) =>
+        (a.dutyType?.sort_order ?? 99) - (b.dutyType?.sort_order ?? 99)
+      );
+
+    const postsByCode: Record<string, DutyPost> = {};
+    for (const dp of snapshot.dutyPosts) {
+      postsByCode[dp.code] = dp;
+    }
+
+    const stationDeskMembers = unitStaff
+      .filter(
+        (m) =>
+          Boolean(m.duty_post_code) &&
+          !countedLeaveIds.has(m.id) &&
+          !activeDepPersonIds.has(m.id)
+      )
+      .map((person) => {
+        const rankCode = person.rank_id
+          ? snapshot.ranksById[person.rank_id]?.code ?? '—'
+          : '—';
+        const post = person.duty_post_code ? postsByCode[person.duty_post_code] : undefined;
+        return {
+          person,
+          rankCode,
+          post,
+        };
+      })
+      .sort(
+        (a, b) =>
+          (a.post?.sort_order ?? 99) - (b.post?.sort_order ?? 99) ||
+          a.person.full_name.localeCompare(b.person.full_name)
+      );
+
+    return {
+      row,
+      outDutyMembers,
+      leaveMembers,
+      stationDeskMembers,
+    };
+  }, [snapshot, selectedUnitId, boardRows, countMode, todayYmd]);
 
   const clock = useMemo(() => formatIstClock(nowMs, language), [nowMs, language]);
   const hasOtherColumn = summary.otherOut > 0;
@@ -1073,7 +1264,13 @@ export function ForceStrengthBoardView() {
                 </span>
               )}{' '}
               {totalPages > 1 && (
-                <span className="ml-2 rounded bg-white/10 px-1.5 py-0.5 font-mono text-[11px]">
+                <span
+                  className={`ml-2 rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold ${
+                    isTvFullscreen
+                      ? 'bg-white/10 text-slate-200'
+                      : 'bg-slate-200/80 text-slate-700'
+                  }`}
+                >
                   Page {safePageIndex + 1}/{totalPages}
                 </span>
               )}
@@ -1179,8 +1376,7 @@ export function ForceStrengthBoardView() {
                 'Total Strength',
                 'SHO / Acting',
                 'On Leave',
-                'RJB Duty',
-                'Yellow Zone',
+                ...dedicatedDutyTypes.map((dt) => dt.short_label),
                 'Other Out-Duty',
                 'Station Desk Roles',
                 'Actual Present',
@@ -1194,8 +1390,7 @@ export function ForceStrengthBoardView() {
                   ? `${r.shoName ?? '-'} (Acting: ${r.actingShoName})`
                   : r.shoName ?? '-',
                 r.totalWithShoOut,
-                r.rjbCount,
-                r.yellowCount,
+                ...dedicatedDutyTypes.map((dt) => r.dedicatedCounts[dt.code] ?? 0),
                 r.otherExternalCount,
                 r.stationDeskPills.map((p) => `${p.shortLabel}:${p.count}`).join(' '),
                 r.actualPresent,
@@ -1350,7 +1545,11 @@ export function ForceStrengthBoardView() {
           <p className="text-[10px] font-semibold uppercase tracking-wider opacity-70">
             {language === 'hi' ? 'अवकाश पर कुल' : 'On Leave'}
           </p>
-          <p className="mt-1 text-2xl font-extrabold text-sky-400 sm:text-3xl">
+          <p
+            className={`mt-1 text-2xl font-extrabold sm:text-3xl ${
+              isTvFullscreen ? 'text-sky-400' : 'text-sky-700'
+            }`}
+          >
             {isLoading ? '—' : summary.totalOut}
           </p>
           <p className="mt-0.5 truncate text-[10px] opacity-70">
@@ -1398,7 +1597,11 @@ export function ForceStrengthBoardView() {
           <p className="text-[10px] font-semibold uppercase tracking-wider opacity-70">
             {language === 'hi' ? 'अन्य बाहरी ड्यूटी' : 'Other Out-Duty'}
           </p>
-          <p className="mt-1 text-2xl font-extrabold text-indigo-400 sm:text-3xl">
+          <p
+            className={`mt-1 text-2xl font-extrabold sm:text-3xl ${
+              isTvFullscreen ? 'text-indigo-400' : 'text-indigo-700'
+            }`}
+          >
             {isLoading ? '—' : summary.otherExternalTotal}
           </p>
           <p className="mt-0.5 text-[10px] opacity-70">
@@ -1450,7 +1653,13 @@ export function ForceStrengthBoardView() {
           </p>
           <p
             className={`mt-1 text-2xl font-extrabold sm:text-3xl ${
-              summary.overstayTotal > 0 ? 'text-rose-500' : 'text-slate-400'
+              summary.overstayTotal > 0
+                ? isTvFullscreen
+                  ? 'text-rose-400'
+                  : 'text-rose-600'
+                : isTvFullscreen
+                  ? 'text-slate-300'
+                  : 'text-slate-600'
             }`}
           >
             {isLoading
@@ -1490,6 +1699,42 @@ export function ForceStrengthBoardView() {
       {/* Main Board */}
       {isLoading ? (
         <TableSkeleton rows={10} columns={8} />
+      ) : visibleRows.length === 0 ? (
+        <div
+          className={`flex flex-col items-center justify-center gap-3 rounded-2xl border p-8 text-center shadow-2xs ${cardSurface}`}
+        >
+          <Users className="h-9 w-9 opacity-40" />
+          <div>
+            <p className="text-sm font-bold">
+              {language === 'hi'
+                ? 'चयनित फ़िल्टर से कोई इकाई नहीं मिली'
+                : 'No units match the selected filters'}
+            </p>
+            <p className="mt-1 text-xs opacity-70">
+              {language === 'hi'
+                ? 'कृपया खोज शब्द, सर्किल या टैब बदलकर देखें।'
+                : 'Try adjusting your search query, circle filter, or unit scope tab.'}
+            </p>
+          </div>
+          {(searchQuery || circleFilter !== 'ALL' || unitTab !== 'ALL') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setCircleFilter('ALL');
+                setUnitTab('ALL');
+                setPageIndex(0);
+              }}
+              className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                isTvFullscreen
+                  ? 'bg-amber-400 text-[#071121] hover:bg-amber-300'
+                  : 'bg-[#0F2744] text-white hover:bg-[#16365C]'
+              }`}
+            >
+              {language === 'hi' ? 'फ़िल्टर हटाएँ' : 'Clear Filters'}
+            </button>
+          )}
+        </div>
       ) : (
         <>
           {/* Mobile Cards (< 768px) */}
@@ -1531,9 +1776,14 @@ export function ForceStrengthBoardView() {
                     } ${cardSurface}`}
                   >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-bold">
-                        {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedUnitId(row.unit.id)}
+                      className="group text-left"
+                    >
+                      <p className="inline-flex items-center gap-1 text-sm font-bold group-hover:underline">
+                        <span>{language === 'hi' ? row.unit.name_hi : row.unit.name_en}</span>
+                        <ChevronRight className="h-3.5 w-3.5 opacity-60" />
                       </p>
                       <p className="text-[11px] opacity-70">
                         {language === 'hi' ? 'कुल बल:' : 'Strength:'} {row.totalStrength} ·{' '}
@@ -1549,7 +1799,7 @@ export function ForceStrengthBoardView() {
                           {row.totalWithShoOut} ({row.pctOut}%)
                         </span>
                       </p>
-                    </div>
+                    </button>
                     {row.overstayCount > 0 && (
                       <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
                         {row.overstayCount} OVERSTAY
@@ -1636,22 +1886,36 @@ export function ForceStrengthBoardView() {
 
                   {/* Mobile Actual Present + Out-Duty Strip */}
                   <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-slate-500/10 px-2.5 py-2 text-[11px]">
-                    <div className="flex flex-wrap gap-1.5">
-                      <span className="font-semibold text-amber-500">
-                        RJB: {row.rjbCount}
-                      </span>
-                      <span>·</span>
-                      <span className="font-semibold text-orange-500">
-                        Yellow: {row.yellowCount}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {dedicatedDutyTypes.map((dt, dIdx) => (
+                        <React.Fragment key={dt.code}>
+                          {dIdx > 0 && <span>·</span>}
+                          <span
+                            className={`font-semibold ${
+                              isTvFullscreen
+                                ? 'text-amber-300'
+                                : 'text-amber-800'
+                            }`}
+                          >
+                            {dt.short_label}: {row.dedicatedCounts[dt.code] ?? 0}
+                          </span>
+                        </React.Fragment>
+                      ))}
                       {row.otherExternalCount > 0 && (
                         <>
-                          <span>·</span>
-                          <span>Other: {row.otherExternalCount}</span>
+                          {dedicatedDutyTypes.length > 0 && <span>·</span>}
+                          <span>
+                            {language === 'hi' ? 'अन्य:' : 'Other:'}{' '}
+                            {row.otherExternalCount}
+                          </span>
                         </>
                       )}
                     </div>
-                    <span className="font-bold text-emerald-500">
+                    <span
+                      className={`font-bold ${
+                        isTvFullscreen ? 'text-emerald-300' : 'text-emerald-700'
+                      }`}
+                    >
                       {language === 'hi' ? 'उपलब्ध:' : 'Present:'}{' '}
                       {row.actualPresent}/{row.totalStrength} ({row.pctPresent}%)
                     </span>
@@ -1713,8 +1977,16 @@ export function ForceStrengthBoardView() {
                     <th className="px-2 py-2.5 text-center">
                       {language === 'hi' ? 'कुल छुट्टी' : 'Leave Out'}
                     </th>
-                    <th className="px-2 py-2.5 text-center text-amber-500">RJB</th>
-                    <th className="px-2 py-2.5 text-center text-orange-500">Yellow</th>
+                    {dedicatedDutyTypes.map((dt) => (
+                      <th
+                        key={dt.code}
+                        className={`px-2 py-2.5 text-center ${
+                          isTvFullscreen ? 'text-amber-300' : 'text-amber-800'
+                        }`}
+                      >
+                        {dt.short_label}
+                      </th>
+                    ))}
                     <th className="px-2 py-2.5 text-center">
                       {language === 'hi' ? 'अन्य बाहर' : 'Ext. Oth'}
                     </th>
@@ -1774,7 +2046,7 @@ export function ForceStrengthBoardView() {
                             }
                           >
                             <td
-                              colSpan={hasOtherColumn ? 15 : 14}
+                              colSpan={12 + (hasOtherColumn ? 1 : 0) + dedicatedDutyTypes.length}
                               className="px-3.5 py-1.5 text-xs font-extrabold tracking-wide"
                             >
                               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1814,13 +2086,27 @@ export function ForceStrengthBoardView() {
                           {rowNumber}
                         </td>
                         <td className={`px-3.5 ${cellPad}`}>
-                          <p
-                            className={`font-bold ${
-                              isTvFullscreen ? 'text-sm text-white' : 'text-sm text-slate-900'
-                            }`}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedUnitId(row.unit.id)}
+                            className="group text-left"
+                            title={
+                              language === 'hi'
+                                ? 'कार्मिक विवरण देखने के लिए क्लिक करें'
+                                : 'Click to view unit personnel breakdown'
+                            }
                           >
-                            {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
-                          </p>
+                            <p
+                              className={`inline-flex items-center gap-1 font-bold group-hover:underline ${
+                                isTvFullscreen ? 'text-sm text-white' : 'text-sm text-slate-900'
+                              }`}
+                            >
+                              <span>
+                                {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
+                              </span>
+                              <ChevronRight className="h-3.5 w-3.5 opacity-45 transition-transform group-hover:translate-x-0.5 group-hover:opacity-100" />
+                            </p>
+                          </button>
                           {row.approvedReadyCount > 0 && countMode === 'OUT' && (
                             <p
                               className={`text-[10px] ${
@@ -1848,7 +2134,13 @@ export function ForceStrengthBoardView() {
                                 <span>{language === 'hi' ? 'प्रभारी ओवरस्टे' : 'SHO OVERSTAY'}</span>
                               </span>
                             ) : row.shoStatus === 'ON_LEAVE' ? (
-                              <span className="inline-flex items-center rounded-md border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[11px] font-bold text-rose-500">
+                              <span
+                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                                  isTvFullscreen
+                                    ? 'border-rose-400/50 bg-rose-500/20 text-rose-200'
+                                    : 'border-rose-300 bg-rose-50 text-rose-700'
+                                }`}
+                              >
                                 {language === 'hi' ? 'अवकाश पर' : 'ON LEAVE'}
                               </span>
                             ) : row.shoStatus === 'VACANT' ? (
@@ -1986,35 +2278,25 @@ export function ForceStrengthBoardView() {
                           </div>
                         </td>
 
-                        {/* RJB Duty */}
-                        <td className={`px-2 ${cellPad} text-center font-mono`}>
-                          <span
-                            className={`text-base font-extrabold ${
-                              row.rjbCount > 0
-                                ? isTvFullscreen
-                                  ? 'text-amber-300'
-                                  : 'text-amber-700'
-                                : 'opacity-30'
-                            }`}
-                          >
-                            {row.rjbCount}
-                          </span>
-                        </td>
-
-                        {/* Yellow Zone */}
-                        <td className={`px-2 ${cellPad} text-center font-mono`}>
-                          <span
-                            className={`text-base font-extrabold ${
-                              row.yellowCount > 0
-                                ? isTvFullscreen
-                                  ? 'text-orange-300'
-                                  : 'text-orange-700'
-                                : 'opacity-30'
-                            }`}
-                          >
-                            {row.yellowCount}
-                          </span>
-                        </td>
+                        {/* Dedicated External Duty Columns */}
+                        {dedicatedDutyTypes.map((dt) => {
+                          const cnt = row.dedicatedCounts[dt.code] ?? 0;
+                          return (
+                            <td key={dt.code} className={`px-2 ${cellPad} text-center font-mono`}>
+                              <span
+                                className={`text-base font-extrabold ${
+                                  cnt > 0
+                                    ? isTvFullscreen
+                                      ? 'text-amber-300'
+                                      : 'text-amber-800'
+                                    : 'opacity-30'
+                                }`}
+                              >
+                                {cnt}
+                              </span>
+                            </td>
+                          );
+                        })}
 
                         {/* Other External Duties */}
                         <td className={`px-2 ${cellPad} text-center font-mono`}>
@@ -2107,7 +2389,13 @@ export function ForceStrengthBoardView() {
                     <td className="px-3 py-2.5">
                       <span
                         className={
-                          summary.shoOutCount > 0 ? 'text-rose-400' : 'text-emerald-500'
+                          summary.shoOutCount > 0
+                            ? isTvFullscreen
+                              ? 'text-rose-400'
+                              : 'text-rose-700'
+                            : isTvFullscreen
+                              ? 'text-emerald-400'
+                              : 'text-emerald-700'
                         }
                       >
                         {language === 'hi'
@@ -2115,16 +2403,32 @@ export function ForceStrengthBoardView() {
                           : `${summary.shoOutCount} SHO(s) on leave`}
                       </span>
                     </td>
-                    <td className="px-2 py-2.5 text-center font-mono text-indigo-400">
+                    <td
+                      className={`px-2 py-2.5 text-center font-mono ${
+                        isTvFullscreen ? 'text-indigo-300' : 'text-indigo-700'
+                      }`}
+                    >
                       {summary.inspOut}
                     </td>
-                    <td className="px-2 py-2.5 text-center font-mono text-sky-400">
+                    <td
+                      className={`px-2 py-2.5 text-center font-mono ${
+                        isTvFullscreen ? 'text-sky-300' : 'text-sky-700'
+                      }`}
+                    >
                       {summary.siOut}
                     </td>
-                    <td className="px-2 py-2.5 text-center font-mono text-amber-400">
+                    <td
+                      className={`px-2 py-2.5 text-center font-mono ${
+                        isTvFullscreen ? 'text-amber-300' : 'text-amber-800'
+                      }`}
+                    >
                       {summary.hcOut}
                     </td>
-                    <td className="px-2 py-2.5 text-center font-mono text-emerald-400">
+                    <td
+                      className={`px-2 py-2.5 text-center font-mono ${
+                        isTvFullscreen ? 'text-emerald-300' : 'text-emerald-700'
+                      }`}
+                    >
                       {summary.constOut}
                     </td>
                     {hasOtherColumn && (
@@ -2135,13 +2439,21 @@ export function ForceStrengthBoardView() {
                     <td className="px-2 py-2.5 text-center font-mono">
                       {summary.totalOut}
                     </td>
-                    <td className="px-2 py-2.5 text-center font-mono text-amber-400">
-                      {summary.rjbTotal}
-                    </td>
-                    <td className="px-2 py-2.5 text-center font-mono text-orange-400">
-                      {summary.yellowTotal}
-                    </td>
-                    <td className="px-2 py-2.5 text-center font-mono text-indigo-300">
+                    {dedicatedDutyTypes.map((dt) => (
+                      <td
+                        key={dt.code}
+                        className={`px-2 py-2.5 text-center font-mono ${
+                          isTvFullscreen ? 'text-amber-300' : 'text-amber-800'
+                        }`}
+                      >
+                        {summary.dedicatedTotals[dt.code] ?? 0}
+                      </td>
+                    ))}
+                    <td
+                      className={`px-2 py-2.5 text-center font-mono ${
+                        isTvFullscreen ? 'text-indigo-300' : 'text-indigo-700'
+                      }`}
+                    >
                       {summary.otherExternalTotal}
                     </td>
                     <td className="px-2.5 py-2.5 font-mono text-xs">
@@ -2149,7 +2461,11 @@ export function ForceStrengthBoardView() {
                         ? `डेस्क योग: ${summary.stationDeskTotal}`
                         : `Desk Total: ${summary.stationDeskTotal}`}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono text-emerald-400">
+                    <td
+                      className={`px-3 py-2.5 text-right font-mono ${
+                        isTvFullscreen ? 'text-emerald-300' : 'text-emerald-700'
+                      }`}
+                    >
                       {summary.actualPresentTotal} ({summary.actualPresentPct}%)
                     </td>
                   </tr>
@@ -2182,6 +2498,298 @@ export function ForceStrengthBoardView() {
           )}
         </>
       )}
+
+      {/* Unit Personnel Breakdown Modal */}
+      <Modal
+        open={Boolean(selectedUnitDetails)}
+        onClose={() => setSelectedUnitId(null)}
+        maxWidthClass="max-w-4xl"
+        title={
+          selectedUnitDetails
+            ? language === 'hi'
+              ? `${selectedUnitDetails.row.unit.name_hi} — बल एवं ड्यूटी विवरण`
+              : `${selectedUnitDetails.row.unit.name_en} — Personnel Breakdown`
+            : ''
+        }
+        subtitle={
+          selectedUnitDetails
+            ? `${
+                language === 'hi'
+                  ? selectedUnitDetails.row.circle.titleHi
+                  : selectedUnitDetails.row.circle.titleEn
+              }${
+                selectedUnitDetails.row.shoName
+                  ? ` · ${
+                      language === 'hi' ? 'प्रभारी:' : 'SHO:'
+                    } ${selectedUnitDetails.row.shoName}`
+                  : ''
+              }`
+            : undefined
+        }
+      >
+        {selectedUnitDetails && (
+          <div className="space-y-5">
+            {/* Summary Strip */}
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <p className="text-[11px] font-semibold text-slate-500">
+                  {language === 'hi' ? 'कुल तैनात बल' : 'Total Strength'}
+                </p>
+                <p className="mt-0.5 text-xl font-extrabold text-slate-900">
+                  {selectedUnitDetails.row.totalStrength}
+                </p>
+                <p className="text-[10px] text-slate-500">
+                  I:{selectedUnitDetails.row.rankStrength.INSP} · S:
+                  {selectedUnitDetails.row.rankStrength.SI} · H:
+                  {selectedUnitDetails.row.rankStrength.HC} · C:
+                  {selectedUnitDetails.row.rankStrength.CONST}
+                </p>
+              </div>
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                <p className="text-[11px] font-semibold text-emerald-700">
+                  {language === 'hi' ? 'वास्तविक उपलब्ध' : 'Actual Present'}
+                </p>
+                <p className="mt-0.5 text-xl font-extrabold text-emerald-800">
+                  {selectedUnitDetails.row.actualPresent} (
+                  {selectedUnitDetails.row.pctPresent}%)
+                </p>
+                <p className="text-[10px] text-emerald-700">
+                  {language === 'hi'
+                    ? `डेस्क ड्यूटी: ${selectedUnitDetails.row.stationDeskPresent}`
+                    : `Desk duty: ${selectedUnitDetails.row.stationDeskPresent}`}
+                </p>
+              </div>
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                <p className="text-[11px] font-semibold text-amber-800">
+                  {language === 'hi' ? 'बाहरी ड्यूटी पर' : 'Out-Duty'}
+                </p>
+                <p className="mt-0.5 text-xl font-extrabold text-amber-900">
+                  {selectedUnitDetails.row.externalOutTotal}
+                </p>
+                <p className="text-[10px] text-amber-700">
+                  RJB: {selectedUnitDetails.row.rjbCount} · Yellow:{' '}
+                  {selectedUnitDetails.row.yellowCount}
+                </p>
+              </div>
+              <div className="rounded-xl border border-sky-200 bg-sky-50 p-3">
+                <p className="text-[11px] font-semibold text-sky-700">
+                  {language === 'hi' ? 'अवकाश पर' : 'On Leave'}
+                </p>
+                <p className="mt-0.5 text-xl font-extrabold text-sky-900">
+                  {selectedUnitDetails.row.totalWithShoOut}
+                </p>
+                <p className="text-[10px] text-sky-700">
+                  {language === 'hi'
+                    ? `रवानगी शेष: ${selectedUnitDetails.row.approvedReadyCount}`
+                    : `Approved ready: ${selectedUnitDetails.row.approvedReadyCount}`}
+                </p>
+              </div>
+            </div>
+
+            {/* Out-Duty Personnel */}
+            <section className="space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                {language === 'hi'
+                  ? `बाहरी ड्यूटी पर कार्मिक (${selectedUnitDetails.outDutyMembers.length})`
+                  : `External Out-Duty Personnel (${selectedUnitDetails.outDutyMembers.length})`}
+              </h3>
+              {selectedUnitDetails.outDutyMembers.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 px-3 py-3 text-xs text-slate-500">
+                  {language === 'hi'
+                    ? 'वर्तमान में कोई भी कार्मिक बाहरी ड्यूटी पर नहीं है।'
+                    : 'No personnel currently deployed on out-duty.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                  {selectedUnitDetails.outDutyMembers.map(
+                    ({ dep, person, rankCode, dutyType, onLeaveAlso }) => (
+                      <div
+                        key={dep.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-slate-900">
+                              {person?.full_name ?? '—'}
+                            </span>
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                              {rankCode}
+                            </span>
+                            {person?.pno_number && (
+                              <span className="font-mono text-[11px] text-slate-500">
+                                PNO {person.pno_number}
+                              </span>
+                            )}
+                            {onLeaveAlso && (
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                {language === 'hi' ? 'अवकाश में गिनती' : 'Counted in Leave'}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            GD: <span className="font-mono">{dep.ravanagi_gd_no}</span> ·{' '}
+                            {formatTimestampIst(dep.started_at, language)}
+                            {dep.duty_location ? ` · ${dep.duty_location}` : ''}
+                            {dep.expected_return_date
+                              ? ` · ${
+                                  language === 'hi' ? 'संभावित वापसी:' : 'Est. return:'
+                                } ${formatDisplayDate(dep.expected_return_date, language)}`
+                              : ''}
+                          </p>
+                        </div>
+                        <span
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${getDutyToneLight(
+                            dutyType?.badge_tone ?? 'indigo'
+                          )}`}
+                        >
+                          {dutyType
+                            ? language === 'hi'
+                              ? dutyType.name_hi
+                              : dutyType.name_en
+                            : dep.duty_type_code}
+                        </span>
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* On Leave / Overstay Personnel */}
+            <section className="space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                {language === 'hi'
+                  ? `अवकाश / ओवरस्टे एवं रवानगी शेष (${selectedUnitDetails.leaveMembers.length})`
+                  : `On Leave, Overstay & Approved Ready (${selectedUnitDetails.leaveMembers.length})`}
+              </h3>
+              {selectedUnitDetails.leaveMembers.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 px-3 py-3 text-xs text-slate-500">
+                  {language === 'hi'
+                    ? 'कोई सक्रिय अवकाश रिकॉर्ड नहीं है।'
+                    : 'No active leave records in this unit.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                  {selectedUnitDetails.leaveMembers.map(
+                    ({ leave, person, rankCode, isSho, isCounted }) => (
+                      <div
+                        key={leave.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-slate-900">
+                              {person?.full_name ?? '—'}
+                            </span>
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                              {rankCode}
+                            </span>
+                            {isSho && (
+                              <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800">
+                                SHO
+                              </span>
+                            )}
+                            {person?.pno_number && (
+                              <span className="font-mono text-[11px] text-slate-500">
+                                PNO {person.pno_number}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            {leave.leave_type} · {formatDisplayDate(leave.start_date, language)} –{' '}
+                            {formatDisplayDate(leave.end_date, language)}
+                            {leave.gd_departure_no
+                              ? ` · GD ${leave.gd_departure_no}`
+                              : ''}
+                          </p>
+                        </div>
+                        <span
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                            leave.status === 'OVERSTAY'
+                              ? 'border-rose-300 bg-rose-50 text-rose-700'
+                              : leave.status === 'DEPARTED'
+                                ? 'border-sky-300 bg-sky-50 text-sky-800'
+                                : isCounted
+                                  ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                  : 'border-slate-200 bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {leave.status === 'OVERSTAY'
+                            ? language === 'hi'
+                              ? 'ओवरस्टे'
+                              : 'OVERSTAY'
+                            : leave.status === 'DEPARTED'
+                              ? language === 'hi'
+                                ? 'अवकाश पर (GD Out)'
+                                : 'ON LEAVE'
+                              : language === 'hi'
+                                ? 'स्वीकृत (रवानगी शेष)'
+                                : 'APPROVED READY'}
+                        </span>
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Station Desk Roles */}
+            <section className="space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                {language === 'hi'
+                  ? `थाना डेस्क ड्यूटी पर तैनात (${selectedUnitDetails.stationDeskMembers.length})`
+                  : `Present Station Desk Roles (${selectedUnitDetails.stationDeskMembers.length})`}
+              </h3>
+              {selectedUnitDetails.stationDeskMembers.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 px-3 py-3 text-xs text-slate-500">
+                  {language === 'hi'
+                    ? 'कोई थाना डेस्क पद निर्दिष्ट नहीं है।'
+                    : 'No station desk posts assigned among present personnel.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                  {selectedUnitDetails.stationDeskMembers.map(
+                    ({ person, rankCode, post }) => (
+                      <div
+                        key={person.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-slate-900">
+                              {person.full_name}
+                            </span>
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                              {rankCode}
+                            </span>
+                            {person.pno_number && (
+                              <span className="font-mono text-[11px] text-slate-500">
+                                PNO {person.pno_number}
+                              </span>
+                            )}
+                          </div>
+                          {person.duty_post_note && (
+                            <p className="mt-0.5 text-[11px] text-slate-500">
+                              {person.duty_post_note}
+                            </p>
+                          )}
+                        </div>
+                        <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                          {post
+                            ? language === 'hi'
+                              ? post.name_hi
+                              : post.name_en
+                            : person.duty_post_code}
+                        </span>
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

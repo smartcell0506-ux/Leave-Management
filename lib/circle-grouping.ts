@@ -3,6 +3,8 @@ export interface CircleSeatSnippet {
   seat_code: string;
   title_en: string;
   title_hi: string;
+  user_id?: string | null;
+  acting_user_id?: string | null;
   current_officer_name: string | null;
 }
 
@@ -18,17 +20,23 @@ export function resolveUnitCircleInfo(
   unitId: string,
   unitType: string,
   l2SeatIdByUnitId: Record<string, string>,
-  seatsById: Record<string, CircleSeatSnippet>
+  seatsById: Record<string, CircleSeatSnippet>,
+  profilesById?: Record<string, { full_name?: string | null }>
 ): CircleInfo {
   const l2Id = l2SeatIdByUnitId[unitId];
   const l2Seat = l2Id ? seatsById[l2Id] : undefined;
 
   if (l2Seat) {
+    const resolvedOfficerName =
+      (l2Seat.user_id && profilesById?.[l2Seat.user_id]?.full_name) ||
+      (l2Seat.acting_user_id && profilesById?.[l2Seat.acting_user_id]?.full_name) ||
+      l2Seat.current_officer_name;
+
     return {
       circleKey: l2Seat.id,
       titleEn: l2Seat.title_en,
       titleHi: l2Seat.title_hi || l2Seat.title_en,
-      coName: l2Seat.current_officer_name,
+      coName: resolvedOfficerName ?? null,
       sortOrder: 1,
     };
   }

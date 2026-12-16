@@ -130,7 +130,10 @@ export const getServerAuthContext = cache(async (): Promise<ServerAuthContext> =
 
 export async function enforceSuperAdminPage(allowSsp: boolean = false): Promise<void> {
   const { profile } = await getServerAuthContext();
-  if (!profile?.is_active) return;
+  if (!profile) {
+    redirect('/login');
+  }
+  if (!profile.is_active) return;
   if (profile.role === 'SUPER_ADMIN') return;
 
   const seats = [

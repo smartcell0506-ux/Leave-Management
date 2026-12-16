@@ -249,6 +249,31 @@ export function AuthProvider({
     };
   }, [router, refreshProfile]);
 
+  // Keep client role/seat state synchronized live if promoted/demoted (e.g. Auto-SSI Acting Charge)
+  useEffect(() => {
+    if (!userId || !isSupabaseConfigured()) return;
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`auth-profile-sync-${userId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'profiles',
+          filter: `id=eq.${userId}`,
+        },
+        () => {
+          void refreshProfile();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [userId, refreshProfile]);
+
   const signOut = useCallback(async () => {
     if (isSigningOutRef.current) return;
     isSigningOutRef.current = true;

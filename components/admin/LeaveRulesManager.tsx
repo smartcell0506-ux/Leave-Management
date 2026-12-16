@@ -1070,8 +1070,19 @@ export function LeaveRulesManager() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeleteBlackout(bp.id)}
-                          aria-label="Delete blackout period"
+                          onClick={() => {
+                            const ok = window.confirm(
+                              language === 'hi'
+                                ? `क्या आप ब्लैकआउट अवधि "${bp.title_hi || bp.title_en}" को हटाना चाहते हैं?`
+                                : `Delete blackout period "${bp.title_en}"?`
+                            );
+                            if (ok) void handleDeleteBlackout(bp.id);
+                          }}
+                          aria-label={
+                            language === 'hi'
+                              ? 'ब्लैकआउट अवधि हटाएं'
+                              : 'Delete blackout period'
+                          }
                           className="rounded-lg border border-red-200 p-1.5 text-red-600 hover:bg-red-50"
                         >
                           <Trash2 className="h-3.5 w-3.5" />

@@ -3,13 +3,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Edit2,
   Loader2,
   LogIn,
   MapPin,
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   UserCheck,
+  Users,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useToast } from '@/components/providers/ToastProvider';
@@ -75,19 +78,43 @@ interface UnitDutiesWorkspaceProps {
   language: 'en' | 'hi';
   preferredUnitId?: string;
   hidePostsTab?: boolean;
+  hideUnitSelector?: boolean;
+  onUnitChange?: (unitId: string) => void;
   onDataChanged?: () => void;
 }
 
 const TONE_OPTIONS: Array<{ value: DutyBadgeTone; label: string }> = [
   { value: 'amber', label: 'Amber (RJB)' },
   { value: 'orange', label: 'Orange (Yellow Zone)' },
-  { value: 'rose', label: 'Rose / Red' },
+  { value: 'rose', label: 'Red / Rose' },
   { value: 'violet', label: 'Violet (VVIP)' },
-  { value: 'sky', label: 'Sky (Court)' },
+  { value: 'sky', label: 'Blue / Sky (Court)' },
   { value: 'indigo', label: 'Indigo' },
-  { value: 'emerald', label: 'Emerald' },
-  { value: 'slate', label: 'Slate' },
+  { value: 'emerald', label: 'Green (Emerald)' },
+  { value: 'slate', label: 'Grey (Slate)' },
 ];
+
+function formatIstLocalInput(isoOrNow?: string | null): string {
+  const dt = isoOrNow ? new Date(isoOrNow) : new Date();
+  if (Number.isNaN(dt.getTime())) return formatIstLocalInput(undefined);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(dt);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '00';
+  const hh = get('hour') === '24' ? '00' : get('hour');
+  return `${get('year')}-${get('month')}-${get('day')}T${hh}:${get('minute')}`;
+}
+
+function istLocalToIso(localStr: string): string | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(localStr)) return undefined;
+  return `${localStr}:00+05:30`;
+}
 
 async function fetchUnitDutiesPayload(unitId?: string): Promise<UnitDutiesPayload> {
   const qs = unitId ? `?unitId=${encodeURIComponent(unitId)}` : '';
@@ -103,6 +130,8 @@ export function UnitDutiesWorkspace({
   language,
   preferredUnitId,
   hidePostsTab = false,
+  hideUnitSelector = false,
+  onUnitChange,
   onDataChanged,
 }: UnitDutiesWorkspaceProps) {
   const toast = useToast();
@@ -115,7 +144,7 @@ export function UnitDutiesWorkspace({
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [postFilter, setPostFilter] = useState('ALL');
 
-  // Bulk return selection for active out-duty
+  // Bulk return/cancel selection for active out-duty
   const [selectedDeploymentIds, setSelectedDeploymentIds] = useState<string[]>([]);
   // Bulk duty-post assignment selection
   const [selectedStaffForPost, setSelectedStaffForPost] = useState<string[]>([]);
@@ -123,22 +152,41 @@ export function UnitDutiesWorkspace({
   const [bulkPostNote, setBulkPostNote] = useState('');
   const [isSavingPost, setIsSavingPost] = useState(false);
   const [savingSinglePostId, setSavingSinglePostId] = useState<string | null>(null);
+  const [editingNotePerson, setEditingNotePerson] = useState<StaffRow | null>(null);
+  const [noteInput, setNoteInput] = useState('');
 
   // Mark Out-Duty modal state
   const [isOutModalOpen, setIsOutModalOpen] = useState(false);
+  const [reopenOutModalAfterCatalog, setReopenOutModalAfterCatalog] = useState(false);
   const [outSearch, setOutSearch] = useState('');
   const [outPersonnelIds, setOutPersonnelIds] = useState<string[]>([]);
   const [outDutyTypeCode, setOutDutyTypeCode] = useState('RJB_DUTY');
   const [outGdNo, setOutGdNo] = useState('');
   const [outLocation, setOutLocation] = useState('');
+  const [outStartedLocal, setOutStartedLocal] = useState(() => formatIstLocalInput());
   const [outExpectedDate, setOutExpectedDate] = useState('');
   const [isSavingOut, setIsSavingOut] = useState(false);
+
+  // Edit Active Out-Duty modal state
+  const [editingDep, setEditingDep] = useState<ExternalDutyDeployment | null>(null);
+  const [editDutyTypeCode, setEditDutyTypeCode] = useState('RJB_DUTY');
+  const [editGdNo, setEditGdNo] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editStartedLocal, setEditStartedLocal] = useState('');
+  const [editExpectedDate, setEditExpectedDate] = useState('');
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   // Return Out-Duty modal state
   const [returnTargetIds, setReturnTargetIds] = useState<string[]>([]);
   const [returnGdNo, setReturnGdNo] = useState('');
+  const [returnTimeLocal, setReturnTimeLocal] = useState(() => formatIstLocalInput());
   const [returnRemarks, setReturnRemarks] = useState('');
   const [isSavingReturn, setIsSavingReturn] = useState(false);
+
+  // Cancel Mistaken Out-Duty modal state
+  const [cancelTargetIds, setCancelTargetIds] = useState<string[]>([]);
+  const [cancelReason, setCancelReason] = useState('');
+  const [isSavingCancel, setIsSavingCancel] = useState(false);
 
   // Add Custom Catalog Item modal (Duty Post or Out-Duty Type)
   const [catalogModalKind, setCatalogModalKind] = useState<
@@ -211,10 +259,12 @@ export function UnitDutiesWorkspace({
     };
   }, [preferredUnitId, toast]);
 
-  // Realtime sync on deployments & catalog changes
+  // Realtime sync on deployments, leaves, profile duty posts & catalog changes
   useEffect(() => {
     if (!selectedUnitId) return;
     const supabase = createClient();
+    const refreshSilent = () => void loadWorkspace(selectedUnitId, true);
+
     const ch = supabase
       .channel(`unit-duties-ws-${selectedUnitId}`)
       .on(
@@ -225,17 +275,37 @@ export function UnitDutiesWorkspace({
           table: 'external_duty_deployments',
           filter: `unit_id=eq.${selectedUnitId}`,
         },
-        () => void loadWorkspace(selectedUnitId, true)
+        refreshSilent
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'leave_applications',
+          filter: `unit_id=eq.${selectedUnitId}`,
+        },
+        refreshSilent
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'profiles',
+          filter: `unit_id=eq.${selectedUnitId}`,
+        },
+        refreshSilent
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'duty_posts' },
-        () => void loadWorkspace(selectedUnitId, true)
+        refreshSilent
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'external_duty_types' },
-        () => void loadWorkspace(selectedUnitId, true)
+        refreshSilent
       )
       .subscribe();
 
@@ -302,7 +372,6 @@ export function UnitDutiesWorkspace({
     const presentPct =
       totalPosted > 0 ? Math.round((actualPresent / totalPosted) * 100) : 0;
 
-    // Count station desk roles among physically present staff
     const deskPostCounts: Record<string, number> = {};
     let totalStationDeskPresent = 0;
     for (const s of staff) {
@@ -367,6 +436,20 @@ export function UnitDutiesWorkspace({
     });
   }, [data, postFilter, searchQuery, ranksById]);
 
+  const filteredRecentDeployments = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return (data?.recentDeployments ?? []).filter((d) => {
+      if (!q) return true;
+      const person = staffById[d.personnel_id];
+      const hay = `${person?.full_name ?? ''} ${person?.pno_number ?? ''} ${
+        d.ravanagi_gd_no
+      } ${d.return_gd_no ?? ''} ${d.duty_location ?? ''} ${
+        d.return_remarks ?? ''
+      }`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [data, searchQuery, staffById]);
+
   const eligibleStaffForOutDuty = useMemo(() => {
     const q = outSearch.trim().toLowerCase();
     return (data?.staff ?? []).filter((s) => {
@@ -419,6 +502,7 @@ export function UnitDutiesWorkspace({
         setBulkPostCode('');
         setBulkPostNote('');
       }
+      setEditingNotePerson(null);
       await loadWorkspace(selectedUnitId, true);
       onDataChanged?.();
     } catch (err) {
@@ -466,6 +550,7 @@ export function UnitDutiesWorkspace({
           dutyTypeCode: outDutyTypeCode,
           ravanagiGdNo: outGdNo.trim(),
           dutyLocation: outLocation.trim() || null,
+          startedAt: istLocalToIso(outStartedLocal),
           expectedReturnDate: outExpectedDate || null,
         }),
       });
@@ -496,6 +581,51 @@ export function UnitDutiesWorkspace({
     }
   }
 
+  async function handleSaveEditOutDuty(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedUnitId || !editingDep) return;
+    if (!editGdNo.trim()) {
+      toast.error(
+        language === 'hi' ? 'रवानगी GD आवश्यक' : 'Ravanagi GD required'
+      );
+      return;
+    }
+
+    setIsSavingEdit(true);
+    try {
+      const res = await fetch('/api/unit-duties', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'EDIT_EXTERNAL_DUTY',
+          unitId: selectedUnitId,
+          deploymentId: editingDep.id,
+          dutyTypeCode: editDutyTypeCode,
+          ravanagiGdNo: editGdNo.trim(),
+          dutyLocation: editLocation.trim() || null,
+          startedAt: istLocalToIso(editStartedLocal),
+          expectedReturnDate: editExpectedDate || null,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error || 'Failed to update out-duty');
+
+      toast.success(
+        language === 'hi' ? 'ड्यूटी विवरण सुधारा गया' : 'Out-Duty Updated'
+      );
+      setEditingDep(null);
+      await loadWorkspace(selectedUnitId, true);
+      onDataChanged?.();
+    } catch (err) {
+      toast.error(
+        'Update failed',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setIsSavingEdit(false);
+    }
+  }
+
   async function handleConfirmReturn(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedUnitId || returnTargetIds.length === 0) return;
@@ -519,6 +649,7 @@ export function UnitDutiesWorkspace({
           unitId: selectedUnitId,
           deploymentIds: returnTargetIds,
           returnGdNo: returnGdNo.trim(),
+          returnedAt: istLocalToIso(returnTimeLocal),
           returnRemarks: returnRemarks.trim() || null,
         }),
       });
@@ -544,6 +675,48 @@ export function UnitDutiesWorkspace({
       );
     } finally {
       setIsSavingReturn(false);
+    }
+  }
+
+  async function handleConfirmCancelOutDuty(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedUnitId || cancelTargetIds.length === 0) return;
+
+    setIsSavingCancel(true);
+    try {
+      const res = await fetch('/api/unit-duties', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'CANCEL_EXTERNAL_DUTY',
+          unitId: selectedUnitId,
+          deploymentIds: cancelTargetIds,
+          cancelReason:
+            cancelReason.trim() ||
+            (language === 'hi'
+              ? 'त्रुटिवश दर्ज रवानगी रद्द'
+              : 'Cancelled mistaken out-duty entry'),
+        }),
+      });
+      const json = (await res.json()) as { error?: string; cancelledCount?: number };
+      if (!res.ok) throw new Error(json.error || 'Failed to cancel deployment');
+
+      toast.success(
+        language === 'hi' ? 'बाहरी ड्यूटी प्रविष्टि रद्द की गई' : 'Out-Duty Cancelled',
+        `${json.cancelledCount ?? cancelTargetIds.length}`
+      );
+      setCancelTargetIds([]);
+      setCancelReason('');
+      setSelectedDeploymentIds([]);
+      await loadWorkspace(selectedUnitId, true);
+      onDataChanged?.();
+    } catch (err) {
+      toast.error(
+        'Cancellation failed',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setIsSavingCancel(false);
     }
   }
 
@@ -585,6 +758,10 @@ export function UnitDutiesWorkspace({
       setCatNameEn('');
       setCatNameHi('');
       setCatShortLabel('');
+      if (reopenOutModalAfterCatalog) {
+        setReopenOutModalAfterCatalog(false);
+        setIsOutModalOpen(true);
+      }
       await loadWorkspace(selectedUnitId, true);
       onDataChanged?.();
     } catch (err) {
@@ -605,10 +782,10 @@ export function UnitDutiesWorkspace({
 
   return (
     <div className="space-y-4">
-      {/* Unit selector (when managing multiple covered units) & Action bar */}
+      {/* Unit selector & Action bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="flex flex-wrap items-center gap-3">
-          {units.length > 1 && (
+          {!hideUnitSelector && units.length > 1 && (
             <div>
               <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 {language === 'hi' ? 'इकाई / थाना चुनें' : 'Select Unit'}
@@ -618,13 +795,14 @@ export function UnitDutiesWorkspace({
                 onChange={(e) => {
                   const nextId = e.target.value;
                   setSelectedUnitId(nextId);
+                  onUnitChange?.(nextId);
                   void loadWorkspace(nextId, false);
                 }}
                 className="mt-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-[#0F2744] outline-none focus:border-[#0F2744]"
               >
                 {units.map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.name_hi} ({u.name_en})
+                    {language === 'hi' ? `${u.name_hi} (${u.name_en})` : u.name_en}
                   </option>
                 ))}
               </select>
@@ -639,8 +817,8 @@ export function UnitDutiesWorkspace({
             </p>
             <p className="text-xs text-slate-500">
               {language === 'hi'
-                ? 'वास्तविक उपलब्ध बल = कुल बल − अवकाश − बाहरी ड्यूटी (लाइव TV बोर्ड से जुड़ा हुआ)'
-                : 'Actual Present = Total Posted − On Leave − Out-Duty (Synced Live to SSP TV Board)'}
+                ? 'वास्तविक उपलब्ध बल = कुल बल − अवकाश − बाहरी ड्यूटी (लाइव बोर्ड से जुड़ा हुआ)'
+                : 'Actual Present = Total Posted − On Leave − Out-Duty (Synced Live to District Boards)'}
             </p>
           </div>
         </div>
@@ -664,6 +842,7 @@ export function UnitDutiesWorkspace({
               setCatShortLabel('');
               setCatTone('rose');
               setCatDedicatedTvCol(false);
+              setReopenOutModalAfterCatalog(false);
               setCatalogModalKind('EXTERNAL_DUTY_TYPE');
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
@@ -680,6 +859,7 @@ export function UnitDutiesWorkspace({
                 setCatNameHi('');
                 setCatShortLabel('');
                 setCatIsDesk(true);
+                setReopenOutModalAfterCatalog(false);
                 setCatalogModalKind('DUTY_POST');
               }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
@@ -695,6 +875,7 @@ export function UnitDutiesWorkspace({
               setOutPersonnelIds([]);
               setOutGdNo('');
               setOutLocation('');
+              setOutStartedLocal(formatIstLocalInput());
               setOutExpectedDate('');
               setIsOutModalOpen(true);
             }}
@@ -702,8 +883,8 @@ export function UnitDutiesWorkspace({
           >
             <MapPin className="h-3.5 w-3.5 text-amber-300" />
             {language === 'hi'
-              ? '+ बाहरी ड्यूटी रवानगी (RJB / Yellow)'
-              : '+ Mark Out-Duty (RJB / Yellow)'}
+              ? 'बाहरी ड्यूटी रवानगी (RJB / Yellow)'
+              : 'Mark Out-Duty (RJB / Yellow)'}
           </button>
         </div>
       </div>
@@ -822,8 +1003,8 @@ export function UnitDutiesWorkspace({
               }`}
             >
               {language === 'hi'
-                ? `थाना कार्य-पद (SSI / CCTNS / GD / मालखाना)`
-                : `Station Posts (SSI / CCTNS / GD)`}
+                ? 'थाना कार्य-पद (SSI / CCTNS / GD / मालखाना)'
+                : 'Station Posts (SSI / CCTNS / GD)'}
             </button>
           )}
 
@@ -837,8 +1018,8 @@ export function UnitDutiesWorkspace({
             }`}
           >
             {language === 'hi'
-              ? `ड्यूटी वापसी रिकॉर्ड (${data?.recentDeployments.length ?? 0})`
-              : `Returned Log (${data?.recentDeployments.length ?? 0})`}
+              ? `ड्यूटी वापसी / रद्द इतिहास (${data?.recentDeployments.length ?? 0})`
+              : `Out-Duty Log (${data?.recentDeployments.length ?? 0})`}
           </button>
         </div>
 
@@ -904,20 +1085,36 @@ export function UnitDutiesWorkspace({
                 {selectedDeploymentIds.length}{' '}
                 {language === 'hi' ? 'चयनित कर्मी' : 'selected on out-duty'}
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setReturnTargetIds(selectedDeploymentIds);
-                  setReturnGdNo('');
-                  setReturnRemarks('');
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                {language === 'hi'
-                  ? `एक साथ वापसी दर्ज करें (${selectedDeploymentIds.length})`
-                  : `Bulk Mark Return (${selectedDeploymentIds.length})`}
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCancelTargetIds(selectedDeploymentIds);
+                    setCancelReason('');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {language === 'hi'
+                    ? `रद्द करें (${selectedDeploymentIds.length})`
+                    : `Cancel (${selectedDeploymentIds.length})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReturnTargetIds(selectedDeploymentIds);
+                    setReturnGdNo('');
+                    setReturnTimeLocal(formatIstLocalInput());
+                    setReturnRemarks('');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  {language === 'hi'
+                    ? `एक साथ वापसी दर्ज करें (${selectedDeploymentIds.length})`
+                    : `Bulk Mark Return (${selectedDeploymentIds.length})`}
+                </button>
+              </div>
             </div>
           )}
 
@@ -931,64 +1128,27 @@ export function UnitDutiesWorkspace({
               </p>
               <p className="mt-1 text-xs text-slate-500">
                 {language === 'hi'
-                  ? 'ऊपर "+ बाहरी ड्यूटी रवानगी" बटन से RJB या Yellow Zone ड्यूटी दर्ज करें।'
-                  : 'Use "+ Mark Out-Duty" above whenever staff depart for RJB, Yellow Zone, or VVIP duty.'}
+                  ? 'ऊपर "बाहरी ड्यूटी रवानगी" बटन से RJB या Yellow Zone ड्यूटी दर्ज करें।'
+                  : 'Use "Mark Out-Duty" above whenever staff depart for RJB, Yellow Zone, or VVIP duty.'}
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                  <tr>
-                    <th className="w-9 px-3 py-2.5">
-                      <input
-                        type="checkbox"
-                        checked={
-                          filteredActiveDeployments.length > 0 &&
-                          filteredActiveDeployments.every((d) =>
-                            selectedDeploymentIds.includes(d.id)
-                          )
-                        }
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedDeploymentIds(
-                              filteredActiveDeployments.map((d) => d.id)
-                            );
-                          } else {
-                            setSelectedDeploymentIds([]);
-                          }
-                        }}
-                      />
-                    </th>
-                    <th className="px-3 py-2.5">
-                      {language === 'hi' ? 'कार्मिक / रैंक / PNO' : 'Personnel / Rank'}
-                    </th>
-                    <th className="px-3 py-2.5">
-                      {language === 'hi' ? 'ड्यूटी प्रकार' : 'Duty Type'}
-                    </th>
-                    <th className="px-3 py-2.5">
-                      {language === 'hi' ? 'ड्यूटी स्थान / टिप्पणी' : 'Location / Point'}
-                    </th>
-                    <th className="px-3 py-2.5">
-                      {language === 'hi' ? 'रवानगी GD व समय' : 'Ravanagi GD & Time'}
-                    </th>
-                    <th className="px-3 py-2.5 text-right">
-                      {language === 'hi' ? 'कार्रवाई' : 'Action'}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredActiveDeployments.map((dep) => {
-                    const person = staffById[dep.personnel_id];
-                    const rank = person?.rank_id ? ranksById[person.rank_id] : undefined;
-                    const dutyType = typesByCode[dep.duty_type_code];
-                    const checked = selectedDeploymentIds.includes(dep.id);
+            <>
+              {/* Mobile Cards (< 768px) */}
+              <div className="divide-y divide-slate-100 md:hidden">
+                {filteredActiveDeployments.map((dep) => {
+                  const person = staffById[dep.personnel_id];
+                  const rank = person?.rank_id ? ranksById[person.rank_id] : undefined;
+                  const dutyType = typesByCode[dep.duty_type_code];
+                  const checked = selectedDeploymentIds.includes(dep.id);
 
-                    return (
-                      <tr key={dep.id} className="hover:bg-slate-50/70">
-                        <td className="px-3 py-2.5">
+                  return (
+                    <div key={dep.id} className="space-y-2 p-3.5 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <label className="flex items-start gap-2">
                           <input
                             type="checkbox"
+                            className="mt-0.5"
                             checked={checked}
                             onChange={(e) => {
                               setSelectedDeploymentIds((prev) =>
@@ -998,66 +1158,232 @@ export function UnitDutiesWorkspace({
                               );
                             }}
                           />
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <p className="font-semibold text-[#0F2744]">
-                            {person?.full_name ?? dep.personnel_id}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            {rank ? `${rank.name_hi} (${rank.code})` : ''} · PNO:{' '}
-                            {person?.pno_number || '—'}
-                          </p>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <span
-                            className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getDutyToneLight(
-                              dutyType?.badge_tone
-                            )}`}
-                          >
-                            {dutyType
-                              ? language === 'hi'
-                                ? dutyType.name_hi
-                                : dutyType.name_en
-                              : dep.duty_type_code}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2.5 text-slate-700">
-                          {dep.duty_location || '—'}
-                          {dep.expected_return_date && (
-                            <p className="text-[11px] text-slate-500">
-                              {language === 'hi' ? 'संभावित वापसी:' : 'Est. Return:'}{' '}
-                              {formatDisplayDate(dep.expected_return_date, language)}
+                          <div>
+                            <p className="font-bold text-[#0F2744]">
+                              {person?.full_name ?? dep.personnel_id}
                             </p>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <p className="font-semibold text-slate-800">
-                            GD: {dep.ravanagi_gd_no}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            {formatTimestampIst(dep.started_at, language)}
-                          </p>
-                        </td>
-                        <td className="px-3 py-2.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setReturnTargetIds([dep.id]);
-                              setReturnGdNo('');
-                              setReturnRemarks('');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
-                          >
-                            <LogIn className="h-3 w-3" />
-                            {language === 'hi' ? 'वापसी दर्ज करें' : 'Mark Return'}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                            <p className="text-[11px] text-slate-500">
+                              {rank ? `${rank.name_hi} (${rank.code})` : ''} · PNO:{' '}
+                              {person?.pno_number || '—'}
+                            </p>
+                          </div>
+                        </label>
+                        <span
+                          className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${getDutyToneLight(
+                            dutyType?.badge_tone
+                          )}`}
+                        >
+                          {dutyType
+                            ? language === 'hi'
+                              ? dutyType.name_hi
+                              : dutyType.name_en
+                            : dep.duty_type_code}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600">
+                        GD: <span className="font-semibold">{dep.ravanagi_gd_no}</span> ·{' '}
+                        {formatTimestampIst(dep.started_at, language)}
+                        {dep.duty_location ? ` · ${dep.duty_location}` : ''}
+                      </p>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingDep(dep);
+                            setEditDutyTypeCode(dep.duty_type_code);
+                            setEditGdNo(dep.ravanagi_gd_no);
+                            setEditLocation(dep.duty_location ?? '');
+                            setEditStartedLocal(formatIstLocalInput(dep.started_at));
+                            setEditExpectedDate(dep.expected_return_date ?? '');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700"
+                        >
+                          <Edit2 className="h-3 w-3" />
+                          {language === 'hi' ? 'सुधारें' : 'Edit'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCancelTargetIds([dep.id]);
+                            setCancelReason('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          {language === 'hi' ? 'रद्द' : 'Cancel'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReturnTargetIds([dep.id]);
+                            setReturnGdNo('');
+                            setReturnTimeLocal(formatIstLocalInput());
+                            setReturnRemarks('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800"
+                        >
+                          <LogIn className="h-3 w-3" />
+                          {language === 'hi' ? 'वापसी' : 'Return'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                    <tr>
+                      <th className="w-9 px-3 py-2.5">
+                        <input
+                          type="checkbox"
+                          checked={
+                            filteredActiveDeployments.length > 0 &&
+                            filteredActiveDeployments.every((d) =>
+                              selectedDeploymentIds.includes(d.id)
+                            )
+                          }
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedDeploymentIds(
+                                filteredActiveDeployments.map((d) => d.id)
+                              );
+                            } else {
+                              setSelectedDeploymentIds([]);
+                            }
+                          }}
+                        />
+                      </th>
+                      <th className="px-3 py-2.5">
+                        {language === 'hi' ? 'कार्मिक / रैंक / PNO' : 'Personnel / Rank'}
+                      </th>
+                      <th className="px-3 py-2.5">
+                        {language === 'hi' ? 'ड्यूटी प्रकार' : 'Duty Type'}
+                      </th>
+                      <th className="px-3 py-2.5">
+                        {language === 'hi' ? 'ड्यूटी स्थान / टिप्पणी' : 'Location / Point'}
+                      </th>
+                      <th className="px-3 py-2.5">
+                        {language === 'hi' ? 'रवानगी GD व समय' : 'Ravanagi GD & Time'}
+                      </th>
+                      <th className="px-3 py-2.5 text-right">
+                        {language === 'hi' ? 'कार्रवाई' : 'Action'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredActiveDeployments.map((dep) => {
+                      const person = staffById[dep.personnel_id];
+                      const rank = person?.rank_id ? ranksById[person.rank_id] : undefined;
+                      const dutyType = typesByCode[dep.duty_type_code];
+                      const checked = selectedDeploymentIds.includes(dep.id);
+
+                      return (
+                        <tr key={dep.id} className="hover:bg-slate-50/70">
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                setSelectedDeploymentIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, dep.id]
+                                    : prev.filter((id) => id !== dep.id)
+                                );
+                              }}
+                            />
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <p className="font-semibold text-[#0F2744]">
+                              {person?.full_name ?? dep.personnel_id}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {rank ? `${rank.name_hi} (${rank.code})` : ''} · PNO:{' '}
+                              {person?.pno_number || '—'}
+                            </p>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span
+                              className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getDutyToneLight(
+                                dutyType?.badge_tone
+                              )}`}
+                            >
+                              {dutyType
+                                ? language === 'hi'
+                                  ? dutyType.name_hi
+                                  : dutyType.name_en
+                                : dep.duty_type_code}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-700">
+                            {dep.duty_location || '—'}
+                            {dep.expected_return_date && (
+                              <p className="text-[11px] text-slate-500">
+                                {language === 'hi' ? 'संभावित वापसी:' : 'Est. Return:'}{' '}
+                                {formatDisplayDate(dep.expected_return_date, language)}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <p className="font-semibold text-slate-800">
+                              GD: {dep.ravanagi_gd_no}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {formatTimestampIst(dep.started_at, language)}
+                            </p>
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingDep(dep);
+                                  setEditDutyTypeCode(dep.duty_type_code);
+                                  setEditGdNo(dep.ravanagi_gd_no);
+                                  setEditLocation(dep.duty_location ?? '');
+                                  setEditStartedLocal(formatIstLocalInput(dep.started_at));
+                                  setEditExpectedDate(dep.expected_return_date ?? '');
+                                }}
+                                title={language === 'hi' ? 'सुधारें' : 'Edit'}
+                                className="inline-flex items-center rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100"
+                              >
+                                <Edit2 className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCancelTargetIds([dep.id]);
+                                  setCancelReason('');
+                                }}
+                                title={language === 'hi' ? 'गलत प्रविष्टि रद्द करें' : 'Cancel entry'}
+                                className="inline-flex items-center rounded-lg border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-100"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReturnTargetIds([dep.id]);
+                                  setReturnGdNo('');
+                                  setReturnTimeLocal(formatIstLocalInput());
+                                  setReturnRemarks('');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                              >
+                                <LogIn className="h-3 w-3" />
+                                {language === 'hi' ? 'वापसी' : 'Return'}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -1112,42 +1438,19 @@ export function UnitDutiesWorkspace({
             </div>
           )}
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                <tr>
-                  <th className="w-9 px-3 py-2.5">
-                    <input
-                      type="checkbox"
-                      checked={
-                        filteredStaffForPosts.length > 0 &&
-                        filteredStaffForPosts.every((s) =>
-                          selectedStaffForPost.includes(s.id)
-                        )
-                      }
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setSelectedStaffForPost(filteredStaffForPosts.map((s) => s.id));
-                        } else {
-                          setSelectedStaffForPost([]);
-                        }
-                      }}
-                    />
-                  </th>
-                  <th className="px-3 py-2.5">
-                    {language === 'hi' ? 'कार्मिक / रैंक / PNO' : 'Personnel / Rank'}
-                  </th>
-                  <th className="px-3 py-2.5">
-                    {language === 'hi' ? 'वर्तमान स्थिति' : 'Current Availability'}
-                  </th>
-                  <th className="px-3 py-2.5">
-                    {language === 'hi'
-                      ? 'थाना कार्य-पद (सीधे बदलें)'
-                      : 'Station Duty Post (Inline Edit)'}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
+          {filteredStaffForPosts.length === 0 ? (
+            <div className="p-10 text-center">
+              <Users className="mx-auto h-9 w-9 text-slate-300" />
+              <p className="mt-2 text-sm font-semibold text-slate-700">
+                {language === 'hi'
+                  ? 'खोज या फ़िल्टर से मेल खाने वाला कोई कर्मी नहीं मिला।'
+                  : 'No personnel match the current search or post filter.'}
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Mobile Cards (< 768px) */}
+              <div className="divide-y divide-slate-100 md:hidden">
                 {filteredStaffForPosts.map((person) => {
                   const rank = person.rank_id ? ranksById[person.rank_id] : undefined;
                   const lv = data?.activeLeavesByApplicant[person.id];
@@ -1157,39 +1460,41 @@ export function UnitDutiesWorkspace({
                   const isBusy = savingSinglePostId === person.id;
 
                   return (
-                    <tr key={person.id} className="hover:bg-slate-50/70">
-                      <td className="px-3 py-2.5">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            setSelectedStaffForPost((prev) =>
-                              e.target.checked
-                                ? [...prev, person.id]
-                                : prev.filter((id) => id !== person.id)
-                            );
-                          }}
-                        />
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <p className="font-semibold text-[#0F2744]">{person.full_name}</p>
-                        <p className="text-[11px] text-slate-500">
-                          {rank ? `${rank.name_hi} (${rank.code})` : ''} · PNO:{' '}
-                          {person.pno_number || '—'}
-                        </p>
-                      </td>
-                      <td className="px-3 py-2.5">
+                    <div key={person.id} className="space-y-2 p-3.5 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <label className="flex items-start gap-2">
+                          <input
+                            type="checkbox"
+                            className="mt-0.5"
+                            checked={checked}
+                            onChange={(e) => {
+                              setSelectedStaffForPost((prev) =>
+                                e.target.checked
+                                  ? [...prev, person.id]
+                                  : prev.filter((id) => id !== person.id)
+                              );
+                            }}
+                          />
+                          <div>
+                            <p className="font-bold text-[#0F2744]">{person.full_name}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {rank ? `${rank.name_hi} (${rank.code})` : ''} · PNO:{' '}
+                              {person.pno_number || '—'}
+                            </p>
+                          </div>
+                        </label>
+
                         {lv?.status === 'OVERSTAY' ? (
-                          <span className="inline-flex rounded-full border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-800">
+                          <span className="rounded-full border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-800">
                             {language === 'hi' ? 'ओवरस्टे' : 'OVERSTAY'}
                           </span>
                         ) : lv?.status === 'DEPARTED' ? (
-                          <span className="inline-flex rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-800">
+                          <span className="rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-800">
                             {language === 'hi' ? 'अवकाश पर' : `ON ${lv.leave_type}`}
                           </span>
                         ) : ext ? (
                           <span
-                            className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-bold ${getDutyToneLight(
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${getDutyToneLight(
                               extType?.badge_tone
                             )}`}
                           >
@@ -1200,116 +1505,342 @@ export function UnitDutiesWorkspace({
                               : ext.duty_type_code}
                           </span>
                         ) : (
-                          <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-                            {language === 'hi' ? 'थाने पर उपस्थित' : 'Present at Unit'}
+                          <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                            {language === 'hi' ? 'उपस्थित' : 'Present'}
                           </span>
                         )}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <select
-                            value={person.duty_post_code ?? ''}
-                            disabled={isBusy}
-                            onChange={(e) => {
-                              const nextCode = e.target.value || null;
-                              void handleAssignDutyPost(
-                                [person.id],
-                                nextCode,
-                                person.duty_post_note ?? '',
-                                person.id
-                              );
-                            }}
-                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-[#0F2744] outline-none focus:border-[#0F2744] disabled:opacity-60"
-                          >
-                            <option value="">
-                              {language === 'hi' ? '— सामान्य / अचिह्नित —' : '— Unassigned —'}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={person.duty_post_code ?? ''}
+                          disabled={isBusy}
+                          onChange={(e) => {
+                            const nextCode = e.target.value || null;
+                            void handleAssignDutyPost(
+                              [person.id],
+                              nextCode,
+                              person.duty_post_note ?? '',
+                              person.id
+                            );
+                          }}
+                          className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F2744]"
+                        >
+                          <option value="">
+                            {language === 'hi' ? '— सामान्य / अचिह्नित —' : '— Unassigned —'}
+                          </option>
+                          {(data?.dutyPosts ?? []).map((p) => (
+                            <option key={p.code} value={p.code}>
+                              {language === 'hi' ? p.name_hi : p.name_en}
                             </option>
-                            {(data?.dutyPosts ?? []).map((p) => (
-                              <option key={p.code} value={p.code}>
-                                {language === 'hi' ? p.name_hi : p.name_en}
-                              </option>
-                            ))}
-                          </select>
-                          {isBusy && (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F2744]" />
-                          )}
-                          {person.duty_post_code === 'SSI' && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                              <UserCheck className="h-3 w-3" />
-                              {language === 'hi' ? 'SHO अवकाश पर कार्यवाहक' : 'Acting on SHO Leave'}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
+                          ))}
+                        </select>
+                        {person.duty_post_code && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingNotePerson(person);
+                              setNoteInput(person.duty_post_note ?? '');
+                            }}
+                            className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600"
+                          >
+                            {person.duty_post_note
+                              ? person.duty_post_note
+                              : language === 'hi'
+                                ? '+ टिप्पणी'
+                                : '+ Note'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                    <tr>
+                      <th className="w-9 px-3 py-2.5">
+                        <input
+                          type="checkbox"
+                          checked={
+                            filteredStaffForPosts.length > 0 &&
+                            filteredStaffForPosts.every((s) =>
+                              selectedStaffForPost.includes(s.id)
+                            )
+                          }
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedStaffForPost(filteredStaffForPosts.map((s) => s.id));
+                            } else {
+                              setSelectedStaffForPost([]);
+                            }
+                          }}
+                        />
+                      </th>
+                      <th className="px-3 py-2.5">
+                        {language === 'hi' ? 'कार्मिक / रैंक / PNO' : 'Personnel / Rank'}
+                      </th>
+                      <th className="px-3 py-2.5">
+                        {language === 'hi' ? 'वर्तमान स्थिति' : 'Current Availability'}
+                      </th>
+                      <th className="px-3 py-2.5">
+                        {language === 'hi'
+                          ? 'थाना कार्य-पद (सीधे बदलें)'
+                          : 'Station Duty Post (Inline Edit)'}
+                      </th>
+                      <th className="px-3 py-2.5">
+                        {language === 'hi' ? 'विवरण / चौकी' : 'Post Note / Beat'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredStaffForPosts.map((person) => {
+                      const rank = person.rank_id ? ranksById[person.rank_id] : undefined;
+                      const lv = data?.activeLeavesByApplicant[person.id];
+                      const ext = activeDeployByPersonId[person.id];
+                      const extType = ext ? typesByCode[ext.duty_type_code] : undefined;
+                      const checked = selectedStaffForPost.includes(person.id);
+                      const isBusy = savingSinglePostId === person.id;
+
+                      return (
+                        <tr key={person.id} className="hover:bg-slate-50/70">
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                setSelectedStaffForPost((prev) =>
+                                  e.target.checked
+                                    ? [...prev, person.id]
+                                    : prev.filter((id) => id !== person.id)
+                                );
+                              }}
+                            />
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <p className="font-semibold text-[#0F2744]">{person.full_name}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {rank ? `${rank.name_hi} (${rank.code})` : ''} · PNO:{' '}
+                              {person.pno_number || '—'}
+                            </p>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            {lv?.status === 'OVERSTAY' ? (
+                              <span className="inline-flex rounded-full border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-800">
+                                {language === 'hi' ? 'ओवरस्टे' : 'OVERSTAY'}
+                              </span>
+                            ) : lv?.status === 'DEPARTED' ? (
+                              <span className="inline-flex rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-800">
+                                {language === 'hi' ? 'अवकाश पर' : `ON ${lv.leave_type}`}
+                              </span>
+                            ) : ext ? (
+                              <span
+                                className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-bold ${getDutyToneLight(
+                                  extType?.badge_tone
+                                )}`}
+                              >
+                                {extType
+                                  ? language === 'hi'
+                                    ? extType.name_hi
+                                    : extType.name_en
+                                  : ext.duty_type_code}
+                              </span>
+                            ) : (
+                              <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                                {language === 'hi' ? 'थाने पर उपस्थित' : 'Present at Unit'}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="flex items-center gap-2">
+                              <select
+                                value={person.duty_post_code ?? ''}
+                                disabled={isBusy}
+                                onChange={(e) => {
+                                  const nextCode = e.target.value || null;
+                                  void handleAssignDutyPost(
+                                    [person.id],
+                                    nextCode,
+                                    person.duty_post_note ?? '',
+                                    person.id
+                                  );
+                                }}
+                                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-[#0F2744] outline-none focus:border-[#0F2744] disabled:opacity-60"
+                              >
+                                <option value="">
+                                  {language === 'hi' ? '— सामान्य / अचिह्नित —' : '— Unassigned —'}
+                                </option>
+                                {(data?.dutyPosts ?? []).map((p) => (
+                                  <option key={p.code} value={p.code}>
+                                    {language === 'hi' ? p.name_hi : p.name_en}
+                                  </option>
+                                ))}
+                              </select>
+                              {isBusy && (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F2744]" />
+                              )}
+                              {person.duty_post_code === 'SSI' && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                  <UserCheck className="h-3 w-3" />
+                                  {language === 'hi' ? 'SHO अवकाश पर कार्यवाहक' : 'Acting on SHO Leave'}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            {person.duty_post_code ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingNotePerson(person);
+                                  setNoteInput(person.duty_post_note ?? '');
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100"
+                              >
+                                <Edit2 className="h-2.5 w-2.5" />
+                                <span>
+                                  {person.duty_post_note ||
+                                    (language === 'hi' ? 'टिप्पणी जोड़ें' : 'Add note')}
+                                </span>
+                              </button>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
       )}
 
-      {/* TAB 3: Returned Out-Duty History */}
+      {/* TAB 3: Returned / Cancelled Out-Duty History */}
       {subTab === 'HISTORY' && (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
-          {data?.recentDeployments.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
+          {filteredRecentDeployments.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500">
               {language === 'hi'
-                ? 'अभी कोई ड्यूटी वापसी इतिहास नहीं है।'
-                : 'No returned out-duty history yet.'}
+                ? 'अभी कोई ड्यूटी वापसी/रद्द इतिहास नहीं है।'
+                : 'No returned or cancelled out-duty history yet.'}
             </div>
           ) : (
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                <tr>
-                  <th className="px-3 py-2.5">{language === 'hi' ? 'कार्मिक' : 'Personnel'}</th>
-                  <th className="px-3 py-2.5">{language === 'hi' ? 'ड्यूटी' : 'Duty'}</th>
-                  <th className="px-3 py-2.5">{language === 'hi' ? 'रवानगी GD' : 'Ravanagi GD'}</th>
-                  <th className="px-3 py-2.5">{language === 'hi' ? 'वापसी GD' : 'Return GD'}</th>
-                  <th className="px-3 py-2.5">{language === 'hi' ? 'विवरण' : 'Remarks'}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {(data?.recentDeployments ?? []).map((dep) => {
+            <>
+              <div className="divide-y divide-slate-100 md:hidden">
+                {filteredRecentDeployments.map((dep) => {
                   const person = staffById[dep.personnel_id];
                   const dutyType = typesByCode[dep.duty_type_code];
                   return (
-                    <tr key={dep.id}>
-                      <td className="px-3 py-2.5 font-semibold text-[#0F2744]">
-                        {person?.full_name ?? dep.personnel_id}{' '}
-                        <span className="font-normal text-slate-500">
-                          ({person?.pno_number || '—'})
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5">
+                    <div key={dep.id} className="space-y-1 p-3.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-bold text-[#0F2744]">
+                          {person?.full_name ?? dep.personnel_id}{' '}
+                          <span className="font-normal text-slate-500">
+                            ({person?.pno_number || '—'})
+                          </span>
+                        </p>
                         <span
-                          className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${getDutyToneLight(
-                            dutyType?.badge_tone
-                          )}`}
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            dep.status === 'CANCELLED'
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
                         >
-                          {dutyType
-                            ? language === 'hi'
-                              ? dutyType.name_hi
-                              : dutyType.name_en
-                            : dep.duty_type_code}
+                          {dep.status}
                         </span>
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-600">
-                        {dep.ravanagi_gd_no} · {formatTimestampIst(dep.started_at, language)}
-                      </td>
-                      <td className="px-3 py-2.5 text-emerald-700">
-                        {dep.return_gd_no || '—'} ·{' '}
-                        {dep.returned_at ? formatTimestampIst(dep.returned_at, language) : '—'}
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-500">
-                        {dep.return_remarks || dep.duty_location || '—'}
-                      </td>
-                    </tr>
+                      </div>
+                      <p className="text-[11px] text-slate-600">
+                        {dutyType
+                          ? language === 'hi'
+                            ? dutyType.name_hi
+                            : dutyType.name_en
+                          : dep.duty_type_code}{' '}
+                        · Dep GD: {dep.ravanagi_gd_no}
+                      </p>
+                      <p className="text-[11px] text-emerald-700">
+                        Ret GD: {dep.return_gd_no || '—'} ·{' '}
+                        {dep.returned_at
+                          ? formatTimestampIst(dep.returned_at, language)
+                          : '—'}
+                      </p>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
+              </div>
+
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2.5">{language === 'hi' ? 'कार्मिक' : 'Personnel'}</th>
+                      <th className="px-3 py-2.5">{language === 'hi' ? 'ड्यूटी' : 'Duty'}</th>
+                      <th className="px-3 py-2.5">{language === 'hi' ? 'स्थिति' : 'Status'}</th>
+                      <th className="px-3 py-2.5">{language === 'hi' ? 'रवानगी GD' : 'Ravanagi GD'}</th>
+                      <th className="px-3 py-2.5">{language === 'hi' ? 'वापसी GD' : 'Return GD'}</th>
+                      <th className="px-3 py-2.5">{language === 'hi' ? 'विवरण' : 'Remarks'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredRecentDeployments.map((dep) => {
+                      const person = staffById[dep.personnel_id];
+                      const dutyType = typesByCode[dep.duty_type_code];
+                      return (
+                        <tr key={dep.id}>
+                          <td className="px-3 py-2.5 font-semibold text-[#0F2744]">
+                            {person?.full_name ?? dep.personnel_id}{' '}
+                            <span className="font-normal text-slate-500">
+                              ({person?.pno_number || '—'})
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span
+                              className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${getDutyToneLight(
+                                dutyType?.badge_tone
+                              )}`}
+                            >
+                              {dutyType
+                                ? language === 'hi'
+                                  ? dutyType.name_hi
+                                  : dutyType.name_en
+                                : dep.duty_type_code}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                dep.status === 'CANCELLED'
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : 'bg-emerald-100 text-emerald-800'
+                              }`}
+                            >
+                              {dep.status}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-600">
+                            {dep.ravanagi_gd_no} · {formatTimestampIst(dep.started_at, language)}
+                          </td>
+                          <td className="px-3 py-2.5 text-emerald-700">
+                            {dep.return_gd_no || '—'} ·{' '}
+                            {dep.returned_at
+                              ? formatTimestampIst(dep.returned_at, language)
+                              : '—'}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-500">
+                            {dep.return_remarks || dep.duty_location || '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -1342,6 +1873,8 @@ export function UnitDutiesWorkspace({
                 <button
                   type="button"
                   onClick={() => {
+                    setIsOutModalOpen(false);
+                    setReopenOutModalAfterCatalog(true);
                     setCatNameEn('');
                     setCatNameHi('');
                     setCatShortLabel('');
@@ -1377,24 +1910,19 @@ export function UnitDutiesWorkspace({
                 value={outGdNo}
                 onChange={(e) => setOutGdNo(e.target.value)}
                 required
-                placeholder={language === 'hi' ? 'उदा. GD-42 / 08:30 AM' : 'e.g. GD-42'}
+                placeholder={language === 'hi' ? 'उदा. GD-42' : 'e.g. GD-42'}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#0F2744]"
               />
             </div>
 
             <div>
               <label className="text-xs font-semibold text-slate-700">
-                {language === 'hi' ? 'ड्यूटी पॉइंट / लोकेशन' : 'Duty Point / Location'}
+                {language === 'hi' ? 'रवानगी दिनांक व समय (IST)' : 'Departure Date & Time (IST)'}
               </label>
               <input
-                type="text"
-                value={outLocation}
-                onChange={(e) => setOutLocation(e.target.value)}
-                placeholder={
-                  language === 'hi'
-                    ? 'जैसे RJB गेट-3 या बैरियर-2'
-                    : 'e.g. RJB Sector 2 / Barrier 4'
-                }
+                type="datetime-local"
+                value={outStartedLocal}
+                onChange={(e) => setOutStartedLocal(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#0F2744]"
               />
             </div>
@@ -1408,6 +1936,23 @@ export function UnitDutiesWorkspace({
                 min={getTodayIstYmd()}
                 value={outExpectedDate}
                 onChange={(e) => setOutExpectedDate(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#0F2744]"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="text-xs font-semibold text-slate-700">
+                {language === 'hi' ? 'ड्यूटी पॉइंट / लोकेशन' : 'Duty Point / Location'}
+              </label>
+              <input
+                type="text"
+                value={outLocation}
+                onChange={(e) => setOutLocation(e.target.value)}
+                placeholder={
+                  language === 'hi'
+                    ? 'जैसे RJB गेट-3 या बैरियर-2'
+                    : 'e.g. RJB Sector 2 / Barrier 4'
+                }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#0F2744]"
               />
             </div>
@@ -1508,6 +2053,101 @@ export function UnitDutiesWorkspace({
         </form>
       </Modal>
 
+      {/* MODAL: Edit Active Out-Duty */}
+      <Modal
+        open={editingDep !== null}
+        onClose={() => {
+          if (!isSavingEdit) setEditingDep(null);
+        }}
+        title={language === 'hi' ? 'बाहरी ड्यूटी विवरण सुधारें' : 'Edit Out-Duty Entry'}
+      >
+        <form onSubmit={handleSaveEditOutDuty} className="space-y-3">
+          <div>
+            <label className="text-xs font-semibold text-slate-700">
+              {language === 'hi' ? 'ड्यूटी प्रकार *' : 'Duty Type *'}
+            </label>
+            <select
+              value={editDutyTypeCode}
+              onChange={(e) => setEditDutyTypeCode(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            >
+              {(data?.externalDutyTypes ?? []).map((t) => (
+                <option key={t.code} value={t.code}>
+                  {language === 'hi' ? `${t.name_hi} (${t.name_en})` : t.name_en}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="text-xs font-semibold text-slate-700">
+                {language === 'hi' ? 'रवानगी GD संख्या *' : 'Ravanagi GD *'}
+              </label>
+              <input
+                type="text"
+                required
+                value={editGdNo}
+                onChange={(e) => setEditGdNo(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-700">
+                {language === 'hi' ? 'रवानगी दिनांक व समय' : 'Departure Time'}
+              </label>
+              <input
+                type="datetime-local"
+                value={editStartedLocal}
+                onChange={(e) => setEditStartedLocal(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="text-xs font-semibold text-slate-700">
+                {language === 'hi' ? 'ड्यूटी पॉइंट' : 'Location'}
+              </label>
+              <input
+                type="text"
+                value={editLocation}
+                onChange={(e) => setEditLocation(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-700">
+                {language === 'hi' ? 'संभावित वापसी तिथि' : 'Expected Return'}
+              </label>
+              <input
+                type="date"
+                value={editExpectedDate}
+                onChange={(e) => setEditExpectedDate(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditingDep(null)}
+              disabled={isSavingEdit}
+              className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700"
+            >
+              {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              disabled={isSavingEdit}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white"
+            >
+              {isSavingEdit && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {language === 'hi' ? 'सुधार सेव करें' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
       {/* MODAL: Return from Out-Duty */}
       <Modal
         open={returnTargetIds.length > 0}
@@ -1531,6 +2171,17 @@ export function UnitDutiesWorkspace({
               onChange={(e) => setReturnGdNo(e.target.value)}
               required
               placeholder={language === 'hi' ? 'उदा. GD-19' : 'e.g. GD-19'}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#0F2744]"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-semibold text-slate-700">
+              {language === 'hi' ? 'वापसी दिनांक व समय (IST)' : 'Return Date & Time (IST)'}
+            </label>
+            <input
+              type="datetime-local"
+              value={returnTimeLocal}
+              onChange={(e) => setReturnTimeLocal(e.target.value)}
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#0F2744]"
             />
           </div>
@@ -1568,11 +2219,135 @@ export function UnitDutiesWorkspace({
         </form>
       </Modal>
 
+      {/* MODAL: Cancel Mistaken Out-Duty Entry */}
+      <Modal
+        open={cancelTargetIds.length > 0}
+        onClose={() => {
+          if (!isSavingCancel) setCancelTargetIds([]);
+        }}
+        title={
+          language === 'hi'
+            ? `बाहरी ड्यूटी प्रविष्टि रद्द करें (${cancelTargetIds.length})`
+            : `Cancel Out-Duty Entry (${cancelTargetIds.length})`
+        }
+        subtitle={
+          language === 'hi'
+            ? 'त्रुटिवश हुई प्रविष्टि रद्द करने पर कर्मी तुरंत वापस उपलब्ध बल में गिना जाएगा।'
+            : 'Use this when a departure was entered by mistake.'
+        }
+      >
+        <form onSubmit={handleConfirmCancelOutDuty} className="space-y-3">
+          <div>
+            <label className="text-xs font-semibold text-slate-700">
+              {language === 'hi' ? 'रद्द करने का कारण (वैकल्पिक)' : 'Cancellation Reason'}
+            </label>
+            <input
+              type="text"
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder={
+                language === 'hi'
+                  ? 'उदा. गलत नाम/ड्यूटी का चयन'
+                  : 'e.g. Entered wrong personnel by mistake'
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setCancelTargetIds([])}
+              disabled={isSavingCancel}
+              className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700"
+            >
+              {language === 'hi' ? 'पीछे जाएं' : 'Back'}
+            </button>
+            <button
+              type="submit"
+              disabled={isSavingCancel}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-700 px-4 py-2 text-xs font-semibold text-white"
+            >
+              {isSavingCancel && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <Trash2 className="h-3.5 w-3.5" />
+              {language === 'hi' ? 'हाँ, प्रविष्टि रद्द करें' : 'Confirm Cancel'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* MODAL: Edit Station Post Note */}
+      <Modal
+        open={editingNotePerson !== null}
+        onClose={() => {
+          if (!savingSinglePostId) setEditingNotePerson(null);
+        }}
+        title={
+          editingNotePerson
+            ? `${editingNotePerson.full_name} — ${
+                language === 'hi' ? 'कार्य-पद विवरण' : 'Post Note / Beat'
+              }`
+            : ''
+        }
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!editingNotePerson) return;
+            void handleAssignDutyPost(
+              [editingNotePerson.id],
+              editingNotePerson.duty_post_code ?? null,
+              noteInput.trim(),
+              editingNotePerson.id
+            );
+          }}
+          className="space-y-3"
+        >
+          <div>
+            <label className="text-xs font-semibold text-slate-700">
+              {language === 'hi' ? 'चौकी / बीट / डेस्क टिप्पणी' : 'Beat / Chowki / Desk Note'}
+            </label>
+            <input
+              type="text"
+              maxLength={120}
+              value={noteInput}
+              onChange={(e) => setNoteInput(e.target.value)}
+              placeholder={
+                language === 'hi'
+                  ? 'उदा. चौकी नाका / शाम शिफ्ट GD / बीट-2'
+                  : 'e.g. Chowki Naka / Beat-2 / Morning Shift'
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditingNotePerson(null)}
+              className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700"
+            >
+              {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              className="rounded-lg bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white"
+            >
+              {language === 'hi' ? 'सेव करें' : 'Save Note'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
       {/* MODAL: Add New Custom Duty Post or Out-Duty Type */}
       <Modal
         open={catalogModalKind !== null}
         onClose={() => {
-          if (!isSavingCatalog) setCatalogModalKind(null);
+          if (!isSavingCatalog) {
+            setCatalogModalKind(null);
+            if (reopenOutModalAfterCatalog) {
+              setReopenOutModalAfterCatalog(false);
+              setIsOutModalOpen(true);
+            }
+          }
         }}
         title={
           catalogModalKind === 'EXTERNAL_DUTY_TYPE'
@@ -1586,7 +2361,7 @@ export function UnitDutiesWorkspace({
         subtitle={
           language === 'hi'
             ? 'यह सभी मुंशी, SHO व Live TV बोर्ड में तुरंत उपलब्ध होगा।'
-            : 'Immediately available across Munshi GD Desk, SHO Unit Force, and Live TV Board.'
+            : 'Immediately available across Munshi GD Desk, SHO Unit Force, and District Boards.'
         }
       >
         <form onSubmit={handleAddCustomCatalog} className="space-y-3">
@@ -1679,15 +2454,21 @@ export function UnitDutiesWorkspace({
                 onChange={(e) => setCatDedicatedTvCol(e.target.checked)}
               />
               {language === 'hi'
-                ? 'TV बोर्ड पर अलग गिनती में दिखाएँ'
-                : 'Highlight separately on Live TV Board'}
+                ? 'बल बोर्ड पर अलग कॉलम में दिखाएँ'
+                : 'Highlight as dedicated column on Force Board'}
             </label>
           )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setCatalogModalKind(null)}
+              onClick={() => {
+                setCatalogModalKind(null);
+                if (reopenOutModalAfterCatalog) {
+                  setReopenOutModalAfterCatalog(false);
+                  setIsOutModalOpen(true);
+                }
+              }}
               disabled={isSavingCatalog}
               className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >

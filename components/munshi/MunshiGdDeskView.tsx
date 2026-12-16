@@ -13,6 +13,7 @@ import {
   LogOut as LogOutIcon,
   Plus,
   Printer,
+  RefreshCw,
   Search,
   ShieldAlert,
   XCircle,
@@ -276,6 +277,8 @@ export function MunshiGdDeskView() {
   const [transferRequests, setTransferRequests] = useState<UnitTransferRequest[]>([]);
   const [activeOutDutyCount, setActiveOutDutyCount] = useState<number>(0);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [returnedVisibleLimit, setReturnedVisibleLimit] = useState(30);
   const [activeTab, setActiveTab] = useState<DeskTab>('APPROVED');
   const [transferSubTab, setTransferSubTab] = useState<'OUTGOING' | 'INCOMING'>(
     'OUTGOING'
@@ -330,8 +333,9 @@ export function MunshiGdDeskView() {
     languageRef.current = language;
   }, [language]);
 
-  const reloadDesk = useCallback(async () => {
+  const reloadDesk = useCallback(async (manual: boolean = false) => {
     if (!profileId) return;
+    if (manual) setIsRefreshing(true);
     try {
       const res = await fetchMunshiDeskData(profileId, profileUnitId);
       setApplications(res.applications);
@@ -352,6 +356,7 @@ export function MunshiGdDeskView() {
       );
     } finally {
       setIsLoading(false);
+      if (manual) setIsRefreshing(false);
     }
   }, [profileId, profileUnitId, toast]);
 
@@ -390,6 +395,35 @@ export function MunshiGdDeskView() {
       cancelled = true;
     };
   }, [profileId, profileUnitId, toast]);
+
+  useEffect(() => {
+    if (!profileId || coveredUnits.length === 0) return;
+    const supabase = createClient();
+    const triggerRefresh = () => void reloadDesk(false);
+
+    const channel = supabase
+      .channel(`munshi-gd-desk-live-${profileId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'leave_applications' },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'unit_transfer_requests' },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'external_duty_deployments' },
+        triggerRefresh
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [profileId, coveredUnits.length, reloadDesk]);
 
   const coveredUnitIdSet = useMemo(() => {
     const ids = coveredUnits.map((u) => u.id);
@@ -1027,19 +1061,31 @@ export function MunshiGdDeskView() {
         </div>
 
         {(coveredUnitIdSet.size > 0 || profile.unit_id) && (
-          <button
-            type="button"
-            disabled={isLoading}
-            onClick={() => window.print()}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-50"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            <span>
-              {language === 'hi'
-                ? 'दैनिक जीडी अवकाश रजिस्टर प्रिंट'
-                : 'Print Daily GD Register'}
-            </span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isLoading || isRefreshing}
+              onClick={() => void reloadDesk(true)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span>{language === 'hi' ? 'रिफ्रेश' : 'Refresh'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={() => window.print()}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span>
+                {language === 'hi'
+                  ? 'दैनिक जीडी अवकाश रजिस्टर प्रिंट'
+                  : 'Print Daily GD Register'}
+              </span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -1154,6 +1200,7 @@ export function MunshiGdDeskView() {
                     onClick={() => {
                       setActiveTab(tab.key);
                       setPrioritySlice('NONE');
+                      setSearchQuery('');
                       if (tab.key === 'TRANSFER_RAVANAGI') {
                         suppressNullSyncRef.current = false;
                         router.replace(`${pathname}?tab=transfers`, { scroll: false });
@@ -1272,8 +1319,8 @@ export function MunshiGdDeskView() {
                       <Plus className="h-3.5 w-3.5" />
                       <span>
                         {language === 'hi'
-                          ? '+ स्थानान्तरण रवानगी अनुरोध'
-                          : '+ Request Transfer Ravanagi'}
+                          ? 'स्थानान्तरण रवानगी अनुरोध'
+                          : 'Request Transfer Ravanagi'}
                       </span>
                     </button>
                   )}
@@ -1289,6 +1336,12 @@ export function MunshiGdDeskView() {
           ) : activeTab === 'UNIT_DUTIES' ? (
             <UnitDutiesWorkspace
               language={language}
+              preferredUnitId={
+                unitFilter !== 'ALL' ? unitFilter : coveredUnits[0]?.id
+              }
+              onUnitChange={(uid) => {
+                if (coveredUnits.length > 1) setUnitFilter(uid);
+              }}
               onDataChanged={() => void reloadDesk()}
             />
           ) : activeTab === 'TRANSFER_RAVANAGI' ? (
@@ -1601,17 +1654,24 @@ export function MunshiGdDeskView() {
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
               <CheckCircle2 className="mx-auto h-8 w-8 text-slate-400" />
               <p className="mt-3 text-sm font-semibold text-slate-900">
-                No records in this category
+                {language === 'hi'
+                  ? 'इस श्रेणी में कोई प्रविष्टि नहीं है'
+                  : 'No records in this category'}
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                Applications in your unit with status {activeTab} will appear here.
+                {language === 'hi'
+                  ? `${activeTab} स्थिति वाले आवेदन यहाँ दिखाई देंगे।`
+                  : `Applications in your unit with status ${activeTab} will appear here.`}
               </p>
             </div>
           ) : (
             <>
               {/* Mobile Card View — GD Desk (< 768px) */}
               <div className="space-y-3 md:hidden">
-                {filteredApps.map((app) => {
+                {(activeTab === 'RETURNED'
+                  ? filteredApps.slice(0, returnedVisibleLimit)
+                  : filteredApps
+                ).map((app) => {
                   const applicant = applicantsById[app.applicant_id];
                   const rank = applicant?.rank_id
                     ? ranksById[applicant.rank_id]
@@ -1728,16 +1788,31 @@ export function MunshiGdDeskView() {
                   <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
                   <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
-                      <th className="px-4 py-3.5">Personnel / PNO</th>
-                      <th className="px-4 py-3.5">Leave &amp; Dates</th>
-                      <th className="px-4 py-3.5">Schedule (IST)</th>
-                      <th className="px-4 py-3.5">GD Entries</th>
-                      <th className="px-4 py-3.5">Status</th>
-                      <th className="px-4 py-3.5 text-right">Actions</th>
+                      <th className="px-4 py-3.5">
+                        {language === 'hi' ? 'कार्मिक / PNO' : 'Personnel / PNO'}
+                      </th>
+                      <th className="px-4 py-3.5">
+                        {language === 'hi' ? 'अवकाश व तिथि' : 'Leave & Dates'}
+                      </th>
+                      <th className="px-4 py-3.5">
+                        {language === 'hi' ? 'समय सारणी (IST)' : 'Schedule (IST)'}
+                      </th>
+                      <th className="px-4 py-3.5">
+                        {language === 'hi' ? 'जीडी प्रविष्टि' : 'GD Entries'}
+                      </th>
+                      <th className="px-4 py-3.5">
+                        {language === 'hi' ? 'स्थिति' : 'Status'}
+                      </th>
+                      <th className="px-4 py-3.5 text-right">
+                        {language === 'hi' ? 'कार्रवाई' : 'Actions'}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredApps.map((app) => {
+                    {(activeTab === 'RETURNED'
+                      ? filteredApps.slice(0, returnedVisibleLimit)
+                      : filteredApps
+                    ).map((app) => {
                       const applicant = applicantsById[app.applicant_id];
                       const rank = applicant?.rank_id
                         ? ranksById[applicant.rank_id]
@@ -1873,6 +1948,20 @@ export function MunshiGdDeskView() {
                 </table>
               </div>
             </div>
+
+            {activeTab === 'RETURNED' && filteredApps.length > returnedVisibleLimit && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => setReturnedVisibleLimit((prev) => prev + 30)}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-[#0F2744] hover:bg-slate-50"
+                >
+                  {language === 'hi'
+                    ? `और दिखाएँ (${filteredApps.length - returnedVisibleLimit} शेष)`
+                    : `Show More (${filteredApps.length - returnedVisibleLimit} remaining)`}
+                </button>
+              </div>
+            )}
             </>
           )}
         </>

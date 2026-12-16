@@ -17,6 +17,7 @@ import {
   Users,
   UsersRound,
 } from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
@@ -62,7 +63,7 @@ type ActiveLeaveSnippet = Pick<
   'id' | 'applicant_id' | 'status' | 'leave_type' | 'start_date' | 'end_date'
 >;
 
-type DutyStatus = 'ON_DUTY' | 'OUT_DUTY' | 'ON_LEAVE' | 'OVERSTAY';
+type DutyStatus = 'ON_DUTY' | 'APPROVED_READY' | 'OUT_DUTY' | 'ON_LEAVE' | 'OVERSTAY';
 type RankBucketKey = 'INSP' | 'SI' | 'HC' | 'CONST' | 'CO' | 'OTHER';
 
 const ISSUE_TYPE_LABELS: Record<
@@ -236,6 +237,53 @@ export function UnitForceView() {
     };
   }, [profileId, applyPayload, showDedupedError]);
 
+  useEffect(() => {
+    if (!selectedUnitId) return;
+    const supabase = createClient();
+    const syncUnit = () =>
+      void fetchUnitForceFromApi(selectedUnitId)
+        .then(applyPayload)
+        .catch(() => undefined);
+
+    const ch = supabase
+      .channel(`unit-force-live-${selectedUnitId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'leave_applications',
+          filter: `unit_id=eq.${selectedUnitId}`,
+        },
+        syncUnit
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'external_duty_deployments',
+          filter: `unit_id=eq.${selectedUnitId}`,
+        },
+        syncUnit
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'profiles',
+          filter: `unit_id=eq.${selectedUnitId}`,
+        },
+        syncUnit
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(ch);
+    };
+  }, [selectedUnitId, applyPayload]);
+
   const loadUnitForce = useCallback(
     async (unitId: string) => {
       if (!unitId) return;
@@ -301,7 +349,7 @@ export function UnitForceView() {
             : activeDeployment
               ? 'OUT_DUTY'
               : activeLeave
-                ? 'ON_LEAVE'
+                ? 'APPROVED_READY'
                 : 'ON_DUTY';
       const bucket = getRankBucket(rank);
       return { member, rank, activeLeave, activeDeployment, dutyStatus, bucket };
@@ -632,6 +680,7 @@ export function UnitForceView() {
             <UnitDutiesWorkspace
               language={language}
               preferredUnitId={selectedUnitId}
+              hideUnitSelector
               onDataChanged={() => void loadUnitForce(selectedUnitId)}
             />
           ) : (
@@ -814,6 +863,9 @@ export function UnitForceView() {
               <option value="ON_DUTY">
                 {language === 'hi' ? 'थाने पर उपस्थित (On Duty)' : 'Present at Unit'}
               </option>
+              <option value="APPROVED_READY">
+                {language === 'hi' ? 'अवकाश स्वीकृत (रवानगी शेष)' : 'Approved (Not Departed)'}
+              </option>
               <option value="OUT_DUTY">
                 {language === 'hi' ? 'बाहरी ड्यूटी (RJB / Yellow)' : 'Out-Duty (RJB / Yellow)'}
               </option>
@@ -869,6 +921,13 @@ export function UnitForceView() {
                           <CheckCircle2 className="h-3 w-3" />
                           <span>{language === 'hi' ? 'थाने पर ड्यूटी' : 'At Unit'}</span>
                         </span>
+                      ) : dutyStatus === 'APPROVED_READY' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-800">
+                          <Clock className="h-3 w-3" />
+                          <span>
+                            {language === 'hi' ? 'स्वीकृत (रवानगी शेष)' : 'Approved (Not Out)'}
+                          </span>
+                        </span>
                       ) : dutyStatus === 'OUT_DUTY' && activeDeployment ? (
                         <span
                           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getDutyToneLight(
@@ -921,7 +980,10 @@ export function UnitForceView() {
                       )}
                     </div>
 
-                    {activeLeave && dutyStatus !== 'ON_DUTY' && (
+                    {activeLeave &&
+                      (dutyStatus === 'ON_LEAVE' ||
+                        dutyStatus === 'OVERSTAY' ||
+                        dutyStatus === 'APPROVED_READY') && (
                       <p className="mt-2 text-xs text-slate-600">
                         {activeLeave.leave_type} ·{' '}
                         {formatDisplayDate(activeLeave.start_date, language)} –{' '}
@@ -1029,6 +1091,24 @@ export function UnitForceView() {
                               <CheckCircle2 className="h-3 w-3" />
                               <span>{language === 'hi' ? 'थाने पर ड्यूटी' : 'On Duty'}</span>
                             </span>
+                          ) : dutyStatus === 'APPROVED_READY' ? (
+                            <div>
+                              <span className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-800">
+                                <Clock className="h-3 w-3" />
+                                <span>
+                                  {language === 'hi'
+                                    ? 'अवकाश स्वीकृत (रवानगी शेष)'
+                                    : 'Approved (At Unit)'}
+                                </span>
+                              </span>
+                              {activeLeave && (
+                                <p className="mt-0.5 text-[10px] text-slate-500">
+                                  {activeLeave.leave_type} ·{' '}
+                                  {formatDisplayDate(activeLeave.start_date, language)} –{' '}
+                                  {formatDisplayDate(activeLeave.end_date, language)}
+                                </p>
+                              )}
+                            </div>
                           ) : dutyStatus === 'OUT_DUTY' && activeDeployment ? (
                             <div>
                               <span

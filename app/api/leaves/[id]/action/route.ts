@@ -81,6 +81,8 @@ export async function POST(
       );
     }
 
+    await supabase.rpc('expire_unactioned_leaves');
+
     const { data, error } = await supabase.rpc('process_leave_action', {
       p_application_id: id,
       p_action: action,

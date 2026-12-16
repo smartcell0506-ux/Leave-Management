@@ -40,6 +40,16 @@ export async function GET(request: Request) {
     }
 
     const adminClient = makeAdminClient(supabaseUrl, serviceRoleKey);
+    const { data: callerProfile } = await adminClient
+      .from('profiles')
+      .select('is_active')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    if (!(callerProfile as { is_active?: boolean } | null)?.is_active) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     const url = new URL(request.url);
     const includeInactive = url.searchParams.get('includeInactive') === '1';
 
@@ -110,7 +120,12 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = (await request.json()) as {
+    const rawBody = await request.json().catch(() => null);
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+    }
+
+    const body = rawBody as {
       kind?: string;
       code?: string;
       name_en?: string;
@@ -119,11 +134,21 @@ export async function POST(request: Request) {
       is_station_desk?: boolean;
       badge_tone?: string;
       show_dedicated_tv_col?: boolean;
+      sort_order?: number;
     };
 
-    const kind = body.kind === 'EXTERNAL_DUTY_TYPE' ? 'EXTERNAL_DUTY_TYPE' : 'DUTY_POST';
-    const nameEn = (body.name_en ?? '').trim();
-    const nameHi = (body.name_hi ?? '').trim() || nameEn;
+    if (body.kind !== 'DUTY_POST' && body.kind !== 'EXTERNAL_DUTY_TYPE') {
+      return NextResponse.json(
+        { error: 'kind must be DUTY_POST or EXTERNAL_DUTY_TYPE.' },
+        { status: 400 }
+      );
+    }
+    const kind = body.kind;
+    const nameEn = typeof body.name_en === 'string' ? body.name_en.trim() : '';
+    const nameHi =
+      typeof body.name_hi === 'string' && body.name_hi.trim()
+        ? body.name_hi.trim()
+        : nameEn;
 
     if (!nameEn || nameEn.length < 2 || nameEn.length > 60) {
       return NextResponse.json(
@@ -132,16 +157,23 @@ export async function POST(request: Request) {
       );
     }
 
-    const generatedCode = sanitizeCatalogCode(body.code || nameEn);
+    const generatedCode = sanitizeCatalogCode(
+      typeof body.code === 'string' && body.code.trim() ? body.code : nameEn
+    );
     if (!generatedCode || generatedCode.length < 2) {
       return NextResponse.json(
-        { error: 'Could not derive a valid code from the name. Please use English letters/numbers.' },
+        { error: 'Could not derive a valid code from the name. Use English letters/numbers.' },
         { status: 400 }
       );
     }
 
     const shortLabel =
-      (body.short_label ?? '').trim().slice(0, 14) || nameEn.slice(0, 10);
+      (typeof body.short_label === 'string' ? body.short_label.trim() : '').slice(0, 14) ||
+      nameEn.slice(0, 10);
+    const sortOrder =
+      typeof body.sort_order === 'number' && Number.isFinite(body.sort_order)
+        ? Math.round(body.sort_order)
+        : 200;
 
     if (kind === 'DUTY_POST') {
       const { data: existing } = await adminClient
@@ -166,7 +198,7 @@ export async function POST(request: Request) {
           short_label: shortLabel,
           is_station_desk: Boolean(body.is_station_desk),
           is_system: false,
-          sort_order: 200,
+          sort_order: sortOrder,
           is_active: true,
           created_by: scope.caller.id,
         })
@@ -174,7 +206,8 @@ export async function POST(request: Request) {
         .single();
 
       if (insertErr) {
-        return NextResponse.json({ error: insertErr.message }, { status: 400 });
+        const status = insertErr.code === '23505' ? 409 : 400;
+        return NextResponse.json({ error: insertErr.message }, { status });
       }
 
       await adminClient.from('admin_audit_logs').insert({
@@ -218,7 +251,7 @@ export async function POST(request: Request) {
         badge_tone: badgeTone,
         show_dedicated_tv_col: Boolean(body.show_dedicated_tv_col),
         is_system: false,
-        sort_order: 200,
+        sort_order: sortOrder,
         is_active: true,
         created_by: scope.caller.id,
       })
@@ -226,7 +259,8 @@ export async function POST(request: Request) {
       .single();
 
     if (insertTypeErr) {
-      return NextResponse.json({ error: insertTypeErr.message }, { status: 400 });
+      const status = insertTypeErr.code === '23505' ? 409 : 400;
+      return NextResponse.json({ error: insertTypeErr.message }, { status });
     }
 
     await adminClient.from('admin_audit_logs').insert({
@@ -290,7 +324,12 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const body = (await request.json()) as {
+    const rawBody = await request.json().catch(() => null);
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+    }
+
+    const body = rawBody as {
       kind?: string;
       code?: string;
       name_en?: string;
@@ -303,8 +342,15 @@ export async function PATCH(request: Request) {
       sort_order?: number;
     };
 
-    const kind = body.kind === 'EXTERNAL_DUTY_TYPE' ? 'EXTERNAL_DUTY_TYPE' : 'DUTY_POST';
-    const code = (body.code ?? '').trim();
+    if (body.kind !== 'DUTY_POST' && body.kind !== 'EXTERNAL_DUTY_TYPE') {
+      return NextResponse.json(
+        { error: 'kind must be DUTY_POST or EXTERNAL_DUTY_TYPE.' },
+        { status: 400 }
+      );
+    }
+
+    const kind = body.kind;
+    const code = typeof body.code === 'string' ? body.code.trim() : '';
     if (!code) {
       return NextResponse.json({ error: 'code is required.' }, { status: 400 });
     }
@@ -330,16 +376,37 @@ export async function PATCH(request: Request) {
       if (typeof body.is_station_desk === 'boolean') {
         patch.is_station_desk = body.is_station_desk;
       }
+      if (Object.keys(patch).length === 0) {
+        return NextResponse.json(
+          { error: 'No valid fields provided for update.' },
+          { status: 400 }
+        );
+      }
+
       const { data: updated, error: updErr } = await adminClient
         .from('duty_posts')
         .update(patch)
         .eq('code', code)
         .select('*')
-        .single();
+        .maybeSingle();
 
       if (updErr) {
         return NextResponse.json({ error: updErr.message }, { status: 400 });
       }
+      if (!updated) {
+        return NextResponse.json({ error: `Duty post "${code}" not found.` }, { status: 404 });
+      }
+
+      await adminClient.from('admin_audit_logs').insert({
+        actor_id: caller.id,
+        actor_name: caller.full_name,
+        action_type: 'DUTY_POST_UPDATED',
+        entity_type: 'DUTY_POST',
+        entity_id: code,
+        target_label: code,
+        details: `Updated duty post fields: ${Object.keys(patch).join(', ')}`,
+      });
+
       return NextResponse.json({ item: updated, kind });
     }
 
@@ -352,17 +419,40 @@ export async function PATCH(request: Request) {
     ) {
       patch.badge_tone = body.badge_tone;
     }
+    if (Object.keys(patch).length === 0) {
+      return NextResponse.json(
+        { error: 'No valid fields provided for update.' },
+        { status: 400 }
+      );
+    }
 
     const { data: updatedType, error: updTypeErr } = await adminClient
       .from('external_duty_types')
       .update(patch)
       .eq('code', code)
       .select('*')
-      .single();
+      .maybeSingle();
 
     if (updTypeErr) {
       return NextResponse.json({ error: updTypeErr.message }, { status: 400 });
     }
+    if (!updatedType) {
+      return NextResponse.json(
+        { error: `External duty type "${code}" not found.` },
+        { status: 404 }
+      );
+    }
+
+    await adminClient.from('admin_audit_logs').insert({
+      actor_id: caller.id,
+      actor_name: caller.full_name,
+      action_type: 'EXTERNAL_DUTY_TYPE_UPDATED',
+      entity_type: 'EXTERNAL_DUTY_TYPE',
+      entity_id: code,
+      target_label: code,
+      details: `Updated external duty type fields: ${Object.keys(patch).join(', ')}`,
+    });
+
     return NextResponse.json({ item: updatedType, kind });
   } catch (err) {
     return NextResponse.json(

@@ -266,6 +266,7 @@ function isNavItemAllowed(
     );
 
   const hasMatchingSeatCode =
+    role === 'AUTHORITY' &&
     Boolean(item.seatCodes?.length) &&
     candidates.some((s) => {
       const upper = s.seat_code?.toUpperCase() ?? '';

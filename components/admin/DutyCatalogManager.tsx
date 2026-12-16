@@ -13,18 +13,19 @@ import {
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
+import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { getDutyToneLight } from '@/lib/duty-badges';
 import type { DutyBadgeTone, DutyPost, ExternalDutyType } from '@/types/database';
 
-const TONE_OPTIONS: DutyBadgeTone[] = [
-  'amber',
-  'orange',
-  'rose',
-  'violet',
-  'sky',
-  'indigo',
-  'emerald',
-  'slate',
+const TONE_OPTIONS: Array<{ value: DutyBadgeTone; en: string; hi: string }> = [
+  { value: 'amber', en: 'Amber (RJB)', hi: 'पीला-अंबर (RJB)' },
+  { value: 'orange', en: 'Orange (Yellow Zone)', hi: 'नारंगी (Yellow Zone)' },
+  { value: 'rose', en: 'Red / Rose', hi: 'लाल (Red)' },
+  { value: 'violet', en: 'Violet (VVIP)', hi: 'बैंगनी (VVIP)' },
+  { value: 'sky', en: 'Blue / Sky (Court)', hi: 'नीला (Court)' },
+  { value: 'indigo', en: 'Indigo', hi: 'गहरा नीला (Indigo)' },
+  { value: 'emerald', en: 'Green (Emerald)', hi: 'हरा (Green)' },
+  { value: 'slate', en: 'Grey (Slate)', hi: 'स्लेटी (Grey)' },
 ];
 
 async function fetchDutyCatalogData(): Promise<{
@@ -62,6 +63,7 @@ export function DutyCatalogManager() {
   const [nameEn, setNameEn] = useState('');
   const [nameHi, setNameHi] = useState('');
   const [shortLabel, setShortLabel] = useState('');
+  const [sortOrder, setSortOrder] = useState<number>(100);
   const [isStationDesk, setIsStationDesk] = useState(true);
   const [badgeTone, setBadgeTone] = useState<DutyBadgeTone>('indigo');
   const [showTvCol, setShowTvCol] = useState(false);
@@ -112,6 +114,7 @@ export function DutyCatalogManager() {
     setNameEn('');
     setNameHi('');
     setShortLabel('');
+    setSortOrder(200);
     setIsStationDesk(true);
     setBadgeTone('rose');
     setShowTvCol(false);
@@ -123,6 +126,7 @@ export function DutyCatalogManager() {
     setNameEn(post.name_en);
     setNameHi(post.name_hi);
     setShortLabel(post.short_label);
+    setSortOrder(post.sort_order ?? 100);
     setIsStationDesk(post.is_station_desk);
   }
 
@@ -132,6 +136,7 @@ export function DutyCatalogManager() {
     setNameEn(t.name_en);
     setNameHi(t.name_hi);
     setShortLabel(t.short_label);
+    setSortOrder(t.sort_order ?? 100);
     setBadgeTone(t.badge_tone);
     setShowTvCol(t.show_dedicated_tv_col);
   }
@@ -151,6 +156,7 @@ export function DutyCatalogManager() {
               name_en: nameEn.trim(),
               name_hi: nameHi.trim() || nameEn.trim(),
               short_label: shortLabel.trim() || nameEn.trim().slice(0, 10),
+              sort_order: Number.isFinite(sortOrder) ? sortOrder : 100,
               is_station_desk: isStationDesk,
             }
           : {
@@ -159,6 +165,7 @@ export function DutyCatalogManager() {
               name_en: nameEn.trim(),
               name_hi: nameHi.trim() || nameEn.trim(),
               short_label: shortLabel.trim() || nameEn.trim().slice(0, 10),
+              sort_order: Number.isFinite(sortOrder) ? sortOrder : 100,
               badge_tone: badgeTone,
               show_dedicated_tv_col: showTvCol,
             };
@@ -171,7 +178,16 @@ export function DutyCatalogManager() {
       const json = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(json.error || 'Failed to save catalog item');
 
-      toast.success(editingCode ? 'Updated' : 'Added', nameEn.trim());
+      toast.success(
+        editingCode
+          ? language === 'hi'
+            ? 'संपादित किया गया'
+            : 'Updated'
+          : language === 'hi'
+            ? 'नया विकल्प जोड़ा गया'
+            : 'Added',
+        nameEn.trim()
+      );
       setModalKind(null);
       await loadCatalog();
     } catch (err) {
@@ -224,8 +240,8 @@ export function DutyCatalogManager() {
           </h2>
           <p className="text-xs text-slate-500">
             {language === 'hi'
-              ? 'मुंशी, SHO व Live TV बोर्ड के लिए यहाँ से नए कार्य-पद (SSI, CCTNS आदि) या बाहरी ड्यूटी (RJB, Yellow Zone आदि) जोड़ें/संपादित करें।'
-              : 'Add or edit Station Duty Posts (SSI, CCTNS, GD, Malkhana) and External Duties (RJB, Yellow Zone, VVIP) used across Munshi, SHO & Live TV Board.'}
+              ? 'मुंशी, SHO व बल बोर्ड के लिए यहाँ से नए कार्य-पद (SSI, CCTNS आदि) या बाहरी ड्यूटी (RJB, Yellow Zone आदि) जोड़ें/संपादित करें।'
+              : 'Add or edit Station Duty Posts (SSI, CCTNS, GD, Malkhana) and External Duties (RJB, Yellow Zone, VVIP) used across Munshi, SHO & Force Boards.'}
           </p>
         </div>
 
@@ -240,162 +256,192 @@ export function DutyCatalogManager() {
         </button>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-2">
-        {/* Station Duty Posts */}
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Briefcase className="h-4 w-4 text-[#0F2744]" />
-              <h3 className="text-xs font-bold uppercase tracking-wide text-[#0F2744]">
-                {language === 'hi'
-                  ? `थाना कार्य-पद (${dutyPosts.length})`
-                  : `Station Duty Posts (${dutyPosts.length})`}
-              </h3>
+      {isLoading ? (
+        <TableSkeleton rows={4} columns={3} />
+      ) : (
+        <div className="grid gap-5 lg:grid-cols-2">
+          {/* Station Duty Posts */}
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Briefcase className="h-4 w-4 text-[#0F2744]" />
+                <h3 className="text-xs font-bold uppercase tracking-wide text-[#0F2744]">
+                  {language === 'hi'
+                    ? `थाना कार्य-पद (${dutyPosts.length})`
+                    : `Station Duty Posts (${dutyPosts.length})`}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => openAddModal('DUTY_POST')}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-2.5 py-1 text-[11px] font-semibold text-white"
+              >
+                <Plus className="h-3 w-3" />
+                {language === 'hi' ? 'नया पद' : 'Add Post'}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => openAddModal('DUTY_POST')}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-2.5 py-1 text-[11px] font-semibold text-white"
-            >
-              <Plus className="h-3 w-3" />
-              {language === 'hi' ? 'नया पद' : 'Add Post'}
-            </button>
+
+            {dutyPosts.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500">
+                {language === 'hi' ? 'कोई कार्य-पद उपलब्ध नहीं है।' : 'No duty posts configured.'}
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-200/70 rounded-lg border border-slate-200 bg-white">
+                {dutyPosts.map((post) => (
+                  <div
+                    key={post.code}
+                    className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-[#0F2744]">
+                          {language === 'hi' ? post.name_hi : post.name_en}
+                        </span>
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                          {post.short_label}
+                        </span>
+                        {post.is_station_desk && (
+                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                            {language === 'hi' ? 'थाना डेस्क' : 'Desk'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        {post.name_en} · <span className="font-mono">{post.code}</span> · #{post.sort_order}
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditPost(post)}
+                        className="rounded border border-slate-200 p-1 text-slate-600 hover:bg-slate-100"
+                        title={language === 'hi' ? 'संपादित करें' : 'Edit'}
+                      >
+                        <Edit2 className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={togglingCode === `DUTY_POST:${post.code}`}
+                        onClick={() =>
+                          void handleToggleActive('DUTY_POST', post.code, post.is_active)
+                        }
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          post.is_active
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {post.is_active
+                          ? language === 'hi'
+                            ? 'सक्रिय'
+                            : 'Active'
+                          : language === 'hi'
+                            ? 'निष्क्रिय'
+                            : 'Inactive'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          <div className="divide-y divide-slate-200/70 rounded-lg border border-slate-200 bg-white">
-            {dutyPosts.map((post) => (
-              <div
-                key={post.code}
-                className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-[#0F2744]">
-                      {language === 'hi' ? post.name_hi : post.name_en}
-                    </span>
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
-                      {post.short_label}
-                    </span>
-                    {post.is_station_desk && (
-                      <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                        Desk
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-slate-500">
-                    {post.name_en} · <span className="font-mono">{post.code}</span>
-                  </p>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => openEditPost(post)}
-                    className="rounded border border-slate-200 p-1 text-slate-600 hover:bg-slate-100"
-                    title="Edit"
-                  >
-                    <Edit2 className="h-3 w-3" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={togglingCode === `DUTY_POST:${post.code}`}
-                    onClick={() =>
-                      void handleToggleActive('DUTY_POST', post.code, post.is_active)
-                    }
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      post.is_active
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-slate-200 text-slate-600'
-                    }`}
-                  >
-                    {post.is_active ? 'Active' : 'Inactive'}
-                  </button>
-                </div>
+          {/* External Out-Duty Types */}
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <MapPin className="h-4 w-4 text-amber-700" />
+                <h3 className="text-xs font-bold uppercase tracking-wide text-[#0F2744]">
+                  {language === 'hi'
+                    ? `बाहरी ड्यूटी प्रकार (${dutyTypes.length})`
+                    : `External Duty Types (${dutyTypes.length})`}
+                </h3>
               </div>
-            ))}
+              <button
+                type="button"
+                onClick={() => openAddModal('EXTERNAL_DUTY_TYPE')}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-2.5 py-1 text-[11px] font-semibold text-white"
+              >
+                <Plus className="h-3 w-3" />
+                {language === 'hi' ? 'नई ड्यूटी' : 'Add Duty Type'}
+              </button>
+            </div>
+
+            {dutyTypes.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500">
+                {language === 'hi'
+                  ? 'कोई बाहरी ड्यूटी प्रकार उपलब्ध नहीं है।'
+                  : 'No external duty types configured.'}
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-200/70 rounded-lg border border-slate-200 bg-white">
+                {dutyTypes.map((dt) => (
+                  <div
+                    key={dt.code}
+                    className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-bold ${getDutyToneLight(
+                            dt.badge_tone
+                          )}`}
+                        >
+                          {language === 'hi' ? dt.name_hi : dt.name_en}
+                        </span>
+                        {dt.show_dedicated_tv_col && (
+                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                            {language === 'hi' ? 'अलग कॉलम' : 'Board Col'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        {dt.name_en} · <span className="font-mono">{dt.code}</span> · #{dt.sort_order}
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditType(dt)}
+                        className="rounded border border-slate-200 p-1 text-slate-600 hover:bg-slate-100"
+                        title={language === 'hi' ? 'संपादित करें' : 'Edit'}
+                      >
+                        <Edit2 className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={togglingCode === `EXTERNAL_DUTY_TYPE:${dt.code}`}
+                        onClick={() =>
+                          void handleToggleActive(
+                            'EXTERNAL_DUTY_TYPE',
+                            dt.code,
+                            dt.is_active
+                          )
+                        }
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          dt.is_active
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {dt.is_active
+                          ? language === 'hi'
+                            ? 'सक्रिय'
+                            : 'Active'
+                          : language === 'hi'
+                            ? 'निष्क्रिय'
+                            : 'Inactive'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
-
-        {/* External Out-Duty Types */}
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <MapPin className="h-4 w-4 text-amber-700" />
-              <h3 className="text-xs font-bold uppercase tracking-wide text-[#0F2744]">
-                {language === 'hi'
-                  ? `बाहरी ड्यूटी प्रकार (${dutyTypes.length})`
-                  : `External Duty Types (${dutyTypes.length})`}
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={() => openAddModal('EXTERNAL_DUTY_TYPE')}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-2.5 py-1 text-[11px] font-semibold text-white"
-            >
-              <Plus className="h-3 w-3" />
-              {language === 'hi' ? 'नई ड्यूटी' : 'Add Duty Type'}
-            </button>
-          </div>
-
-          <div className="divide-y divide-slate-200/70 rounded-lg border border-slate-200 bg-white">
-            {dutyTypes.map((dt) => (
-              <div
-                key={dt.code}
-                className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-bold ${getDutyToneLight(
-                        dt.badge_tone
-                      )}`}
-                    >
-                      {language === 'hi' ? dt.name_hi : dt.name_en}
-                    </span>
-                    {dt.show_dedicated_tv_col && (
-                      <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                        TV Col
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-0.5 text-[11px] text-slate-500">
-                    {dt.name_en} · <span className="font-mono">{dt.code}</span>
-                  </p>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => openEditType(dt)}
-                    className="rounded border border-slate-200 p-1 text-slate-600 hover:bg-slate-100"
-                    title="Edit"
-                  >
-                    <Edit2 className="h-3 w-3" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={togglingCode === `EXTERNAL_DUTY_TYPE:${dt.code}`}
-                    onClick={() =>
-                      void handleToggleActive(
-                        'EXTERNAL_DUTY_TYPE',
-                        dt.code,
-                        dt.is_active
-                      )
-                    }
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      dt.is_active
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-slate-200 text-slate-600'
-                    }`}
-                  >
-                    {dt.is_active ? 'Active' : 'Inactive'}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+      )}
 
       <Modal
         open={modalKind !== null}
@@ -405,17 +451,25 @@ export function DutyCatalogManager() {
         title={
           editingCode
             ? modalKind === 'DUTY_POST'
-              ? 'Edit Station Duty Post'
-              : 'Edit External Duty Type'
+              ? language === 'hi'
+                ? 'थाना कार्य-पद संपादित करें'
+                : 'Edit Station Duty Post'
+              : language === 'hi'
+                ? 'बाहरी ड्यूटी प्रकार संपादित करें'
+                : 'Edit External Duty Type'
             : modalKind === 'DUTY_POST'
-              ? 'Add New Station Duty Post'
-              : 'Add New External Duty Type'
+              ? language === 'hi'
+                ? 'नया थाना कार्य-पद जोड़ें'
+                : 'Add New Station Duty Post'
+              : language === 'hi'
+                ? 'नया बाहरी ड्यूटी प्रकार जोड़ें'
+                : 'Add New External Duty Type'
         }
       >
         <form onSubmit={handleSave} className="space-y-3">
           <div>
             <label className="text-xs font-semibold text-slate-700">
-              English Name *
+              {language === 'hi' ? 'अंग्रेज़ी नाम *' : 'English Name *'}
             </label>
             <input
               type="text"
@@ -427,7 +481,7 @@ export function DutyCatalogManager() {
           </div>
           <div>
             <label className="text-xs font-semibold text-slate-700">
-              Hindi Name (हिन्दी नाम)
+              {language === 'hi' ? 'हिन्दी नाम' : 'Hindi Name (हिन्दी नाम)'}
             </label>
             <input
               type="text"
@@ -439,7 +493,7 @@ export function DutyCatalogManager() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="text-xs font-semibold text-slate-700">
-                Short Badge Label
+                {language === 'hi' ? 'छोटा बैज नाम' : 'Short Badge Label'}
               </label>
               <input
                 type="text"
@@ -450,10 +504,26 @@ export function DutyCatalogManager() {
               />
             </div>
 
-            {modalKind === 'EXTERNAL_DUTY_TYPE' ? (
+            <div>
+              <label className="text-xs font-semibold text-slate-700">
+                {language === 'hi' ? 'क्रम संख्या (Sort Order)' : 'Sort Order'}
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={999}
+                value={sortOrder}
+                onChange={(e) => setSortOrder(Number(e.target.value) || 100)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          {modalKind === 'EXTERNAL_DUTY_TYPE' ? (
+            <>
               <div>
                 <label className="text-xs font-semibold text-slate-700">
-                  Badge Tone
+                  {language === 'hi' ? 'बैज रंग' : 'Badge Color'}
                 </label>
                 <select
                   value={badgeTone}
@@ -461,32 +531,33 @@ export function DutyCatalogManager() {
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
                   {TONE_OPTIONS.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
+                    <option key={t.value} value={t.value}>
+                      {language === 'hi' ? t.hi : t.en}
                     </option>
                   ))}
                 </select>
               </div>
-            ) : (
-              <label className="mt-5 flex items-center gap-2 text-xs font-medium text-slate-700">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
                 <input
                   type="checkbox"
-                  checked={isStationDesk}
-                  onChange={(e) => setIsStationDesk(e.target.checked)}
+                  checked={showTvCol}
+                  onChange={(e) => setShowTvCol(e.target.checked)}
                 />
-                Station Desk Role (Counted on TV Desk summary)
+                {language === 'hi'
+                  ? 'बल एवं ड्यूटी बोर्ड पर अलग कॉलम में दिखाएँ'
+                  : 'Show as dedicated column on Force Strength Board'}
               </label>
-            )}
-          </div>
-
-          {modalKind === 'EXTERNAL_DUTY_TYPE' && (
+            </>
+          ) : (
             <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
               <input
                 type="checkbox"
-                checked={showTvCol}
-                onChange={(e) => setShowTvCol(e.target.checked)}
+                checked={isStationDesk}
+                onChange={(e) => setIsStationDesk(e.target.checked)}
               />
-              Show Highlighted Breakdown on Live TV Board
+              {language === 'hi'
+                ? 'थाना कार्यालय / स्थिर डेस्क पद है'
+                : 'Station Desk Role (Counted on Desk Summary)'}
             </label>
           )}
 
@@ -497,7 +568,7 @@ export function DutyCatalogManager() {
               disabled={isSaving}
               className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700"
             >
-              Cancel
+              {language === 'hi' ? 'रद्द करें' : 'Cancel'}
             </button>
             <button
               type="submit"
@@ -506,7 +577,7 @@ export function DutyCatalogManager() {
             >
               {isSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Save
+              {language === 'hi' ? 'सेव करें' : 'Save'}
             </button>
           </div>
         </form>

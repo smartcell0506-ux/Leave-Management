@@ -120,6 +120,47 @@ function MobileBottomNav({
     }
 
     if (role === 'AUTHORITY') {
+      if (authorityLevel === 4) {
+        return [
+          {
+            id: 'mb-ssp-dash',
+            href: '/admin/dashboard',
+            label: language === 'hi' ? 'डैशबोर्ड' : 'Dashboard',
+            icon: 'layout-dashboard',
+            isActive: (p) => p.startsWith('/admin/dashboard'),
+          },
+          {
+            id: 'mb-ssp-tv',
+            href: '/admin/tv-board',
+            label: language === 'hi' ? 'लाइव टी.वी.' : 'Live TV',
+            icon: 'tv',
+            isActive: (p) => p.startsWith('/admin/tv-board'),
+          },
+          {
+            id: 'mb-ssp-force',
+            href: '/admin/force-strength',
+            label: language === 'hi' ? 'बल बोर्ड' : 'Force',
+            icon: 'users-round',
+            isActive: (p) => p.startsWith('/admin/force-strength'),
+          },
+          {
+            id: 'mb-pending',
+            href: '/authority/pending',
+            label: language === 'hi' ? 'लंबित' : 'Pending',
+            icon: 'clipboard-check',
+            badge: authorityPendingCount,
+            isActive: (p) => p.startsWith('/authority/pending'),
+          },
+          {
+            id: 'mb-my-leave',
+            href: '/applicant/dashboard',
+            label: language === 'hi' ? 'मेरा अवकाश' : 'My Leave',
+            icon: 'user-check',
+            isActive: (p) => p.startsWith('/applicant'),
+          },
+        ];
+      }
+
       const canViewUnitForce =
         authorityLevel === 1 || Boolean(hasLevel1Charge);
       return [
@@ -170,7 +211,15 @@ function MobileBottomNav({
           href: '/munshi/gd-desk',
           label: language === 'hi' ? 'जीडी डेस्क' : 'GD Desk',
           icon: 'book-open-check',
-          isActive: (p, t) => p.startsWith('/munshi/gd-desk') && t !== 'transfers',
+          isActive: (p, t) =>
+            p.startsWith('/munshi/gd-desk') && t !== 'transfers' && t !== 'duties',
+        },
+        {
+          id: 'mb-out-duties',
+          href: '/munshi/gd-desk?tab=duties',
+          label: language === 'hi' ? 'RJB/ड्यूटी' : 'Out-Duty',
+          icon: 'activity',
+          isActive: (p, t) => p.startsWith('/munshi/gd-desk') && t === 'duties',
         },
         {
           id: 'mb-active-leaves',
@@ -191,17 +240,7 @@ function MobileBottomNav({
           href: '/applicant/dashboard',
           label: language === 'hi' ? 'मेरा अवकाश' : 'My Leave',
           icon: 'layout-dashboard',
-          isActive: (p) =>
-            p === '/applicant/dashboard' ||
-            p.startsWith('/applicant/apply') ||
-            p.startsWith('/applicant/history'),
-        },
-        {
-          id: 'mb-profile',
-          href: '/applicant/profile',
-          label: language === 'hi' ? 'प्रोफ़ाइल' : 'Profile',
-          icon: 'user-check',
-          isActive: (p) => p.startsWith('/applicant/profile'),
+          isActive: (p) => p.startsWith('/applicant'),
         },
       ];
     }
@@ -215,6 +254,20 @@ function MobileBottomNav({
         isActive: (p) => p.startsWith('/admin/dashboard'),
       },
       {
+        id: 'mb-admin-force',
+        href: '/admin/force-strength',
+        label: language === 'hi' ? 'बल बोर्ड' : 'Force',
+        icon: 'users-round',
+        isActive: (p) => p.startsWith('/admin/force-strength'),
+      },
+      {
+        id: 'mb-admin-tv',
+        href: '/admin/tv-board',
+        label: language === 'hi' ? 'टी.वी. बोर्ड' : 'Live TV',
+        icon: 'tv',
+        isActive: (p) => p.startsWith('/admin/tv-board'),
+      },
+      {
         id: 'mb-admin-tracker',
         href: '/admin/master-leaves',
         label: language === 'hi' ? 'ट्रैकर' : 'Tracker',
@@ -224,17 +277,10 @@ function MobileBottomNav({
       {
         id: 'mb-admin-transfers',
         href: '/admin/transfer-requests',
-        label: language === 'hi' ? 'स्थानान्तरण' : 'Transfers',
+        label: language === 'hi' ? 'अनुरोध' : 'Requests',
         icon: 'arrow-left-right',
         badge: pendingTransferForceCount,
         isActive: (p) => p.startsWith('/admin/transfer-requests'),
-      },
-      {
-        id: 'mb-admin-users',
-        href: '/admin/users',
-        label: language === 'hi' ? 'कार्मिक' : 'Users',
-        icon: 'users',
-        isActive: (p) => p.startsWith('/admin/users'),
       },
     ];
   }, [
@@ -662,7 +708,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r border-slate-200 bg-white transition-all duration-200 lg:static ${
+        className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r border-slate-200 bg-white transition-all duration-200 lg:sticky lg:top-0 lg:h-screen ${
           isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         } ${isCollapsed ? 'lg:w-[72px]' : 'w-64'}`}
       >

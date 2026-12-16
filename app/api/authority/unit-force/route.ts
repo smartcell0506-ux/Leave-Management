@@ -177,6 +177,7 @@ export async function GET(request: Request) {
           .from('units')
           .select('id, name_en, name_hi, unit_type')
           .in('id', resolvedUnitIds)
+          .eq('is_active', true)
           .order('name_en', { ascending: true });
 
         if (unitsError) {
@@ -190,6 +191,12 @@ export async function GET(request: Request) {
     }
 
     if (units.length === 0) {
+      if (caller.role !== 'SUPER_ADMIN') {
+        return NextResponse.json(
+          { error: 'No active Level 1 unit assigned to your seat.' },
+          { status: 403 }
+        );
+      }
       return NextResponse.json({
         units: [],
         selectedUnitId: '',
@@ -197,6 +204,9 @@ export async function GET(request: Request) {
         ranks: [],
         activeLeavesByApplicant: {},
         reports: [],
+        dutyPosts: [],
+        externalDutyTypes: [],
+        activeDeployments: [],
       });
     }
 
@@ -206,15 +216,21 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Invalid unitId.' }, { status: 400 });
     }
     const allowedSet = new Set(units.map((u) => u.id));
+    if (requestedUnitId && !allowedSet.has(requestedUnitId)) {
+      return NextResponse.json(
+        { error: 'You are not authorized to inspect this unit.' },
+        { status: 403 }
+      );
+    }
     const preferredFromProfile =
       caller.unit_id && allowedSet.has(caller.unit_id) ? caller.unit_id : '';
-    const selectedUnitId =
-      requestedUnitId && allowedSet.has(requestedUnitId)
-        ? requestedUnitId
-        : preferredFromProfile || units[0].id;
+    const selectedUnitId = requestedUnitId || preferredFromProfile || units[0].id;
 
-    // Ensure overstay status is current (respecting 2-min authenticated cooldown)
-    await serverSupabase.rpc('flag_overstay_leaves');
+    // Ensure overstay and midnight expiry statuses are current
+    await Promise.allSettled([
+      serverSupabase.rpc('flag_overstay_leaves'),
+      serverSupabase.rpc('expire_unactioned_leaves'),
+    ]);
 
     const [staff, ranksRes, leavesRes, reportsRes, postsRes, typesRes, activeDepRes] =
       await Promise.all([

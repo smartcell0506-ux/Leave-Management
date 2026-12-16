@@ -167,24 +167,36 @@ async function fetchUnitLeaveStatusData(
   async function fetchAllApplications(): Promise<LeaveApplication[]> {
     const cutoffYmd = addDaysToYmd(getTodayIstYmd(), -180);
     const rows: LeaveApplication[] = [];
+    const seenIds = new Set<string>();
     const pageSize = 1000;
-    let from = 0;
-    while (true) {
-      const { data, error } = await supabase
-        .from('leave_applications')
-        .select('*')
-        .in('unit_id', mappedUnitIds)
-        .or(
-          `status.in.(APPROVED,DEPARTED,OVERSTAY),and(status.in.(REJECTED,RETURNED),start_date.gte.${cutoffYmd})`
-        )
-        .order('updated_at', { ascending: false })
-        .range(from, from + pageSize - 1);
-      if (error) throw error;
-      const batch = (data ?? []) as LeaveApplication[];
-      rows.push(...batch);
-      if (batch.length < pageSize) break;
-      from += pageSize;
+
+    async function fetchByColumn(col: 'unit_id' | 'routing_unit_id') {
+      let from = 0;
+      while (true) {
+        const { data, error } = await supabase
+          .from('leave_applications')
+          .select('*')
+          .in(col, mappedUnitIds)
+          .or(
+            `status.in.(APPROVED,DEPARTED,OVERSTAY),and(status.in.(REJECTED,RETURNED),start_date.gte.${cutoffYmd})`
+          )
+          .order('updated_at', { ascending: false })
+          .range(from, from + pageSize - 1);
+        if (error) throw error;
+        const batch = (data ?? []) as LeaveApplication[];
+        for (const item of batch) {
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            rows.push(item);
+          }
+        }
+        if (batch.length < pageSize) break;
+        from += pageSize;
+      }
     }
+
+    await Promise.all([fetchByColumn('unit_id'), fetchByColumn('routing_unit_id')]);
+    rows.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
     return rows;
   }
 
@@ -192,8 +204,9 @@ async function fetchUnitLeaveStatusData(
     supabase
       .from('units')
       .select('id, name_en, name_hi, unit_type')
-      .in('id', mappedUnitIds)
-      .order('name_en', { ascending: true }),
+      .eq('is_active', true)
+      .order('name_en', { ascending: true })
+      .range(0, 999),
     fetchAllApplications(),
     supabase.from('ranks').select('id, name_en, name_hi, code'),
     supabase
@@ -206,10 +219,12 @@ async function fetchUnitLeaveStatusData(
   if (ranksRes.error) throw ranksRes.error;
   if (seatsRes.error) throw seatsRes.error;
 
-  const mappedUnits = (unitsRes.data ?? []) as UnitSnippet[];
+  const allActiveUnits = (unitsRes.data ?? []) as UnitSnippet[];
+  const mappedIdSet = new Set(mappedUnitIds);
+  const mappedUnits = allActiveUnits.filter((u) => mappedIdSet.has(u.id));
 
   const unitsById: Record<string, UnitSnippet> = {};
-  mappedUnits.forEach((u) => {
+  allActiveUnits.forEach((u) => {
     unitsById[u.id] = u;
   });
 
@@ -990,7 +1005,10 @@ export function UnitLeaveStatusView() {
                   : null
               }
               unit={unitsById[detailApp.unit_id]}
-              routing={routingByUnit[detailApp.unit_id] ?? null}
+              routing={
+                routingByUnit[detailApp.routing_unit_id ?? detailApp.unit_id] ??
+                null
+              }
               seatsById={seatsById}
               logs={logsByApp[detailApp.id] ?? []}
               nowMs={nowMs}

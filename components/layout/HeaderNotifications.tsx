@@ -229,21 +229,34 @@ async function loadRoleAlerts(
     const { coveredUnitIds } = await resolveMunshiCoveredUnits(userId, unitId);
     if (coveredUnitIds.length === 0) return alerts;
 
-    const [approvedRes, overstayRes] = await Promise.all([
-      supabase
-        .from('leave_applications')
-        .select('id', { count: 'exact', head: true })
-        .in('unit_id', coveredUnitIds)
-        .eq('status', 'APPROVED'),
-      supabase
-        .from('leave_applications')
-        .select('id', { count: 'exact', head: true })
-        .in('unit_id', coveredUnitIds)
-        .eq('status', 'OVERSTAY'),
-    ]);
+    const [approvedDirectRes, approvedRoutedRes, overstayDirectRes, overstayRoutedRes] =
+      await Promise.all([
+        supabase
+          .from('leave_applications')
+          .select('id', { count: 'exact', head: true })
+          .in('unit_id', coveredUnitIds)
+          .is('routing_unit_id', null)
+          .eq('status', 'APPROVED'),
+        supabase
+          .from('leave_applications')
+          .select('id', { count: 'exact', head: true })
+          .in('routing_unit_id', coveredUnitIds)
+          .eq('status', 'APPROVED'),
+        supabase
+          .from('leave_applications')
+          .select('id', { count: 'exact', head: true })
+          .in('unit_id', coveredUnitIds)
+          .is('routing_unit_id', null)
+          .eq('status', 'OVERSTAY'),
+        supabase
+          .from('leave_applications')
+          .select('id', { count: 'exact', head: true })
+          .in('routing_unit_id', coveredUnitIds)
+          .eq('status', 'OVERSTAY'),
+      ]);
 
-    const readyDep = approvedRes.count ?? 0;
-    const overstay = overstayRes.count ?? 0;
+    const readyDep = (approvedDirectRes.count ?? 0) + (approvedRoutedRes.count ?? 0);
+    const overstay = (overstayDirectRes.count ?? 0) + (overstayRoutedRes.count ?? 0);
 
     if (overstay > 0) {
       alerts.push({

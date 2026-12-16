@@ -121,6 +121,7 @@ export interface LeaveApplication {
   id: string;
   applicant_id: string;
   unit_id: string;
+  routing_unit_id?: string | null;
   leave_type: LeaveType;
   applied_days: number;
   current_recommended_days: number;
@@ -276,6 +277,7 @@ export interface ExternalDutyType {
   short_label: string;
   badge_tone: DutyBadgeTone;
   show_dedicated_tv_col: boolean;
+  routing_unit_id?: string | null;
   is_system: boolean;
   sort_order: number;
   is_active: boolean;

@@ -338,7 +338,11 @@ export function ApplicantDashboardView() {
           application={activeApplication}
           logs={logsByApp[activeApplication.id] ?? []}
           seatsById={seatsById}
-          routing={routingByUnitId[activeApplication.unit_id] ?? null}
+          routing={
+            routingByUnitId[
+              activeApplication.routing_unit_id ?? activeApplication.unit_id
+            ] ?? null
+          }
           rules={rules}
           nowMs={nowMs}
           language={language}

@@ -61,24 +61,35 @@ async function fetchActiveLeavesForUnit(
   }
 
   async function fetchActiveApplications(): Promise<LeaveApplication[]> {
-    const rows: LeaveApplication[] = [];
+    const appMap = new Map<string, LeaveApplication>();
     const pageSize = 1000;
-    let from = 0;
-    while (true) {
-      const { data, error } = await supabase
-        .from('leave_applications')
-        .select('*')
-        .in('unit_id', coveredUnitIds)
-        .in('status', ['DEPARTED', 'OVERSTAY'])
-        .order('return_deadline_at', { ascending: true })
-        .range(from, from + pageSize - 1);
-      if (error) throw error;
-      const batch = (data ?? []) as LeaveApplication[];
-      rows.push(...batch);
-      if (batch.length < pageSize) break;
-      from += pageSize;
+
+    async function fetchByColumn(col: 'unit_id' | 'routing_unit_id') {
+      let from = 0;
+      while (true) {
+        let query = supabase
+          .from('leave_applications')
+          .select('*')
+          .in(col, coveredUnitIds)
+          .in('status', ['DEPARTED', 'OVERSTAY']);
+        if (col === 'unit_id') {
+          query = query.is('routing_unit_id', null);
+        }
+        const { data, error } = await query
+          .order('return_deadline_at', { ascending: true })
+          .range(from, from + pageSize - 1);
+        if (error) throw error;
+        const batch = (data ?? []) as LeaveApplication[];
+        for (const row of batch) appMap.set(row.id, row);
+        if (batch.length < pageSize) break;
+        from += pageSize;
+      }
     }
-    return rows;
+
+    await Promise.all([fetchByColumn('unit_id'), fetchByColumn('routing_unit_id')]);
+    return Array.from(appMap.values()).sort((a, b) =>
+      (a.return_deadline_at ?? '').localeCompare(b.return_deadline_at ?? '')
+    );
   }
 
   const [applications, ranksRes] = await Promise.all([

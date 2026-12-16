@@ -92,7 +92,9 @@ export function ApplicantLeaveModals({
     if (!trackingApp) return [];
     return buildLiveProgressSteps({
       app: trackingApp,
-      routing: routingByUnitId[trackingApp.unit_id] ?? null,
+      routing:
+        routingByUnitId[trackingApp.routing_unit_id ?? trackingApp.unit_id] ??
+        null,
       logs: logsByApp[trackingApp.id] ?? [],
       seatsById,
       rules,

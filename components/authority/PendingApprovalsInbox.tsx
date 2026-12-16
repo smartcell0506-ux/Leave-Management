@@ -749,7 +749,8 @@ export function PendingApprovalsInbox() {
 
   const nextForwardingSeat = useMemo(() => {
     if (!reviewApp || !data) return null;
-    const routing = data.routingByUnit[reviewApp.unit_id];
+    const routing =
+      data.routingByUnit[reviewApp.routing_unit_id ?? reviewApp.unit_id];
     if (!routing) return null;
     const effectiveStage = Math.max(
       activeReviewSeat?.authority_level ?? 1,
@@ -1012,7 +1013,7 @@ export function PendingApprovalsInbox() {
       }
     }
 
-    const routing = data.routingByUnit[app.unit_id];
+    const routing = data.routingByUnit[app.routing_unit_id ?? app.unit_id];
     const effectiveStage = Math.max(
       seatForApp?.authority_level ?? 1,
       app.current_stage ?? 1
@@ -1750,6 +1751,19 @@ export function PendingApprovalsInbox() {
                       <span>
                         {unit ? (language === 'hi' ? unit.name_hi : unit.name_en) : '—'}
                       </span>
+                      {app.routing_unit_id && app.routing_unit_id !== app.unit_id && (
+                        <>
+                          <span>·</span>
+                          <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-800">
+                            {language === 'hi' ? 'ड्यूटी रूटिंग:' : 'Routed via:'}{' '}
+                            {data.unitsById[app.routing_unit_id]
+                              ? language === 'hi'
+                                ? data.unitsById[app.routing_unit_id].name_hi
+                                : data.unitsById[app.routing_unit_id].name_en
+                              : 'RJB Parisar'}
+                          </span>
+                        </>
+                      )}
                       {overlap && overlap.totalStaff > 0 && (overlap.overlapCount > 0 || overlap.projectedPct >= 15) && (
                         <>
                           <span>·</span>

@@ -1452,7 +1452,10 @@ export function MasterLeaveTrackerView() {
                 ? data.ranksById[applicant.rank_id]
                 : null;
               const unit = data.unitsById[journeyApp.unit_id] ?? null;
-              const routing = data.routingByUnitId[journeyApp.unit_id] ?? null;
+              const routing =
+                data.routingByUnitId[
+                  journeyApp.routing_unit_id ?? journeyApp.unit_id
+                ] ?? null;
               const fetchedLogs = loadedJourneyLogs[journeyApp.id];
               const isJourneyLoading =
                 fetchedLogs === undefined &&

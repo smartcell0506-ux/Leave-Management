@@ -333,6 +333,72 @@ export async function GET(request: Request) {
       );
     }
 
+    // Fetch incoming active external-duty personnel from other units whose duty type routes through selectedUnitId (e.g. RJB_DUTY -> RJB Parisar Suraksha)
+    const routedDutyCodes = ((typesRes.data ?? []) as Array<{
+      code: string;
+      routing_unit_id?: string | null;
+    }>)
+      .filter((t) => t.routing_unit_id === selectedUnitId)
+      .map((t) => t.code);
+
+    let incomingDeployments: Array<{
+      deployment: Record<string, unknown>;
+      person: Record<string, unknown> | null;
+      homeUnit: { id: string; name_en: string; name_hi: string } | null;
+    }> = [];
+
+    if (routedDutyCodes.length > 0) {
+      const { data: incDepData } = await adminClient
+        .from('external_duty_deployments')
+        .select('*')
+        .in('duty_type_code', routedDutyCodes)
+        .eq('status', 'ACTIVE')
+        .neq('unit_id', selectedUnitId)
+        .order('started_at', { ascending: false })
+        .range(0, 999);
+
+      const incDeps = (incDepData ?? []) as Array<{
+        id: string;
+        personnel_id: string;
+        unit_id: string;
+      }>;
+
+      if (incDeps.length > 0) {
+        const incPersonIds = Array.from(new Set(incDeps.map((d) => d.personnel_id)));
+        const incUnitIds = Array.from(new Set(incDeps.map((d) => d.unit_id)));
+
+        const [incProfilesRes, incUnitsRes] = await Promise.all([
+          adminClient
+            .from('profiles')
+            .select('id, pno_number, full_name, rank_id, unit_id, mobile, cug_number')
+            .in('id', incPersonIds),
+          adminClient
+            .from('units')
+            .select('id, name_en, name_hi')
+            .in('id', incUnitIds),
+        ]);
+
+        const incPersonMap: Record<string, Record<string, unknown>> = {};
+        for (const p of (incProfilesRes.data ?? []) as Array<Record<string, unknown>>) {
+          if (typeof p.id === 'string') incPersonMap[p.id] = p;
+        }
+        const incUnitMap: Record<string, { id: string; name_en: string; name_hi: string }> = {};
+        for (const u of (incUnitsRes.data ?? []) as Array<{
+          id: string;
+          name_en: string;
+          name_hi: string;
+        }>) {
+          incUnitMap[u.id] = u;
+        }
+
+        incomingDeployments = incDeps.map((dep) => ({
+          deployment: dep as unknown as Record<string, unknown>,
+          person: incPersonMap[dep.personnel_id] ?? null,
+          homeUnit: incUnitMap[dep.unit_id] ?? null,
+        }));
+      }
+    }
+
     return NextResponse.json({
       units,
       selectedUnitId,
@@ -343,6 +409,7 @@ export async function GET(request: Request) {
       dutyPosts: postsRes.data ?? [],
       externalDutyTypes: typesRes.data ?? [],
       activeDeployments: activeDepRes.data ?? [],
+      incomingDeployments,
     });
   } catch (err) {
     return NextResponse.json(

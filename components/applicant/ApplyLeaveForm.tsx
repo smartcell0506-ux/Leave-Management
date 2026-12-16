@@ -63,6 +63,15 @@ type SeatTitle = Pick<
   'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level' | 'user_id' | 'acting_user_id'
 >;
 
+type RoutingOverrideInfo = {
+  dutyCode: string;
+  dutyNameEn: string;
+  dutyNameHi: string;
+  unitId: string;
+  unitNameEn: string;
+  unitNameHi: string;
+} | null;
+
 async function fetchApplicantFormContext(
   applicantId: string,
   rankId: string | null,
@@ -71,6 +80,7 @@ async function fetchApplicantFormContext(
 ): Promise<{
   rules: LeaveRule[];
   routing: RoutingMatrix | null;
+  routingOverride: RoutingOverrideInfo;
   firstSeat: SeatTitle | null;
   existingApps: ExistingAppSummary[];
   ytdByYear: Record<number, YearlyTakenSummary>;
@@ -91,14 +101,6 @@ async function fetchApplicantFormContext(
         .eq('rank_id', rankId)
         .eq('is_active', true)
     : Promise.resolve({ data: [], error: null });
-
-  const routingPromise = unitId
-    ? supabase
-        .from('routing_matrix')
-        .select('*')
-        .eq('unit_id', unitId)
-        .maybeSingle()
-    : Promise.resolve({ data: null, error: null });
 
   const todayIstYmd = getTodayIstYmd();
   const currentIstYear = Number(todayIstYmd.slice(0, 4)) || new Date().getFullYear();
@@ -123,22 +125,89 @@ async function fetchApplicantFormContext(
     .gte('end_date', todayIstYmd)
     .order('start_date', { ascending: true });
 
-  const [rulesRes, routingRes, appsRes, ytdRes, blackoutRes] = await Promise.all([
+  const activeDepPromise = supabase
+    .from('external_duty_deployments')
+    .select('id, duty_type_code, started_at')
+    .eq('personnel_id', applicantId)
+    .eq('status', 'ACTIVE')
+    .order('started_at', { ascending: false })
+    .limit(1);
+
+  const [rulesRes, appsRes, ytdRes, blackoutRes, activeDepRes] = await Promise.all([
     rulesPromise,
-    routingPromise,
     appsPromise,
     ytdAppsPromise,
     blackoutPromise,
+    activeDepPromise,
   ]);
 
   if (rulesRes.error) throw rulesRes.error;
-  if (routingRes.error) throw routingRes.error;
   if (appsRes.error) throw appsRes.error;
   if (ytdRes.error) throw ytdRes.error;
   if (blackoutRes.error) throw blackoutRes.error;
 
+  let routingOverride: RoutingOverrideInfo = null;
+  const activeDep = ((activeDepRes.data ?? []) as Array<{
+    duty_type_code: string;
+  }>)[0];
+
+  if (activeDep?.duty_type_code) {
+    const { data: dutyTypeData } = await supabase
+      .from('external_duty_types')
+      .select('code, name_en, name_hi, routing_unit_id, is_active')
+      .eq('code', activeDep.duty_type_code)
+      .eq('is_active', true)
+      .maybeSingle();
+
+    const typedDuty = dutyTypeData as {
+      code: string;
+      name_en: string;
+      name_hi: string;
+      routing_unit_id?: string | null;
+    } | null;
+
+    if (typedDuty?.routing_unit_id && typedDuty.routing_unit_id !== unitId) {
+      const { data: targetUnitData } = await supabase
+        .from('units')
+        .select('id, name_en, name_hi')
+        .eq('id', typedDuty.routing_unit_id)
+        .maybeSingle();
+
+      const targetUnit = targetUnitData as {
+        id: string;
+        name_en: string;
+        name_hi: string;
+      } | null;
+
+      if (targetUnit) {
+        routingOverride = {
+          dutyCode: typedDuty.code,
+          dutyNameEn: typedDuty.name_en,
+          dutyNameHi: typedDuty.name_hi,
+          unitId: targetUnit.id,
+          unitNameEn: targetUnit.name_en,
+          unitNameHi: targetUnit.name_hi,
+        };
+      }
+    }
+  }
+
+  const effectiveRoutingUnitId = routingOverride?.unitId ?? unitId;
+  const routingRes = effectiveRoutingUnitId
+    ? await supabase
+        .from('routing_matrix')
+        .select('*')
+        .eq('unit_id', effectiveRoutingUnitId)
+        .maybeSingle()
+    : { data: null, error: null };
+
+  if (routingRes.error) throw routingRes.error;
+
   const blackoutPeriods = ((blackoutRes.data ?? []) as BlackoutPeriod[]).filter(
-    (bp) => bp.unit_id === null || (unitId ? bp.unit_id === unitId : false)
+    (bp) =>
+      bp.unit_id === null ||
+      (unitId ? bp.unit_id === unitId : false) ||
+      (effectiveRoutingUnitId ? bp.unit_id === effectiveRoutingUnitId : false)
   );
 
   const ytdByYear: Record<number, YearlyTakenSummary> = {};
@@ -176,6 +245,7 @@ async function fetchApplicantFormContext(
   return {
     rules: (rulesRes.data ?? []) as LeaveRule[],
     routing,
+    routingOverride,
     firstSeat,
     existingApps: (appsRes.data ?? []) as ExistingAppSummary[],
     ytdByYear,
@@ -191,6 +261,8 @@ export function ApplyLeaveForm() {
 
   const [rules, setRules] = useState<LeaveRule[]>([]);
   const [routing, setRouting] = useState<RoutingMatrix | null>(null);
+  const [routingOverride, setRoutingOverride] =
+    useState<RoutingOverrideInfo>(null);
   const [firstSeat, setFirstSeat] = useState<SeatTitle | null>(null);
   const [existingApps, setExistingApps] = useState<ExistingAppSummary[]>([]);
   const [ytdByYear, setYtdByYear] = useState<Record<number, YearlyTakenSummary>>({});
@@ -262,6 +334,7 @@ export function ApplyLeaveForm() {
         setLoadError(null);
         setRules(res.rules);
         setRouting(res.routing);
+        setRoutingOverride(res.routingOverride);
         setFirstSeat(res.firstSeat);
         setExistingApps(res.existingApps);
         setYtdByYear(res.ytdByYear);
@@ -547,6 +620,7 @@ export function ApplyLeaveForm() {
       const { error } = await supabase.from('leave_applications').insert({
         applicant_id: profile.id,
         unit_id: profile.unit_id,
+        routing_unit_id: routingOverride?.unitId ?? null,
         leave_type: selectedLeaveType,
         applied_days: appliedDays,
         current_recommended_days: appliedDays,
@@ -804,6 +878,27 @@ export function ApplyLeaveForm() {
                   {language === 'hi'
                     ? 'आपकी यूनिट के लिए अनुमोदन श्रृंखला सेट नहीं है। कृपया सुपर एडमिन से संपर्क करें।'
                     : 'No approval routing chain is configured for your unit. Please contact Super Admin before submitting.'}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {routingOverride && (
+            <div
+              role="status"
+              className="flex items-start gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 p-4 text-xs text-indigo-950"
+            >
+              <Shield className="mt-0.5 h-4 w-4 shrink-0 text-indigo-700" />
+              <div>
+                <p className="font-semibold">
+                  {language === 'hi'
+                    ? `सक्रिय बाहरी ड्यूटी (${routingOverride.dutyNameHi}) — विशेष अनुमोदन एवं GD रूटिंग`
+                    : `Active Out-Duty (${routingOverride.dutyNameEn}) — Special Routing & GD Desk`}
+                </p>
+                <p className="mt-0.5 text-indigo-900">
+                  {language === 'hi'
+                    ? `आपकी मूल पोस्टिंग आपके अपने थाने पर ही रहेगी, परंतु सक्रिय ${routingOverride.dutyNameHi} के कारण यह आवेदन "${routingOverride.unitNameHi}" (${firstSeat?.title_hi ?? 'आरजेबी परिसर चौकी प्रभारी'} → CO परिसर → SP सुरक्षा → SSP) को भेजा जाएगा तथा GD रवानगी/आमद ${routingOverride.unitNameHi} कार्यालय से होगी।`
+                    : `Your substantive posting remains on your home Thana, but while on ${routingOverride.dutyNameEn} this leave routes via "${routingOverride.unitNameEn}" (${firstSeat?.title_en ?? 'RJB Parisar Chowki Incharge'} → CO Parisar → SP Security → SSP) with GD departure/return handled by ${routingOverride.unitNameEn}.`}
                 </p>
               </div>
             </div>

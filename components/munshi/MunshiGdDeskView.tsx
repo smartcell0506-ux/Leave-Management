@@ -178,16 +178,26 @@ async function fetchMunshiDeskData(
 
   const cutoffYmd = addDaysToYmd(getTodayIstYmd(), -180);
 
-  const [applications, ranksRes, unitStaff, transferRequests, activeOutRes] =
+  const statusFilterExpr = `status.in.(APPROVED,DEPARTED,OVERSTAY),and(status.eq.RETURNED,start_date.gte.${cutoffYmd})`;
+
+  const [directApplications, routedApplications, ranksRes, unitStaff, transferRequests, activeOutRes] =
     await Promise.all([
       fetchAllRange<LeaveApplication>((from, to) =>
         supabase
           .from('leave_applications')
           .select('*')
           .in('unit_id', coveredUnitIds)
-          .or(
-            `status.in.(APPROVED,DEPARTED,OVERSTAY),and(status.eq.RETURNED,start_date.gte.${cutoffYmd})`
-          )
+          .is('routing_unit_id', null)
+          .or(statusFilterExpr)
+          .order('start_date', { ascending: true })
+          .range(from, to)
+      ),
+      fetchAllRange<LeaveApplication>((from, to) =>
+        supabase
+          .from('leave_applications')
+          .select('*')
+          .in('routing_unit_id', coveredUnitIds)
+          .or(statusFilterExpr)
           .order('start_date', { ascending: true })
           .range(from, to)
       ),
@@ -216,6 +226,13 @@ async function fetchMunshiDeskData(
         .in('unit_id', coveredUnitIds)
         .eq('status', 'ACTIVE'),
     ]);
+
+  const appsMap = new Map<string, LeaveApplication>();
+  for (const app of directApplications) appsMap.set(app.id, app);
+  for (const app of routedApplications) appsMap.set(app.id, app);
+  const applications = Array.from(appsMap.values()).sort((a, b) =>
+    a.start_date.localeCompare(b.start_date)
+  );
 
   if (ranksRes.error) throw ranksRes.error;
   const ranksById: Record<string, RankSnippet> = {};
@@ -435,7 +452,9 @@ export function MunshiGdDeskView() {
     () =>
       unitFilter === 'ALL'
         ? applications
-        : applications.filter((a) => a.unit_id === unitFilter),
+        : applications.filter(
+            (a) => (a.routing_unit_id ?? a.unit_id) === unitFilter
+          ),
     [applications, unitFilter]
   );
 
@@ -1696,11 +1715,18 @@ export function MunshiGdDeskView() {
                             {applicant?.pno_number ?? '—'}
                             {rank ? ` · ${rank.code}` : ''}
                           </p>
-                          {coveredUnits.length > 1 && unitsById[app.unit_id] && (
+                          {(coveredUnits.length > 1 ||
+                            (app.routing_unit_id && app.routing_unit_id !== app.unit_id)) &&
+                            unitsById[app.unit_id] && (
                             <span className="mt-1 inline-flex rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-800">
                               {language === 'hi'
                                 ? unitsById[app.unit_id].name_hi
                                 : unitsById[app.unit_id].name_en}
+                              {app.routing_unit_id && app.routing_unit_id !== app.unit_id
+                                ? language === 'hi'
+                                  ? ' · ड्यूटी रूटिंग'
+                                  : ' · Duty Routed'
+                                : ''}
                             </span>
                           )}
                         </div>
@@ -1836,11 +1862,18 @@ export function MunshiGdDeskView() {
                               {applicant?.pno_number ?? '—'}
                               {rank ? ` · ${rank.code}` : ''}
                             </p>
-                            {coveredUnits.length > 1 && unitsById[app.unit_id] && (
+                            {(coveredUnits.length > 1 ||
+                              (app.routing_unit_id && app.routing_unit_id !== app.unit_id)) &&
+                              unitsById[app.unit_id] && (
                               <span className="mt-1 inline-flex rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">
                                 {language === 'hi'
                                   ? unitsById[app.unit_id].name_hi
                                   : unitsById[app.unit_id].name_en}
+                                {app.routing_unit_id && app.routing_unit_id !== app.unit_id
+                                  ? language === 'hi'
+                                    ? ' · ड्यूटी रूटिंग'
+                                    : ' · Duty Routed'
+                                  : ''}
                               </span>
                             )}
                           </td>
@@ -2473,7 +2506,10 @@ export function MunshiGdDeskView() {
                       <td className="border border-slate-300 px-2 py-1">
                         <strong>{applicant?.full_name ?? '—'}</strong> ({applicant?.pno_number || 'Gazetted'}
                         {rank ? `, ${rank.code}` : ''}
-                        {unitFilter === 'ALL' && coveredUnits.length > 1 && unitObj
+                        {unitObj &&
+                        (unitFilter === 'ALL' &&
+                        (coveredUnits.length > 1 ||
+                          (app.routing_unit_id && app.routing_unit_id !== app.unit_id)))
                           ? ` · ${language === 'hi' ? unitObj.name_hi : unitObj.name_en}`
                           : ''}
                         )

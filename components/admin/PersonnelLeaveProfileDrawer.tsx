@@ -16,6 +16,7 @@ import {
 import { createClient } from '@/lib/supabase/client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { downloadCsv, formatDisplayDate, getTodayIstYmd } from '@/lib/leave-schedule';
+import { registerEscapeHandler } from '@/lib/ui/escape-stack';
 import type {
   ApplicationStatus,
   ApprovalLog,
@@ -100,11 +101,7 @@ export function PersonnelLeaveProfileDrawer({
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
-    }
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return registerEscapeHandler(onClose);
   }, [onClose]);
 
   useEffect(() => {
@@ -176,7 +173,7 @@ export function PersonnelLeaveProfileDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/45 backdrop-blur-[1px]"
+      className="fixed inset-0 z-[80] flex justify-end bg-slate-900/45 backdrop-blur-[1px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="leave-profile-drawer-title"

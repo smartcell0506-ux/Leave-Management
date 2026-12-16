@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { registerEscapeHandler } from '@/lib/ui/escape-stack';
 
 export interface SearchableOption {
   value: string;
@@ -88,23 +89,17 @@ export function SearchableSelect({
       if (portalMenuRef.current?.contains(target)) return;
       setIsOpen(false);
     }
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setIsOpen(false);
-      }
-    }
     function handleReposition() {
       updateMenuPosition();
     }
 
+    const unregisterEscape = registerEscapeHandler(() => setIsOpen(false));
     document.addEventListener('mousedown', handleOutside);
-    window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('resize', handleReposition);
     window.addEventListener('scroll', handleReposition, true);
     return () => {
+      unregisterEscape();
       document.removeEventListener('mousedown', handleOutside);
-      window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('resize', handleReposition);
       window.removeEventListener('scroll', handleReposition, true);
     };

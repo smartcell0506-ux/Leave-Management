@@ -10,6 +10,7 @@ import {
 import { AttachmentViewButton } from '@/components/ui/AttachmentViewButton';
 import { Modal } from '@/components/ui/Modal';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
+import { registerEscapeHandler } from '@/lib/ui/escape-stack';
 import {
   ApprovalLogsTimeline,
   LeaveLiveStepper,
@@ -81,11 +82,7 @@ export function ApplicantLeaveModals({
 }: ApplicantLeaveModalsProps) {
   useEffect(() => {
     if (!trackingApp) return;
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') onCloseTracking();
-    }
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return registerEscapeHandler(onCloseTracking);
   }, [trackingApp, onCloseTracking]);
 
   const progressSteps = useMemo(() => {
@@ -107,7 +104,7 @@ export function ApplicantLeaveModals({
       {/* Track / Details Slide-Over Drawer */}
       {trackingApp && (
         <div
-          className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
+          className="fixed inset-0 z-[80] flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
           role="dialog"
           aria-modal="true"
           aria-label={

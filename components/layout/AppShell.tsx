@@ -35,6 +35,7 @@ import { HeaderNotifications } from '@/components/layout/HeaderNotifications';
 import { HqNoticeBanner } from '@/components/layout/HqNoticeBanner';
 import { NavIcon } from '@/components/layout/NavIcon';
 import { Modal } from '@/components/ui/Modal';
+import { registerEscapeHandler } from '@/lib/ui/escape-stack';
 import type { AuthorityLevel, UserRole } from '@/types/database';
 
 interface MobileBottomTab {
@@ -602,9 +603,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         setIsUserMenuOpen(false);
       }
     }
+    const unregisterEscape = registerEscapeHandler(() => setIsUserMenuOpen(false));
     document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    return () => {
+      unregisterEscape();
+      document.removeEventListener('mousedown', handleOutsideClick);
+    };
   }, [isUserMenuOpen]);
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    return registerEscapeHandler(() => setIsMobileMenuOpen(false));
+  }, [isMobileMenuOpen]);
 
   function handleInstallPwa() {
     setIsMobileMenuOpen(false);
@@ -908,7 +918,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Main Content Column */}
       <div className="flex min-w-0 max-w-full flex-1 flex-col">
         {/* Top Header */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:px-6">
+        <header className="sticky top-0 z-[45] flex h-16 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
@@ -1052,7 +1062,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </button>
 
               {isUserMenuOpen && (
-                <div className="absolute right-0 mt-2 w-64 origin-top-right rounded-2xl border border-slate-200 bg-white p-3 shadow-xl ring-1 ring-slate-900/5">
+                <div className="absolute right-0 z-50 mt-2 w-64 origin-top-right rounded-2xl border border-slate-200 bg-white p-3 shadow-xl ring-1 ring-slate-900/5">
                   <div className="border-b border-slate-100 pb-2.5">
                     <p className="truncate text-sm font-semibold text-slate-900">
                       {profile?.full_name || email || 'Officer'}

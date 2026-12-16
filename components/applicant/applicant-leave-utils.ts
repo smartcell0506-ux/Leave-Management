@@ -85,7 +85,13 @@ export async function fetchApplicantHistoryData(
   }
 
   const appIds = applications.map((a) => a.id);
-  const unitIds = Array.from(new Set(applications.map((a) => a.unit_id)));
+  const unitIds = Array.from(
+    new Set(
+      applications.flatMap((a) =>
+        a.routing_unit_id ? [a.unit_id, a.routing_unit_id] : [a.unit_id]
+      )
+    )
+  );
 
   const [logsRes, seatsRes, routingRes] = await Promise.all([
     supabase
@@ -169,7 +175,8 @@ export function buildApplicantTrackingSteps(
   seatsById: Record<string, SeatSummary>
 ): TrackingStepItem[] {
   if (!trackingApp) return [];
-  const routing = routingByUnitId[trackingApp.unit_id];
+  const routing =
+    routingByUnitId[trackingApp.routing_unit_id ?? trackingApp.unit_id];
   const appLogs = logsByApp[trackingApp.id] ?? [];
 
   const levels: { stage: AuthorityLevel; seatId: string | null }[] = routing

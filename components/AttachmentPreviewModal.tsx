@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, ExternalLink, FileText, Loader2, X } from 'lucide-react';
 import { useLanguage } from '@/components/providers/LanguageProvider';
+import { registerEscapeHandler } from '@/lib/ui/escape-stack';
 
 interface AttachmentPreviewModalProps {
   open: boolean;
@@ -42,11 +43,7 @@ export function AttachmentPreviewModal({
 
   useEffect(() => {
     if (!open) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return registerEscapeHandler(onClose);
   }, [open, onClose]);
 
   if (!open || typeof document === 'undefined') return null;
@@ -95,7 +92,7 @@ export function AttachmentPreviewModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/65 p-2 backdrop-blur-[1px] sm:p-4"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/65 p-2 backdrop-blur-[1px] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={language === 'hi' ? 'दस्तावेज़ पूर्वावलोकन' : 'Document Preview'}

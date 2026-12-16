@@ -149,7 +149,13 @@ export function HobRegisterView() {
     const q = searchQuery.trim().toLowerCase();
 
     return data.applications.filter((app) => {
-      if (unitFilter !== 'ALL' && app.unit_id !== unitFilter) return false;
+      if (
+        unitFilter !== 'ALL' &&
+        app.unit_id !== unitFilter &&
+        app.routing_unit_id !== unitFilter
+      ) {
+        return false;
+      }
       if (fromDate && app.start_date < fromDate) return false;
       if (toDate && app.start_date > toDate) return false;
 
@@ -207,6 +213,7 @@ export function HobRegisterView() {
       'Rank (रैंक)',
       'Mobile (मोबाइल नं०)',
       'Unit/Thana (थाना/शाखा)',
+      'Routed Unit (Out-Duty)',
       'From Date (कब से)',
       'To Date (कब तक)',
       'Approved Days (कुल दिन)',
@@ -220,6 +227,7 @@ export function HobRegisterView() {
       const applicant = data.profilesById[app.applicant_id];
       const rank = applicant?.rank_id ? data.ranksById[applicant.rank_id] : null;
       const unit = unitsById[app.unit_id];
+      const routedUnit = app.routing_unit_id ? unitsById[app.routing_unit_id] : null;
       const { approverLabel, approvalDateIso } = getApproverSummary(app);
 
       return [
@@ -229,6 +237,7 @@ export function HobRegisterView() {
         rank ? `${rank.name_en} (${rank.code})` : '—',
         applicant?.mobile ?? app.contact_mobile ?? '—',
         unit ? `${unit.name_en} (${unit.name_hi})` : '—',
+        routedUnit ? `${routedUnit.name_en} (${routedUnit.name_hi})` : '—',
         app.start_date,
         app.end_date,
         app.current_recommended_days,

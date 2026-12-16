@@ -510,15 +510,23 @@ export function UnitsManager() {
         ''
     );
 
+    const nextL2 = route ? route.level_2_seat_id ?? '' : suggestions.level2Id;
+    const nextL3 = route ? route.level_3_seat_id ?? '' : suggestions.level3Id;
+    const nextL4 = route?.level_4_seat_id || suggestions.level4Id;
+    const fallbackDirectSenior =
+      directSeniorSeatOptions.find(
+        (s) => s.id !== nextL2 && s.id !== nextL3 && s.id !== nextL4
+      )?.id ?? '';
+
     setDirectSeniorSeatId(
       isDirectSenior && currentL1Seat
         ? currentL1Seat.id
-        : suggestions.level2Id || directSeniorSeatOptions[0]?.id || ''
+        : fallbackDirectSenior
     );
 
-    setChainLevel2Id(route ? route.level_2_seat_id ?? '' : suggestions.level2Id);
-    setChainLevel3Id(route ? route.level_3_seat_id ?? '' : suggestions.level3Id);
-    setChainLevel4Id(route?.level_4_seat_id || suggestions.level4Id);
+    setChainLevel2Id(nextL2);
+    setChainLevel3Id(nextL3);
+    setChainLevel4Id(nextL4);
   }
 
   function openGdMunshiModal(unit: Unit) {
@@ -528,9 +536,14 @@ export function UnitsManager() {
       null;
 
     const isShared = Boolean(unit.gd_unit_id);
+    const validSavedSharedId =
+      unit.gd_unit_id &&
+      ownGdUnits.some((u) => u.id === unit.gd_unit_id && u.id !== unit.id)
+        ? unit.gd_unit_id
+        : '';
     setGdUnit(unit);
     setGdMode(isShared ? 'SHARED' : 'OWN');
-    setSharedGdUnitId(unit.gd_unit_id ?? policeLines?.id ?? '');
+    setSharedGdUnitId(validSavedSharedId || policeLines?.id || '');
     const mId = !isShared ? unit.munshi_user_id ?? '' : '';
     setMunshiUserId(mId);
     setMunshiOfficer(mId ? officersById[mId] ?? null : null);
@@ -676,6 +689,24 @@ export function UnitsManager() {
       toast.error(
         'Level 4 (SSP) Seat Required',
         'Every unit approval chain must end at a Level 4 SSP seat.'
+      );
+      return;
+    }
+
+    const previewL1 =
+      level1Mode === 'DIRECT_SENIOR' ? directSeniorSeatId || null : null;
+    const selectedChain = [
+      previewL1,
+      chainLevel2Id || null,
+      chainLevel3Id || null,
+      chainLevel4Id,
+    ].filter(Boolean) as string[];
+    if (new Set(selectedChain).size !== selectedChain.length) {
+      toast.error(
+        language === 'hi' ? 'समान सीट दो बार चयनित' : 'Duplicate Seat in Chain',
+        language === 'hi'
+          ? 'एक ही अधिकारी सीट को दो अलग-अलग स्तरों (Level 1–4) पर नहीं चुना जा सकता।'
+          : 'The same authority seat cannot appear at multiple approval levels.'
       );
       return;
     }

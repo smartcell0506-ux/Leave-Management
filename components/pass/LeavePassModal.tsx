@@ -8,6 +8,7 @@ import { jsPDF } from 'jspdf';
 import { createClient } from '@/lib/supabase/client';
 import { useToast } from '@/components/providers/ToastProvider';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
+import { registerEscapeHandler } from '@/lib/ui/escape-stack';
 import {
   addDaysToYmd,
   formatDisplayDate,
@@ -260,12 +261,9 @@ function LeavePassModalBody({
   }, [applicationId, toast]);
 
   useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') onCloseRef.current();
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+    if (!applicationId) return;
+    return registerEscapeHandler(() => onCloseRef.current());
+  }, [applicationId]);
 
   const verifyUrl = pass
     ? `${originUrl || 'https://leave.ayodhyapolice.in'}/verify-pass/${pass.application_id}`
@@ -391,7 +389,7 @@ function LeavePassModalBody({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-2 backdrop-blur-[1px] sm:p-6 print:static print:bg-transparent print:p-0 print:backdrop-blur-none"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/55 p-2 backdrop-blur-[1px] sm:p-6 print:static print:bg-transparent print:p-0 print:backdrop-blur-none"
       role="dialog"
       aria-modal="true"
       aria-label="Official Leave Pass"

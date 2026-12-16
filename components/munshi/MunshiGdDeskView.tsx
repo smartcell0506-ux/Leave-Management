@@ -2232,12 +2232,20 @@ export function MunshiGdDeskView() {
             </label>
             <SearchableSelect
               value={transferPersonnelId}
-              onChange={setTransferPersonnelId}
+              onChange={(nextId) => {
+                setTransferPersonnelId(nextId);
+                const personUnitId = nextId
+                  ? unitStaffById[nextId]?.unit_id ?? ''
+                  : '';
+                if (personUnitId && personUnitId === transferToUnitId) {
+                  setTransferToUnitId('');
+                }
+              }}
               options={personnelOptions}
+              allowClear={false}
               placeholder={
                 language === 'hi' ? 'कार्मिक चुनें...' : 'Select unit personnel...'
               }
-              emptyLabel={language === 'hi' ? 'चयन हटाएं' : 'Clear selection'}
               searchPlaceholder={
                 language === 'hi' ? 'नाम या पीएनओ खोजें...' : 'Search name or PNO...'
               }
@@ -2255,12 +2263,12 @@ export function MunshiGdDeskView() {
               value={transferToUnitId}
               onChange={setTransferToUnitId}
               options={destinationUnitOptions}
+              allowClear={false}
               placeholder={
                 language === 'hi'
                   ? 'गंतव्य थाना / इकाई चुनें...'
                   : 'Select destination unit...'
               }
-              emptyLabel={language === 'hi' ? 'चयन हटाएं' : 'Clear selection'}
               searchPlaceholder={
                 language === 'hi' ? 'यूनिट या थाना खोजें...' : 'Search unit or Thana...'
               }

@@ -508,29 +508,6 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
 
         if (error) throw error;
 
-        if (editingProfile.role === 'MUNSHI' && role !== 'MUNSHI') {
-          const { error: clearMunshiErr } = await supabase
-            .from('units')
-            .update({ munshi_user_id: null })
-            .eq('munshi_user_id', editingProfile.id);
-          if (clearMunshiErr) throw clearMunshiErr;
-        }
-
-        if (role !== 'AUTHORITY' && role !== 'SUPER_ADMIN') {
-          const [clearPrimaryErr, clearActingErr] = await Promise.all([
-            supabase
-              .from('seats')
-              .update({ user_id: null })
-              .eq('user_id', editingProfile.id),
-            supabase
-              .from('seats')
-              .update({ acting_user_id: null })
-              .eq('acting_user_id', editingProfile.id),
-          ]);
-          if (clearPrimaryErr.error) throw clearPrimaryErr.error;
-          if (clearActingErr.error) throw clearActingErr.error;
-        }
-
         await syncSeatHolderOnProfileChange(
           supabase,
           editingProfile.id,
@@ -540,36 +517,23 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           normalizedMobile || null
         );
 
+        const { error: cleanupErr } = await supabase.rpc(
+          'admin_sync_profile_cleanup',
+          {
+            p_profile_id: editingProfile.id,
+            p_old_unit_id: editingProfile.unit_id ?? null,
+            p_release_other_seats: false,
+          }
+        );
+        if (cleanupErr) throw cleanupErr;
+
         toast.success(
           'Personnel updated',
           normalizedPno ? `${trimmedName} (${normalizedPno}) saved.` : `${trimmedName} saved.`
         );
 
-        const nextRank = rankId ? activeRanks.find((r) => r.id === rankId) ?? null : null;
-        const nextUnit = unitId ? units.find((u) => u.id === unitId) ?? null : null;
-        const nextSeatObj = nextSeatId ? seats.find((s) => s.id === nextSeatId) ?? null : null;
-
-        setProfiles((prev) =>
-          prev.map((p) =>
-            p.id === editingProfile.id
-              ? {
-                  ...p,
-                  pno_number: normalizedPno,
-                  full_name: trimmedName,
-                  mobile: normalizedMobile || null,
-                  rank_id: rankId || null,
-                  unit_id: unitId || null,
-                  role,
-                  seat_id: nextSeatId,
-                  is_active: isActive,
-                  rank: nextRank,
-                  unit: nextUnit,
-                  seat: nextSeatObj,
-                }
-              : p
-          )
-        );
         setIsModalOpen(false);
+        await loadData();
         return;
       } else {
         const rawLoginId = email.trim();
@@ -696,9 +660,19 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
         .eq('id', profile.id);
       if (error) throw error;
 
-      setProfiles((prev) =>
-        prev.map((p) => (p.id === profile.id ? { ...p, is_active: nextState } : p))
-      );
+      if (!nextState) {
+        const { error: cleanupErr } = await supabase.rpc(
+          'admin_sync_profile_cleanup',
+          {
+            p_profile_id: profile.id,
+            p_old_unit_id: profile.unit_id ?? null,
+            p_release_other_seats: true,
+          }
+        );
+        if (cleanupErr) throw cleanupErr;
+      }
+
+      await loadData();
       toast.success(
         nextState ? 'Account activated' : 'Account deactivated',
         `${profile.full_name} is now ${nextState ? 'Active' : 'Inactive'}.`
@@ -1168,31 +1142,6 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
 
       if (error) throw error;
 
-      if (isUnitChanged) {
-        await supabase
-          .from('external_duty_deployments')
-          .update({
-            status: 'RETURNED',
-            returned_at: new Date().toISOString(),
-            return_remarks: 'Auto-closed on Admin Unit Transfer',
-          })
-          .eq('personnel_id', transferTarget.id)
-          .eq('status', 'ACTIVE');
-      }
-
-      if (
-        transferTarget.role === 'MUNSHI' &&
-        transferTarget.unit_id &&
-        transferTarget.unit_id !== transferUnitId
-      ) {
-        const { error: clearOldMunshiErr } = await supabase
-          .from('units')
-          .update({ munshi_user_id: null })
-          .eq('munshi_user_id', transferTarget.id)
-          .eq('id', transferTarget.unit_id);
-        if (clearOldMunshiErr) throw clearOldMunshiErr;
-      }
-
       if (transferTarget.role === 'AUTHORITY') {
         await syncSeatHolderOnProfileChange(
           supabase,
@@ -1202,26 +1151,22 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
         );
       }
 
+      const { error: cleanupErr } = await supabase.rpc(
+        'admin_sync_profile_cleanup',
+        {
+          p_profile_id: transferTarget.id,
+          p_old_unit_id: transferTarget.unit_id ?? null,
+          p_release_other_seats: isUnitChanged,
+        }
+      );
+      if (cleanupErr) throw cleanupErr;
+
       toast.success(
         language === 'hi' ? 'यूनिट स्थानांतरण पूर्ण' : 'Unit transferred',
         `${transferTarget.full_name} (${transferTarget.pno_number || 'Gazetted'}) updated without affecting past leave history.`
       );
-      const transferredUnit = units.find((u) => u.id === transferUnitId) ?? null;
-      const transferredSeat = nextSeatId ? seats.find((s) => s.id === nextSeatId) ?? null : null;
-      setProfiles((prev) =>
-        prev.map((p) =>
-          p.id === transferTarget.id
-            ? {
-                ...p,
-                unit_id: transferUnitId,
-                seat_id: transferTarget.role === 'AUTHORITY' ? nextSeatId : p.seat_id,
-                unit: transferredUnit,
-                seat: transferTarget.role === 'AUTHORITY' ? transferredSeat : p.seat,
-              }
-            : p
-        )
-      );
       setTransferTarget(null);
+      await loadData();
     } catch (err) {
       toast.error(
         'Transfer failed',

@@ -20,6 +20,7 @@ import {
 } from '@/lib/sla';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
+import { registerEscapeHandler } from '@/lib/ui/escape-stack';
 
 interface HeaderAlertItem {
   id: string;
@@ -386,8 +387,12 @@ export function HeaderNotifications() {
         setIsOpen(false);
       }
     }
+    const unregisterEscape = registerEscapeHandler(() => setIsOpen(false));
     document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    return () => {
+      unregisterEscape();
+      document.removeEventListener('mousedown', handleOutsideClick);
+    };
   }, [isOpen]);
 
   if (!profile || !profile.is_active) return null;

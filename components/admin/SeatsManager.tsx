@@ -18,6 +18,7 @@ import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import { registerEscapeHandler } from '@/lib/ui/escape-stack';
 import { buildSeatAutoFill, syncProfileSeatLink } from '@/lib/admin/seat-sync';
 import {
   OfficerSearchCombobox,
@@ -234,8 +235,14 @@ export function SeatsManager() {
         setIsUnitDropdownOpen(false);
       }
     }
+    const unregisterEscape = registerEscapeHandler(() =>
+      setIsUnitDropdownOpen(false)
+    );
     document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    return () => {
+      unregisterEscape();
+      document.removeEventListener('mousedown', handleOutsideClick);
+    };
   }, [isUnitDropdownOpen]);
 
   const unitById = useMemo(() => {
@@ -377,6 +384,14 @@ export function SeatsManager() {
     setLinkedUserId(officer.id);
     setSelectedSeatOfficer(officer);
     setOfficerName(officer.full_name);
+    if (actingUserId === officer.id) {
+      setActingUserId('');
+      setSelectedActingOfficer(null);
+      toast.info(
+        'Additional charge cleared',
+        'Same officer cannot hold both primary and additional charge on the same seat.'
+      );
+    }
     // Keep existing Seat Official CUG intact across officer changes; only fill if currently blank
     setOfficerMobile((prev) =>
       prev.trim() ? prev : officer.cug_number || ''
@@ -391,6 +406,13 @@ export function SeatsManager() {
   }
 
   function handleSelectActingOfficer(officer: OfficerOption) {
+    if (linkedUserId && officer.id === linkedUserId) {
+      toast.error(
+        'Invalid additional charge',
+        'Select a different officer from the primary seat holder.'
+      );
+      return;
+    }
     setActingUserId(officer.id);
     setSelectedActingOfficer(officer);
   }

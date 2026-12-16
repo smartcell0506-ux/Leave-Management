@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, Search, UserMinus, X } from 'lucide-react';
+import { registerEscapeHandler } from '@/lib/ui/escape-stack';
 import type { AuthorityLevel, Profile, Rank, Unit } from '@/types/database';
 
 export type OfficerOption = Pick<
@@ -106,9 +107,23 @@ export function OfficerSearchCombobox({
   const [searchQuery, setSearchQuery] = useState('');
   const [results, setResults] = useState<OfficerOption[]>([]);
   const [isSearching, setIsSearching] = useState(false);
-  const [isOpen, setIsOpen] = useState(
-    defaultDropdownOpen || authorityLevel >= 2
-  );
+  const [isOpen, setIsOpen] = useState(defaultDropdownOpen);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    function handleOutsideClick(e: MouseEvent) {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+        setIsOpen(false);
+      }
+    }
+    const unregisterEscape = registerEscapeHandler(() => setIsOpen(false));
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => {
+      unregisterEscape();
+      document.removeEventListener('mousedown', handleOutsideClick);
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!active) return;
@@ -138,7 +153,7 @@ export function OfficerSearchCombobox({
   }, [active, searchQuery, authorityLevel, onSearchError]);
 
   return (
-    <div className="space-y-2">
+    <div ref={wrapperRef} className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
           {label}

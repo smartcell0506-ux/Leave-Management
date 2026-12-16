@@ -143,5 +143,13 @@ export async function syncProfileSeatLink(
       })
       .eq('id', holderId);
     if (linkErr) throw linkErr;
+
+    if (nextProfile?.role === 'MUNSHI') {
+      const { error: clearMunshiErr } = await supabase
+        .from('units')
+        .update({ munshi_user_id: null })
+        .eq('munshi_user_id', holderId);
+      if (clearMunshiErr) throw clearMunshiErr;
+    }
   }
 }

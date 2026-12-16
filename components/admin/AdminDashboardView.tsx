@@ -66,6 +66,7 @@ type DashboardAppSnippet = Pick<
   | 'id'
   | 'applicant_id'
   | 'unit_id'
+  | 'routing_unit_id'
   | 'leave_type'
   | 'applied_days'
   | 'current_recommended_days'
@@ -155,7 +156,7 @@ async function fetchExecutiveDashboardData(
       let q = supabase
         .from('leave_applications')
         .select(
-          'id, applicant_id, unit_id, leave_type, applied_days, current_recommended_days, start_date, end_date, status, current_stage, current_seat_id, stage_received_at, current_level_assigned_at, return_deadline_at, gd_departure_no, gd_return_no, created_at'
+          'id, applicant_id, unit_id, routing_unit_id, leave_type, applied_days, current_recommended_days, start_date, end_date, status, current_stage, current_seat_id, stage_received_at, current_level_assigned_at, return_deadline_at, gd_departure_no, gd_return_no, created_at'
         );
       if (!includeAllHistory) {
         q = q.or(
@@ -674,7 +675,13 @@ export function AdminDashboardView() {
     return (data?.applications ?? []).filter((app) => {
       if (exportFromDate && app.start_date < exportFromDate) return false;
       if (exportToDate && app.start_date > exportToDate) return false;
-      if (exportUnitId !== 'ALL' && app.unit_id !== exportUnitId) return false;
+      if (
+        exportUnitId !== 'ALL' &&
+        app.unit_id !== exportUnitId &&
+        app.routing_unit_id !== exportUnitId
+      ) {
+        return false;
+      }
       if (exportLeaveType !== 'ALL' && app.leave_type !== exportLeaveType) return false;
       if (exportStatus !== 'ALL' && app.status !== exportStatus) return false;
       return true;
@@ -700,6 +707,7 @@ export function AdminDashboardView() {
       'Unit (EN)',
       'Unit (HI)',
       'Unit Type',
+      'Routed Unit (Out-Duty)',
       'Leave Type',
       'Applied Days',
       'Approved / Rec. Days',
@@ -717,6 +725,7 @@ export function AdminDashboardView() {
       const applicant = profilesById[app.applicant_id];
       const rank = applicant?.rank_id ? data.ranksById[applicant.rank_id] : null;
       const unit = unitsById[app.unit_id];
+      const routedUnit = app.routing_unit_id ? unitsById[app.routing_unit_id] : null;
       const seat = app.current_seat_id ? data.seatsById[app.current_seat_id] : null;
 
       return [
@@ -728,6 +737,7 @@ export function AdminDashboardView() {
         unit?.name_en ?? '',
         unit?.name_hi ?? '',
         unit?.unit_type ?? '',
+        routedUnit?.name_en ?? '',
         app.leave_type,
         app.applied_days,
         app.current_recommended_days,

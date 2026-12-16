@@ -286,6 +286,25 @@ export function RoutingMatrixManager() {
     }));
   }
 
+  const findDuplicateSeatLabel = (draft: RoutingDraft): string | null => {
+    const selected = [
+      draft.level_1_seat_id,
+      draft.level_2_seat_id,
+      draft.level_3_seat_id,
+      draft.level_4_seat_id,
+    ].filter(Boolean);
+    if (new Set(selected).size === selected.length) return null;
+    const seen = new Set<string>();
+    for (const id of selected) {
+      if (seen.has(id)) {
+        const s = seats.find((x) => x.id === id);
+        return s ? `${s.title_en} (${s.seat_code})` : id;
+      }
+      seen.add(id);
+    }
+    return null;
+  };
+
   async function saveUnitRouting(unit: Unit) {
     const draft = drafts[unit.id];
     if (!draft) return;
@@ -294,6 +313,15 @@ export function RoutingMatrixManager() {
       toast.error(
         'Level 4 (SSP) seat required',
         `Please select an SSP seat for ${unit.name_en} before saving.`
+      );
+      return;
+    }
+
+    const dupSeat = findDuplicateSeatLabel(draft);
+    if (dupSeat) {
+      toast.error(
+        'Duplicate authority seat',
+        `${dupSeat} cannot be assigned to multiple levels in ${unit.name_en}.`
       );
       return;
     }
@@ -337,6 +365,17 @@ export function RoutingMatrixManager() {
       toast.error(
         'Missing Level 4 (SSP) seat',
         'Every modified unit must have a Level 4 (SSP) seat selected.'
+      );
+      return;
+    }
+
+    const dupUnitId = dirtyUnitIds.find((id) => Boolean(findDuplicateSeatLabel(drafts[id])));
+    if (dupUnitId) {
+      const dupUnit = units.find((u) => u.id === dupUnitId);
+      const dupLabel = findDuplicateSeatLabel(drafts[dupUnitId]);
+      toast.error(
+        'Duplicate authority seat',
+        `${dupLabel ?? 'A seat'} appears more than once in ${dupUnit?.name_en ?? 'selected unit'}.`
       );
       return;
     }
@@ -699,12 +738,26 @@ export function RoutingMatrixManager() {
                           className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0F2744] focus:outline-none"
                         >
                           <option value="">Skip / None</option>
-                          {seatsByLevel[1].map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.title_en} ({s.seat_code})
-                              {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
-                            </option>
-                          ))}
+                          <optgroup label="Level 1 Seats (SHO / Incharge)">
+                            {seatsByLevel[1].map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.title_en} ({s.seat_code})
+                                {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="Direct Senior Mode (Level 2–4)">
+                            {[
+                              ...seatsByLevel[2],
+                              ...seatsByLevel[3],
+                              ...seatsByLevel[4],
+                            ].map((s) => (
+                              <option key={s.id} value={s.id}>
+                                L{s.authority_level}: {s.title_en} ({s.seat_code})
+                                {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
+                              </option>
+                            ))}
+                          </optgroup>
                         </select>
                       </td>
 

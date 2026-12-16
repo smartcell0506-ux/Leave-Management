@@ -482,15 +482,25 @@ export function MasterLeaveTrackerView() {
       if (statusFilter !== 'ALL' && app.status !== statusFilter) return false;
       if (levelFilter !== 'ALL' && app.current_stage !== levelFilter) return false;
       if (seatFilter !== 'ALL' && app.current_seat_id !== seatFilter) return false;
-      if (unitFilter !== 'ALL' && app.unit_id !== unitFilter) return false;
+      if (
+        unitFilter !== 'ALL' &&
+        app.unit_id !== unitFilter &&
+        app.routing_unit_id !== unitFilter
+      ) {
+        return false;
+      }
 
       if (q) {
         const applicant = data.applicantsById[app.applicant_id];
         const unit = data.unitsById[app.unit_id];
+        const routedUnit = app.routing_unit_id
+          ? data.unitsById[app.routing_unit_id]
+          : undefined;
         const matchesSearch =
           (applicant?.full_name ?? '').toLowerCase().includes(q) ||
           (applicant?.pno_number ?? '').toLowerCase().includes(q) ||
           (unit?.name_en ?? '').toLowerCase().includes(q) ||
+          (routedUnit?.name_en ?? '').toLowerCase().includes(q) ||
           app.reason.toLowerCase().includes(q);
         if (!matchesSearch) return false;
       }
@@ -711,6 +721,7 @@ export function MasterLeaveTrackerView() {
                 'Applicant Name',
                 'Rank',
                 'Unit',
+                'Routed Unit (Out-Duty)',
                 'Leave Type',
                 'Start Date',
                 'End Date',
@@ -729,6 +740,9 @@ export function MasterLeaveTrackerView() {
                   ? data?.ranksById[applicant.rank_id]
                   : undefined;
                 const unit = data?.unitsById[app.unit_id];
+                const routedUnit = app.routing_unit_id
+                  ? data?.unitsById[app.routing_unit_id]
+                  : undefined;
                 const seat = app.current_seat_id
                   ? data?.seatsById[app.current_seat_id]
                   : undefined;
@@ -737,6 +751,7 @@ export function MasterLeaveTrackerView() {
                   applicant?.full_name ?? '',
                   rank?.code ?? '',
                   unit?.name_en ?? '',
+                  routedUnit?.name_en ?? '',
                   app.leave_type,
                   app.start_date,
                   app.end_date,

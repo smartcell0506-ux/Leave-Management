@@ -284,12 +284,12 @@ export function ApplicantDashboardView() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={handleManualRefresh}
             disabled={isLoading || isRefreshing}
-            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-2xs transition-colors hover:border-[#0F2744]/30 hover:bg-slate-50 hover:text-[#0F2744] disabled:opacity-60"
+            className="inline-flex min-h-[42px] items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-[#0F2744]/30 hover:bg-slate-50 hover:text-[#0F2744] disabled:opacity-60 sm:h-10 sm:min-h-0 sm:text-sm"
           >
             <RefreshCw
               className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`}
@@ -299,10 +299,13 @@ export function ApplicantDashboardView() {
 
           <Link
             href="/applicant/apply"
-            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
+            className="inline-flex min-h-[42px] items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] sm:h-10 sm:min-h-0 sm:px-5 sm:text-sm"
           >
             <FilePlus2 className="h-4 w-4" />
-            <span>
+            <span className="sm:hidden">
+              {language === 'hi' ? '+ आवेदन करें' : '+ Apply Leave'}
+            </span>
+            <span className="hidden sm:inline">
               {language === 'hi'
                 ? '+ अवकाश आवेदन करें'
                 : '+ Apply for Leave'}
@@ -559,13 +562,22 @@ export function ApplicantDashboardView() {
                       {renderPendingOrApprovedBy(app)}
                     </div>
 
-                    <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                    <div
+                      className={`mt-3 grid gap-2 border-t border-slate-100 pt-2.5 ${
+                        ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(app.status) ||
+                        withdrawable
+                          ? 'grid-cols-2'
+                          : 'grid-cols-1'
+                      }`}
+                    >
                       <button
                         type="button"
                         onClick={() => setTrackingApp(app)}
-                        className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#0F2744]/20 bg-[#0F2744]/5 px-3 py-2 text-xs font-semibold text-[#0F2744] transition-colors hover:bg-[#0F2744]/10 sm:w-auto"
+                        className={`inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#0F2744]/20 bg-[#0F2744]/5 px-3 text-xs font-semibold text-[#0F2744] transition-colors hover:bg-[#0F2744]/10 ${
+                          app.status === 'APPROVED' && !app.departed_at ? 'col-span-2' : ''
+                        }`}
                       >
-                        <Eye className="h-4 w-4" />
+                        <Eye className="h-3.5 w-3.5" />
                         <span>
                           {language === 'hi' ? 'ट्रैक / विवरण' : 'Track / Details'}
                         </span>
@@ -580,9 +592,9 @@ export function ApplicantDashboardView() {
                         <button
                           type="button"
                           onClick={() => setPassAppId(app.id)}
-                          className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 sm:w-auto"
+                          className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
                         >
-                          <Printer className="h-4 w-4" />
+                          <Printer className="h-3.5 w-3.5" />
                           <span>
                             {language === 'hi' ? 'पास प्रिंट' : 'Print Pass'}
                           </span>
@@ -593,9 +605,9 @@ export function ApplicantDashboardView() {
                         <button
                           type="button"
                           onClick={() => setWithdrawTarget(app)}
-                          className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 sm:w-auto"
+                          className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-red-200 bg-white px-3 text-xs font-medium text-red-600 transition-colors hover:bg-red-50"
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 className="h-3.5 w-3.5" />
                           <span>
                             {language === 'hi' ? 'वापस लें' : 'Withdraw'}
                           </span>
@@ -609,9 +621,9 @@ export function ApplicantDashboardView() {
                             setCancelTarget(app);
                             setCancelReason('');
                           }}
-                          className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-100 sm:w-auto"
+                          className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-100"
                         >
-                          <XCircle className="h-4 w-4" />
+                          <XCircle className="h-3.5 w-3.5" />
                           <span>
                             {language === 'hi' ? 'निरस्त करें' : 'Cancel'}
                           </span>
@@ -724,12 +736,12 @@ export function ApplicantDashboardView() {
                           {renderPendingOrApprovedBy(app)}
                         </td>
 
-                        <td className="px-4 py-3.5 text-right">
-                          <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                             <button
                               type="button"
                               onClick={() => setTrackingApp(app)}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F2744]/20 bg-[#0F2744]/5 px-2.5 py-1.5 text-xs font-semibold text-[#0F2744] transition-colors hover:bg-[#0F2744]/10"
+                              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#0F2744]/20 bg-[#0F2744]/5 px-2.5 text-xs font-semibold text-[#0F2744] transition-colors hover:bg-[#0F2744]/10"
                             >
                               <Eye className="h-3.5 w-3.5" />
                               <span>
@@ -748,7 +760,7 @@ export function ApplicantDashboardView() {
                               <button
                                 type="button"
                                 onClick={() => setPassAppId(app.id)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
+                                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
                               >
                                 <Printer className="h-3.5 w-3.5" />
                                 <span>
@@ -761,7 +773,7 @@ export function ApplicantDashboardView() {
                               <button
                                 type="button"
                                 onClick={() => setWithdrawTarget(app)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50"
+                                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-red-200 bg-white px-2.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                                 <span>
@@ -777,7 +789,7 @@ export function ApplicantDashboardView() {
                                   setCancelTarget(app);
                                   setCancelReason('');
                                 }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-100"
+                                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-100"
                               >
                                 <XCircle className="h-3.5 w-3.5" />
                                 <span>

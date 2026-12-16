@@ -137,7 +137,7 @@ export function AdminAuditLogsView() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
           <button
             type="button"
             disabled={filteredLogs.length === 0}
@@ -160,7 +160,7 @@ export function AdminAuditLogsView() {
               ]);
               downloadCsv(`admin-audit-logs-${getTodayIstYmd()}.csv`, headers, rows);
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:h-9 sm:min-h-0"
           >
             <Download className="h-3.5 w-3.5" />
             <span>{language === 'hi' ? 'CSV निर्यात' : 'Export CSV'}</span>
@@ -170,7 +170,7 @@ export function AdminAuditLogsView() {
             type="button"
             disabled={isLoading}
             onClick={() => void loadLogs()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:h-9 sm:min-h-0"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             <span>{language === 'hi' ? 'रीफ़्रेश' : 'Refresh'}</span>
@@ -190,7 +190,7 @@ export function AdminAuditLogsView() {
                 ? 'अधिकारी, लक्ष्य या विवरण खोजें...'
                 : 'Search actor, action, target, or details...'
             }
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
           />
         </div>
 
@@ -198,7 +198,7 @@ export function AdminAuditLogsView() {
           aria-label="Filter by entity type"
           value={entityFilter}
           onChange={(e) => setEntityFilter(e.target.value)}
-          className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+          className="min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
         >
           <option value="ALL">
             {language === 'hi' ? 'सभी श्रेणियाँ' : 'All Categories'}

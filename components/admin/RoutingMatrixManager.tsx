@@ -439,13 +439,13 @@ export function RoutingMatrixManager() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
           {!isLoading && unconfiguredUnits.length > 0 && (
             <button
               type="button"
               disabled={isBulkSaving}
               onClick={handleAutoFillUnconfigured}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-70"
+              className="inline-flex min-h-[40px] items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-amber-300 bg-amber-50 px-3.5 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-70 sm:h-9 sm:min-h-0"
             >
               <span>
                 Auto-Fill Unconfigured ({unconfiguredUnits.length})
@@ -458,7 +458,7 @@ export function RoutingMatrixManager() {
               type="button"
               disabled={isBulkSaving}
               onClick={handleSaveAllDirty}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-70"
+              className="inline-flex min-h-[40px] items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-70 sm:h-9 sm:min-h-0"
             >
               {isBulkSaving ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -499,7 +499,7 @@ export function RoutingMatrixManager() {
                 key={tab.key}
                 type="button"
                 onClick={() => setUnitFilter(tab.key)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
                   active
                     ? 'bg-[#0F2744] text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
@@ -527,7 +527,7 @@ export function RoutingMatrixManager() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search active unit..."
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
           />
         </div>
       </div>
@@ -621,7 +621,7 @@ export function RoutingMatrixManager() {
                           <select
                             value={draft[field]}
                             onChange={(e) => updateDraft(unit.id, field, e.target.value)}
-                            className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                            className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
                           >
                             <option value="">
                               {lvl === 4 ? 'Select SSP (Required)' : 'Skip / None'}
@@ -641,7 +641,7 @@ export function RoutingMatrixManager() {
                     type="button"
                     disabled={isRowSaving || isBulkSaving || (!dirty && isConfigured)}
                     onClick={() => saveUnitRouting(unit)}
-                    className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold ${
+                    className={`inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-semibold ${
                       dirty
                         ? 'bg-[#0F2744] text-white'
                         : 'border border-slate-200 bg-white text-slate-600 disabled:opacity-50'
@@ -826,12 +826,12 @@ export function RoutingMatrixManager() {
                       </td>
 
                       {/* Save Action */}
-                      <td className="px-4 py-3.5 text-right">
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
                         <button
                           type="button"
                           disabled={isRowSaving || isBulkSaving || (!dirty && isConfigured)}
                           onClick={() => saveUnitRouting(unit)}
-                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors ${
                             dirty
                               ? 'bg-[#0F2744] text-white hover:bg-[#16365C]'
                               : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50'

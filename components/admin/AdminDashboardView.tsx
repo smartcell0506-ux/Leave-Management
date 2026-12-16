@@ -792,7 +792,7 @@ export function AdminDashboardView() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={() => {
@@ -800,7 +800,7 @@ export function AdminDashboardView() {
               setIncludeAllHistory((prev) => !prev);
             }}
             disabled={isLoading}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-2xs transition-colors disabled:opacity-60 ${
+            className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap shadow-2xs transition-colors disabled:opacity-60 sm:h-9 sm:min-h-0 ${
               includeAllHistory
                 ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
                 : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -821,35 +821,38 @@ export function AdminDashboardView() {
             type="button"
             onClick={handleRunSync}
             disabled={isSyncing}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#0F2744]/20 bg-white px-3.5 py-2 text-xs font-semibold text-[#0F2744] shadow-2xs transition-colors hover:bg-[#0F2744]/5 disabled:opacity-60"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#0F2744]/20 bg-white px-3 text-xs font-semibold whitespace-nowrap text-[#0F2744] shadow-2xs transition-colors hover:bg-[#0F2744]/5 disabled:opacity-60 sm:h-9 sm:min-h-0"
           >
             {isSyncing ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
             ) : (
-              <RefreshCw className="h-4 w-4" />
+              <RefreshCw className="h-4 w-4 shrink-0" />
             )}
-            <span>
+            <span className="hidden sm:inline">
               {language === 'hi'
-                ? 'SLA एस्केलेशन व ओवरस्टे सिंक चलाएं'
-                : 'Run SLA Escalation & Overstay Sync'}
+                ? 'SLA एस्केलेशन व ओवरस्टे सिंक'
+                : 'Run SLA & Overstay Sync'}
+            </span>
+            <span className="sm:hidden">
+              {language === 'hi' ? 'SLA सिंक' : 'SLA Sync'}
             </span>
           </button>
 
           <Link
             href="/admin/tv-board"
-            className="inline-flex items-center gap-2 rounded-xl border border-[#0F2744]/25 bg-[#0F2744]/5 px-3.5 py-2 text-xs font-semibold text-[#0F2744] shadow-2xs transition-colors hover:bg-[#0F2744]/10"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#0F2744]/25 bg-[#0F2744]/5 px-3 text-xs font-semibold whitespace-nowrap text-[#0F2744] shadow-2xs transition-colors hover:bg-[#0F2744]/10 sm:h-9 sm:min-h-0"
           >
-            <Tv className="h-4 w-4" />
+            <Tv className="h-4 w-4 shrink-0" />
             <span>{language === 'hi' ? 'लाइव टीवी बोर्ड' : 'Live TV Board'}</span>
           </Link>
 
           <Link
             href="/admin/force-strength"
-            className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 shadow-2xs transition-colors hover:bg-emerald-100"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-semibold whitespace-nowrap text-emerald-900 shadow-2xs transition-colors hover:bg-emerald-100 sm:h-9 sm:min-h-0"
           >
-            <Users className="h-4 w-4" />
+            <Users className="h-4 w-4 shrink-0" />
             <span>
-              {language === 'hi' ? 'बल एवं ड्यूटी स्थिति' : 'Force & Out-Duty Board'}
+              {language === 'hi' ? 'बल एवं ड्यूटी बोर्ड' : 'Force & Out-Duty'}
             </span>
           </Link>
 
@@ -857,11 +860,14 @@ export function AdminDashboardView() {
             type="button"
             onClick={() => window.print()}
             disabled={isLoading}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold whitespace-nowrap text-slate-800 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
           >
-            <Printer className="h-4 w-4 text-[#0F2744]" />
-            <span>
-              {language === 'hi' ? 'दैनिक जनशक्ति रिपोर्ट प्रिंट करें' : 'Print Daily Strength Report'}
+            <Printer className="h-4 w-4 shrink-0 text-[#0F2744]" />
+            <span className="hidden sm:inline">
+              {language === 'hi' ? 'जनशक्ति रिपोर्ट प्रिंट' : 'Print Strength Report'}
+            </span>
+            <span className="sm:hidden">
+              {language === 'hi' ? 'प्रिंट' : 'Print'}
             </span>
           </button>
 
@@ -869,11 +875,11 @@ export function AdminDashboardView() {
             type="button"
             onClick={() => setIsExportOpen(true)}
             disabled={isLoading}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-60"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 text-xs font-semibold whitespace-nowrap text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-60 sm:h-9 sm:min-h-0"
           >
-            <Download className="h-4 w-4" />
+            <Download className="h-4 w-4 shrink-0" />
             <span>
-              {language === 'hi' ? 'रिपोर्ट निर्यात (CSV)' : 'Export Report (CSV)'}
+              {language === 'hi' ? 'रिपोर्ट निर्यात (CSV)' : 'Export CSV'}
             </span>
           </button>
         </div>
@@ -1086,14 +1092,14 @@ export function AdminDashboardView() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex gap-1">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="grid grid-cols-3 rounded-xl border border-slate-200 bg-slate-100 p-0.5 sm:inline-flex">
               {[
                 { key: 'ALL' as const, labelEn: 'All', labelHi: 'सभी' },
                 { key: 'THANA' as const, labelEn: 'Thana', labelHi: 'थाना' },
                 {
                   key: 'OFFICES' as const,
-                  labelEn: 'Office & SSP Office',
+                  labelEn: 'Office / SSP',
                   labelHi: 'कार्यालय',
                 },
               ].map((tab) => (
@@ -1101,10 +1107,10 @@ export function AdminDashboardView() {
                   key={tab.key}
                   type="button"
                   onClick={() => setUnitFilter(tab.key)}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  className={`min-h-[36px] truncate rounded-lg px-2.5 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
                     unitFilter === tab.key
                       ? 'bg-[#0F2744] text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      : 'text-slate-600 hover:bg-slate-200/70'
                   }`}
                 >
                   {language === 'hi' ? tab.labelHi : tab.labelEn}
@@ -1119,7 +1125,7 @@ export function AdminDashboardView() {
                 value={unitSearch}
                 onChange={(e) => setUnitSearch(e.target.value)}
                 placeholder={language === 'hi' ? 'इकाई खोजें...' : 'Search unit...'}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
               />
             </div>
           </div>

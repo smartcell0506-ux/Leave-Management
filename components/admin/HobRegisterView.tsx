@@ -289,12 +289,12 @@ export function HobRegisterView() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={reloadData}
             disabled={isLoading}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             <span>{language === 'hi' ? 'ताज़ा करें' : 'Refresh'}</span>
@@ -304,11 +304,14 @@ export function HobRegisterView() {
             type="button"
             onClick={() => window.print()}
             disabled={isLoading || filteredRows.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
           >
             <Printer className="h-3.5 w-3.5 text-[#0F2744]" />
-            <span>
+            <span className="hidden sm:inline">
               {language === 'hi' ? 'HOB रजिस्टर प्रिंट करें' : 'Print HOB Register'}
+            </span>
+            <span className="sm:hidden">
+              {language === 'hi' ? 'रजिस्टर प्रिंट' : 'Print'}
             </span>
           </button>
 
@@ -316,13 +319,13 @@ export function HobRegisterView() {
             type="button"
             onClick={handleExportCsv}
             disabled={isLoading || filteredRows.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#16365C] disabled:opacity-60"
+            className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs hover:bg-[#16365C] disabled:opacity-60 sm:col-span-1 sm:h-9 sm:min-h-0"
           >
             <Download className="h-3.5 w-3.5" />
             <span>
               {language === 'hi'
                 ? 'HOB Excel निर्यात (CSV UTF-8)'
-                : 'Export HOB Excel (CSV UTF-8)'}
+                : 'Export HOB Excel (CSV)'}
             </span>
           </button>
         </div>
@@ -330,14 +333,14 @@ export function HobRegisterView() {
 
       {/* Filters Bar */}
       <div className="no-print grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-5">
-        <div className="relative lg:col-span-2">
+        <div className="relative sm:col-span-2 lg:col-span-2">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search Name, PNO, Mobile, or GD No..."
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:text-sm"
           />
         </div>
 
@@ -346,7 +349,7 @@ export function HobRegisterView() {
             aria-label="Filter by Unit"
             value={unitFilter}
             onChange={(e) => setUnitFilter(e.target.value)}
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
           >
             <option value="ALL">All Units / Thanas</option>
             {(data?.units ?? []).map((u) => (
@@ -363,7 +366,7 @@ export function HobRegisterView() {
             aria-label="From Date"
             value={fromDate}
             onChange={(e) => setFromDate(e.target.value)}
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
           />
         </div>
 
@@ -373,7 +376,7 @@ export function HobRegisterView() {
             aria-label="To Date"
             value={toDate}
             onChange={(e) => setToDate(e.target.value)}
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
           />
         </div>
       </div>

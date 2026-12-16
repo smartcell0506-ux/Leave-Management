@@ -400,33 +400,43 @@ function LeavePassModalBody({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Action Bar (hidden when printing) */}
-        <div className="no-print sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3 sm:px-5">
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold text-slate-900">
-              Official Leave Pass (अवकाश प्रमाण-पत्र)
-            </h2>
-            <p className="truncate text-xs text-slate-500">
-              Single-Page A4 Pass with QR Verification
-            </p>
+        <div className="no-print sticky top-0 z-10 flex flex-col gap-2.5 border-b border-slate-200 bg-white px-4 py-3 sm:px-5 md:flex-row md:items-center md:justify-between">
+          <div className="flex items-start justify-between gap-3 md:min-w-0">
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-semibold text-slate-900">
+                Official Leave Pass (अवकाश प्रमाण-पत्र)
+              </h2>
+              <p className="truncate text-xs text-slate-500">
+                Single-Page A4 Pass with QR Verification
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-100 md:hidden"
+              aria-label="Close Leave Pass"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-3 gap-2 md:flex md:items-center md:gap-2">
             {pass && !isInvalidPass && (
               <button
                 type="button"
                 disabled={isSharingImage || isLoading}
                 onClick={handleShareWhatsAppImage}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-50"
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 whitespace-nowrap transition-colors hover:bg-emerald-100 disabled:opacity-50 md:h-9 md:min-h-0 md:px-3"
               >
                 {isSharingImage ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <MessageCircle className="h-4 w-4" />
+                  <MessageCircle className="h-4 w-4 shrink-0" />
                 )}
-                <span className="hidden sm:inline">
+                <span className="hidden md:inline">
                   Share on WhatsApp (व्हाट्सएप पर शेयर करें)
                 </span>
-                <span className="sm:hidden">WhatsApp</span>
+                <span className="md:hidden">WhatsApp</span>
               </button>
             )}
 
@@ -434,17 +444,22 @@ function LeavePassModalBody({
               type="button"
               disabled={!pass || isLoading || isGeneratingPdf || isInvalidPass}
               onClick={handleDownloadPdf}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-50"
+              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-emerald-700 disabled:opacity-50 md:h-9 md:min-h-0 md:px-3 ${
+                pass && !isInvalidPass ? '' : 'col-span-2 md:col-span-1'
+              }`}
             >
               {isGeneratingPdf ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <Download className="h-4 w-4" />
+                <Download className="h-4 w-4 shrink-0" />
               )}
-              <span>
+              <span className="hidden md:inline">
                 {isGeneratingPdf
                   ? 'Generating PDF...'
                   : 'Download PDF (PDF सेव करें)'}
+              </span>
+              <span className="md:hidden">
+                {isGeneratingPdf ? 'PDF...' : 'Save PDF'}
               </span>
             </button>
 
@@ -452,17 +467,17 @@ function LeavePassModalBody({
               type="button"
               disabled={!pass || isLoading || isInvalidPass}
               onClick={() => window.print()}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0F2744] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#16365C] disabled:opacity-50"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#0F2744] px-2.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#16365C] disabled:opacity-50 md:h-9 md:min-h-0 md:px-3"
             >
-              <Printer className="h-4 w-4" />
-              <span className="hidden sm:inline">Print (प्रिंट)</span>
-              <span className="sm:hidden">Print</span>
+              <Printer className="h-4 w-4 shrink-0" />
+              <span className="hidden md:inline">Print (प्रिंट)</span>
+              <span className="md:hidden">Print</span>
             </button>
 
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              className="hidden h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100 md:inline-flex"
               aria-label="Close Leave Pass"
             >
               <X className="h-4 w-4" />

@@ -83,7 +83,7 @@ export function HqNoticeBanner() {
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 sm:shrink-0">
             {topNotice.attachment_path && (
               <AttachmentViewButton
                 attachmentPath={topNotice.attachment_path}
@@ -95,7 +95,7 @@ export function HqNoticeBanner() {
             <button
               type="button"
               onClick={() => setIsModalOpen(true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#0F2744] hover:bg-slate-50"
+              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#0F2744] hover:bg-slate-50 sm:h-8 sm:min-h-0 sm:px-2.5"
             >
               <span>
                 {language === 'hi'
@@ -108,7 +108,7 @@ export function HqNoticeBanner() {
               type="button"
               onClick={() => setIsDismissed(true)}
               aria-label="Dismiss notice banner"
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
+              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700 sm:h-8 sm:w-8 sm:min-h-0 sm:min-w-0"
             >
               <X className="h-3.5 w-3.5" />
             </button>

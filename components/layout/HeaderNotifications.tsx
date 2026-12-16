@@ -409,7 +409,7 @@ export function HeaderNotifications() {
           if (next) void refreshAlerts();
         }}
         aria-label="Notifications"
-        className="relative inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+        className="relative inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-200 bg-white p-1.5 text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 md:h-9 md:min-h-0 md:min-w-[36px] md:rounded-lg"
       >
         <Bell className="h-4 w-4" />
         {alerts.length > 0 && (

@@ -1326,7 +1326,7 @@ export function PendingApprovalsInbox() {
             type="button"
             onClick={handleRefreshInbox}
             disabled={isLoading || isRefreshing}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-[#0F2744]/30 hover:bg-slate-50 hover:text-[#0F2744] disabled:opacity-60"
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-[#0F2744]/30 hover:bg-slate-50 hover:text-[#0F2744] disabled:opacity-60 sm:h-9 sm:min-h-0"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
@@ -1420,43 +1420,43 @@ export function PendingApprovalsInbox() {
           >
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={
-                  language === 'hi'
-                    ? 'नाम या पीएनओ खोजें...'
-                    : 'Search applicant name or PNO...'
-                }
-                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-              />
-            </div>
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={
+                    language === 'hi'
+                      ? 'नाम या पीएनओ खोजें...'
+                      : 'Search applicant name or PNO...'
+                  }
+                  className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+                />
+              </div>
 
-            <select
-              aria-label="Filter by Unit"
-              value={unitFilter}
-              onChange={(e) => setUnitFilter(e.target.value)}
-              className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-            >
-              <option value="ALL">
-                {language === 'hi' ? 'सभी इकाइयाँ / थाने' : 'All Units / Thanas'}
-              </option>
-              {inboxUnitOptions.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {language === 'hi' ? u.name_hi : u.name_en}
+              <select
+                aria-label="Filter by Unit"
+                value={unitFilter}
+                onChange={(e) => setUnitFilter(e.target.value)}
+                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+              >
+                <option value="ALL">
+                  {language === 'hi' ? 'सभी इकाइयाँ / थाने' : 'All Units / Thanas'}
                 </option>
-              ))}
-            </select>
+                {inboxUnitOptions.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {language === 'hi' ? u.name_hi : u.name_en}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              aria-label="Filter by Pending Duration"
-              value={slaFilter}
-              onChange={(e) =>
-                setSlaFilter(e.target.value as 'ALL' | 'OVER_12H' | 'OVER_24H')
-              }
-              className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-            >
+              <select
+                aria-label="Filter by Pending Duration"
+                value={slaFilter}
+                onChange={(e) =>
+                  setSlaFilter(e.target.value as 'ALL' | 'OVER_12H' | 'OVER_24H')
+                }
+                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+              >
               <option value="ALL">
                 {language === 'hi' ? 'सभी अवधि (All SLA)' : 'All Pending Durations'}
               </option>
@@ -1528,7 +1528,7 @@ export function PendingApprovalsInbox() {
                     allIds.every((id) => selectedAppIds.includes(id));
                   setSelectedAppIds(allSelected ? [] : allIds);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-100"
+                className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 sm:h-9 sm:min-h-0"
               >
                 {filteredInboxApps.length > 0 &&
                 filteredInboxApps.every((a) => selectedAppIds.includes(a.id)) ? (
@@ -1562,13 +1562,13 @@ export function PendingApprovalsInbox() {
                       ? 'साझा टिप्पणी (वैकल्पिक)...'
                       : 'Shared bulk remark (optional)...'
                   }
-                  className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:w-56"
+                  className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0 sm:w-56"
                 />
                 <button
                   type="button"
                   disabled={isBulkProcessing}
                   onClick={() => setIsBulkConfirmOpen(true)}
-                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60 sm:w-auto"
+                  className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-3.5 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60 sm:h-9 sm:min-h-0 sm:w-auto"
                 >
                   {isBulkProcessing ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1640,7 +1640,7 @@ export function PendingApprovalsInbox() {
             if (cardPerms.canApprove) {
               permittedButtons.push({
                 key: 'APPROVE',
-                label: language === 'hi' ? 'स्वीकृत' : 'Approve (स्वीकृत)',
+                label: language === 'hi' ? 'स्वीकृत' : 'Approve',
                 className: 'bg-emerald-600 hover:bg-emerald-700 text-white',
                 icon: <CheckCircle2 className="h-4 w-4 shrink-0" />,
               });
@@ -1648,13 +1648,13 @@ export function PendingApprovalsInbox() {
             if (cardPerms.hasNextLevel) {
               permittedButtons.push({
                 key: 'RECOMMEND',
-                label: language === 'hi' ? 'संस्तुति' : 'Recommend (संस्तुति)',
+                label: language === 'hi' ? 'संस्तुति' : 'Recommend',
                 className: 'bg-blue-600 hover:bg-blue-700 text-white',
                 icon: <ThumbsUp className="h-4 w-4 shrink-0" />,
               });
               permittedButtons.push({
                 key: 'NOT_RECOMMENDED',
-                label: language === 'hi' ? 'असंस्तुत' : 'Not Rec (असंस्तुत)',
+                label: language === 'hi' ? 'असंस्तुत' : 'Not Rec.',
                 className: 'bg-amber-500 hover:bg-amber-600 text-white',
                 icon: <AlertTriangle className="h-4 w-4 shrink-0" />,
               });
@@ -1662,7 +1662,7 @@ export function PendingApprovalsInbox() {
             if (cardPerms.canReject) {
               permittedButtons.push({
                 key: 'REJECT',
-                label: language === 'hi' ? 'अस्वीकृत' : 'Reject (अस्वीकृत)',
+                label: language === 'hi' ? 'अस्वीकृत' : 'Reject',
                 className: 'bg-red-600 hover:bg-red-700 text-white',
                 icon: <XCircle className="h-4 w-4 shrink-0" />,
               });
@@ -1854,21 +1854,21 @@ export function PendingApprovalsInbox() {
                     <Eye className="h-3.5 w-3.5 shrink-0" />
                     <span>
                       {language === 'hi'
-                        ? 'विवरण व इतिहास देखें (Review Details)'
-                        : 'Review Details & History (विवरण देखें)'}
+                        ? 'विवरण व इतिहास देखें'
+                        : 'Review Details & History'}
                     </span>
                   </button>
 
                   {/* Row 2: Rule-Driven Color-Coded Action Grid */}
                   {permittedButtons.length > 0 && (
                     <div
-                      className={`grid gap-2.5 ${
+                      className={`grid gap-2 ${
                         permittedButtons.length === 1
                           ? 'grid-cols-1'
                           : permittedButtons.length === 3
                             ? 'grid-cols-2 sm:grid-cols-3'
                             : permittedButtons.length === 4
-                              ? 'grid-cols-2 sm:grid-cols-4'
+                              ? 'grid-cols-2 lg:grid-cols-4'
                               : 'grid-cols-2'
                       }`}
                     >
@@ -1877,7 +1877,7 @@ export function PendingApprovalsInbox() {
                           key={btn.key}
                           type="button"
                           onClick={() => openQuickConfirm(app, btn.key)}
-                          className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap shadow-2xs transition-colors ${
+                          className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap shadow-2xs transition-colors sm:h-10 sm:min-h-0 ${
                             btn.className
                           } ${
                             permittedButtons.length === 3 && idx === 2
@@ -2548,20 +2548,20 @@ export function PendingApprovalsInbox() {
             )}
 
             {/* Rule-Based Color-Coded Action Buttons */}
-            <div className="flex flex-col gap-2.5 border-t border-slate-100 pt-4 sm:flex-row sm:flex-wrap">
+            <div className="grid grid-cols-1 gap-2.5 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:flex lg:flex-wrap">
               {canApprove && (
                 <button
                   type="button"
                   disabled={Boolean(actingAction)}
                   onClick={() => executeAction('APPROVE')}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:flex-1"
+                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 lg:flex-1"
                 >
                   {actingAction === 'APPROVE' ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <CheckCircle2 className="h-4 w-4" />
                   )}
-                  <span>Approve (स्वीकृत करें)</span>
+                  <span>{language === 'hi' ? 'स्वीकृत करें' : 'Approve'}</span>
                 </button>
               )}
 
@@ -2570,14 +2570,16 @@ export function PendingApprovalsInbox() {
                   type="button"
                   disabled={!canForward || Boolean(actingAction)}
                   onClick={() => executeAction('RECOMMEND')}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:flex-1"
+                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 lg:flex-1"
                 >
                   {actingAction === 'RECOMMEND' ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <ThumbsUp className="h-4 w-4" />
                   )}
-                  <span>Recommend (संस्तुति / अग्रसारित)</span>
+                  <span>
+                    {language === 'hi' ? 'संस्तुति / अग्रसारित' : 'Recommend & Forward'}
+                  </span>
                 </button>
               )}
 
@@ -2586,7 +2588,7 @@ export function PendingApprovalsInbox() {
                   type="button"
                   disabled={!canForward || Boolean(actingAction)}
                   onClick={() => executeAction('NOT_RECOMMENDED')}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:flex-1"
+                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-amber-500 px-4 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50 lg:flex-1"
                 >
                   {actingAction === 'NOT_RECOMMENDED' ||
                   actingAction === 'NOT_RECOMMEND' ? (
@@ -2594,7 +2596,9 @@ export function PendingApprovalsInbox() {
                   ) : (
                     <AlertTriangle className="h-4 w-4" />
                   )}
-                  <span>Not Recommend (असंस्तुत / अग्रसारित)</span>
+                  <span>
+                    {language === 'hi' ? 'असंस्तुत / अग्रसारित' : 'Not Recommended'}
+                  </span>
                 </button>
               )}
 
@@ -2602,14 +2606,14 @@ export function PendingApprovalsInbox() {
                 type="button"
                 disabled={!canReject || Boolean(actingAction)}
                 onClick={() => executeAction('REJECT')}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-red-600 px-4 py-2.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:flex-1"
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-red-600 px-4 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50 lg:flex-1"
               >
                 {actingAction === 'REJECT' ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
                   <XCircle className="h-4 w-4" />
                 )}
-                <span>Reject (अस्वीकृत करें)</span>
+                <span>{language === 'hi' ? 'अस्वीकृत करें' : 'Reject'}</span>
               </button>
             </div>
           </div>

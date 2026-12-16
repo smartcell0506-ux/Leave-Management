@@ -505,7 +505,7 @@ export function UnitLeaveStatusView() {
           type="button"
           onClick={() => void handleRefreshStatus()}
           disabled={isRefreshing || isLoading}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-60"
+          className="inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
         >
           <RefreshCw
             className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-[#0F2744]' : ''}`}
@@ -546,12 +546,12 @@ export function UnitLeaveStatusView() {
 
       {/* Filters */}
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           <select
             aria-label="Filter by Unit or Thana"
             value={unitFilter}
             onChange={(e) => setUnitFilter(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0 sm:w-auto"
           >
             <option value="ALL">
               {language === 'hi' ? 'सभी संबद्ध इकाइयाँ' : 'All Mapped Units'}
@@ -574,7 +574,7 @@ export function UnitLeaveStatusView() {
                 },
                 {
                   key: 'APPROVED',
-                  en: 'Approved by Senior Authority',
+                  en: 'Approved',
                   hi: 'ऊपर से स्वीकृत',
                   count: counts.approved,
                 },
@@ -586,14 +586,14 @@ export function UnitLeaveStatusView() {
                 },
                 {
                   key: 'DEPARTED',
-                  en: 'On Leave / Departed',
-                  hi: 'वर्तमान में अवकाश पर',
+                  en: 'On Leave',
+                  hi: 'अवकाश पर',
                   count: counts.departed,
                 },
                 {
                   key: 'OVERSTAY',
                   en: 'Overstay',
-                  hi: 'विलंब / ओवरस्टे',
+                  hi: 'ओवरस्टे',
                   count: counts.overstay,
                 },
                 {
@@ -610,7 +610,7 @@ export function UnitLeaveStatusView() {
                   key={tab.key}
                   type="button"
                   onClick={() => setStatusFilter(tab.key)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  className={`inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
                     active
                       ? 'bg-[#0F2744] text-white'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -632,12 +632,12 @@ export function UnitLeaveStatusView() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs sm:inline-flex">
             <button
               type="button"
               onClick={() => setViewMode('LIST')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold transition-colors ${
+              className={`inline-flex min-h-[34px] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 font-semibold transition-colors sm:h-8 sm:min-h-0 ${
                 viewMode === 'LIST'
                   ? 'bg-white text-[#0F2744] shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -649,7 +649,7 @@ export function UnitLeaveStatusView() {
             <button
               type="button"
               onClick={() => setViewMode('CALENDAR')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold transition-colors ${
+              className={`inline-flex min-h-[34px] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 font-semibold transition-colors sm:h-8 sm:min-h-0 ${
                 viewMode === 'CALENDAR'
                   ? 'bg-white text-[#0F2744] shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -667,7 +667,7 @@ export function UnitLeaveStatusView() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={language === 'hi' ? 'नाम या पीएनओ...' : 'Search Name or PNO...'}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+              className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
             />
           </div>
         </div>
@@ -777,11 +777,15 @@ export function UnitLeaveStatusView() {
                       <strong>{decision.seatLabel}</strong>
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 pt-1">
+                  <div
+                    className={`grid gap-2 border-t border-slate-100 pt-2.5 ${
+                      app.status !== 'REJECTED' ? 'grid-cols-2' : 'grid-cols-1'
+                    }`}
+                  >
                     <button
                       type="button"
                       onClick={() => setDetailApp(app)}
-                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+                      className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
                     >
                       <Eye className="h-3.5 w-3.5" />
                       <span>{language === 'hi' ? 'कार्ड देखें' : 'View Card'}</span>
@@ -790,7 +794,7 @@ export function UnitLeaveStatusView() {
                       <button
                         type="button"
                         onClick={() => setPassAppId(app.id)}
-                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-[#0F2744]/20 bg-[#0F2744]/5 px-3 py-2 text-xs font-semibold text-[#0F2744]"
+                        className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#0F2744]/20 bg-[#0F2744]/5 px-3 text-xs font-semibold text-[#0F2744]"
                       >
                         <Printer className="h-3.5 w-3.5" />
                         <span>{language === 'hi' ? 'पास प्रिंट' : 'Print Pass'}</span>
@@ -940,12 +944,12 @@ export function UnitLeaveStatusView() {
                           {app.status}
                         </span>
                       </td>
-                      <td className="px-4 py-3.5 text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() => setDetailApp(app)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                           >
                             <Eye className="h-3.5 w-3.5" />
                             <span>
@@ -956,7 +960,7 @@ export function UnitLeaveStatusView() {
                             <button
                               type="button"
                               onClick={() => setPassAppId(app.id)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#0F2744]/20 bg-[#0F2744]/5 px-2.5 py-1.5 text-xs font-semibold text-[#0F2744] hover:bg-[#0F2744]/10"
+                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-[#0F2744]/20 bg-[#0F2744]/5 px-2.5 text-xs font-semibold text-[#0F2744] hover:bg-[#0F2744]/10"
                             >
                               <Printer className="h-3.5 w-3.5" />
                               <span>

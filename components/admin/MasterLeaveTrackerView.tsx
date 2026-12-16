@@ -711,7 +711,7 @@ export function MasterLeaveTrackerView() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
             disabled={isLoading || filteredApplications.length === 0}
@@ -771,7 +771,7 @@ export function MasterLeaveTrackerView() {
                 rows
               );
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-50"
+            className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-50 sm:col-span-1 sm:h-9 sm:min-h-0"
           >
             <Download className="h-3.5 w-3.5" />
             <span>{language === 'hi' ? 'CSV निर्यात' : 'Export Filtered CSV'}</span>
@@ -784,7 +784,7 @@ export function MasterLeaveTrackerView() {
               setIncludeAllHistory((prev) => !prev);
             }}
             disabled={isLoading || isRefreshing}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold shadow-2xs transition-colors disabled:opacity-60 ${
+            className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 text-xs font-semibold shadow-2xs transition-colors disabled:opacity-60 sm:h-9 sm:min-h-0 ${
               includeAllHistory
                 ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
                 : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -808,10 +808,11 @@ export function MasterLeaveTrackerView() {
               void loadData();
             }}
             disabled={isLoading || isRefreshing}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60"
+            className="inline-flex min-h-[40px] items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-            <span>{language === 'hi' ? 'ताज़ा करें' : 'Refresh Live Status'}</span>
+            <span className="sm:hidden">{language === 'hi' ? 'रिफ्रेश' : 'Refresh'}</span>
+            <span className="hidden sm:inline">{language === 'hi' ? 'ताज़ा करें' : 'Refresh Live Status'}</span>
           </button>
         </div>
       </div>
@@ -949,7 +950,7 @@ export function MasterLeaveTrackerView() {
       {/* Filters Bar */}
       <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div className="relative">
+          <div className="relative sm:col-span-2 lg:col-span-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -963,7 +964,7 @@ export function MasterLeaveTrackerView() {
                   ? 'पीएनओ, नाम, इकाई या कारण खोजें...'
                   : 'Search PNO, Name, Unit, Reason...'
               }
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+              className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
             />
           </div>
 
@@ -975,7 +976,7 @@ export function MasterLeaveTrackerView() {
               setKpiSlice('NONE');
               setDisplayLimit(100);
             }}
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
           >
             <option value="ALL">All Statuses</option>
             <option value="PENDING">PENDING</option>
@@ -996,7 +997,7 @@ export function MasterLeaveTrackerView() {
               setLevelFilter(val === 'ALL' ? 'ALL' : (Number(val) as AuthorityLevel));
               setDisplayLimit(100);
             }}
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
           >
             <option value="ALL">All Authority Levels</option>
             <option value={1}>Level 1: SHO / Incharge</option>
@@ -1012,7 +1013,7 @@ export function MasterLeaveTrackerView() {
               setSeatFilter(e.target.value);
               setDisplayLimit(100);
             }}
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
           >
             <option value="ALL">All Authority Seats</option>
             {(data?.seats ?? []).map((seat) => (
@@ -1029,7 +1030,7 @@ export function MasterLeaveTrackerView() {
               setUnitFilter(e.target.value);
               setDisplayLimit(100);
             }}
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
           >
             <option value="ALL">All Units / Thanas</option>
             {(data?.units ?? []).map((u) => (
@@ -1057,7 +1058,7 @@ export function MasterLeaveTrackerView() {
             <button
               type="button"
               onClick={handleResetFilters}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+              className="inline-flex min-h-[34px] items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 sm:h-8 sm:min-h-0"
             >
               {language === 'hi' ? 'फ़िल्टर रीसेट करें' : 'Reset Filters'}
             </button>
@@ -1180,24 +1181,44 @@ export function MasterLeaveTrackerView() {
                       </span>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <div
+                    className={`grid gap-2 border-t border-slate-100 pt-2.5 ${
+                      (isPending && seat && seatPhone) || app.status === 'DEPARTED'
+                        ? 'grid-cols-2'
+                        : 'grid-cols-1'
+                    }`}
+                  >
                     <button
                       type="button"
                       onClick={() => setJourneyApp(app)}
-                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+                      className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
                     >
-                      <Eye className="h-3.5 w-3.5" />
-                      <span>{language === 'hi' ? 'विवरण' : 'Journey'}</span>
+                      <Eye className="h-3.5 w-3.5 text-[#0F2744]" />
+                      <span>{language === 'hi' ? 'प्रगति देखें' : 'View Journey'}</span>
                     </button>
                     {isPending && seat && seatPhone && (
                       <button
                         type="button"
                         disabled={remindingAppId === app.id}
                         onClick={() => void handleRemindOfficer(app)}
-                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 disabled:opacity-60"
+                        className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 disabled:opacity-60"
                       >
                         <MessageCircle className="h-3.5 w-3.5" />
                         <span>{language === 'hi' ? 'रिमाइंडर' : 'Remind'}</span>
+                      </button>
+                    )}
+                    {app.status === 'DEPARTED' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRecallTarget(app);
+                          setRecallGdNo('');
+                          setRecallReason('');
+                        }}
+                        className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-800"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>{language === 'hi' ? 'वापसी (Recall)' : 'Duty Recall'}</span>
                       </button>
                     )}
                   </div>
@@ -1375,12 +1396,12 @@ export function MasterLeaveTrackerView() {
                       </td>
 
                       {/* Actions */}
-                      <td className="px-4 py-3.5 text-right">
-                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() => setJourneyApp(app)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                            className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
                           >
                             <Eye className="h-3.5 w-3.5 text-[#0F2744]" />
                             <span>
@@ -1393,7 +1414,7 @@ export function MasterLeaveTrackerView() {
                               type="button"
                               disabled={remindingAppId === app.id}
                               onClick={() => handleRemindOfficer(app)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-60"
+                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-60"
                             >
                               {remindingAppId === app.id ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1415,7 +1436,7 @@ export function MasterLeaveTrackerView() {
                                 setRecallGdNo('');
                                 setRecallReason('');
                               }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-800 transition-colors hover:bg-rose-100"
+                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-rose-800 transition-colors hover:bg-rose-100"
                             >
                               <RotateCcw className="h-3.5 w-3.5" />
                               <span>

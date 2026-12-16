@@ -546,7 +546,7 @@ export function UnitForceView() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           {units.length > 1 && (
             <select
               aria-label="Select Unit"
@@ -556,7 +556,7 @@ export function UnitForceView() {
                 setSelectedUnitId(nextId);
                 void loadUnitForce(nextId);
               }}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-[#0F2744] focus:outline-none"
+              className="col-span-2 min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 focus:border-[#0F2744] focus:outline-none sm:col-span-1 sm:h-9 sm:min-h-0"
             >
               {units.map((u) => (
                 <option key={u.id} value={u.id}>
@@ -602,7 +602,7 @@ export function UnitForceView() {
                 rows
               );
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:h-9 sm:min-h-0"
           >
             <Download className="h-3.5 w-3.5" />
             <span>{language === 'hi' ? 'CSV निर्यात' : 'Export CSV'}</span>
@@ -612,7 +612,7 @@ export function UnitForceView() {
             type="button"
             disabled={!selectedUnitId || isLoadingForce}
             onClick={() => selectedUnitId && loadUnitForce(selectedUnitId)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:h-9 sm:min-h-0"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isLoadingForce ? 'animate-spin' : ''}`} />
             <span>{language === 'hi' ? 'रीफ़्रेश' : 'Refresh'}</span>
@@ -622,13 +622,16 @@ export function UnitForceView() {
             type="button"
             disabled={!selectedUnitId}
             onClick={() => setIsReportModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-50"
+            className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-3.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-50 sm:col-span-1 sm:h-9 sm:min-h-0"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>
+            <span className="sm:hidden">
+              {language === 'hi' ? 'बल विसंगति रिपोर्ट' : 'Report Force Discrepancy'}
+            </span>
+            <span className="hidden sm:inline">
               {language === 'hi'
                 ? 'स्मार्ट सेल को बल विसंगति रिपोर्ट करें'
-                : 'Report Missing / Force Discrepancy to Smart Cell'}
+                : 'Report Force Discrepancy to Smart Cell'}
             </span>
           </button>
         </div>
@@ -653,32 +656,44 @@ export function UnitForceView() {
       ) : (
         <>
           {/* Mode Tabs: Roster vs Out-Duty (RJB / Yellow Zone) & Posts */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-2xs">
+          <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-2xs lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
                 onClick={() => setViewMode('ROSTER')}
-                className={`rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[38px] items-center whitespace-nowrap rounded-xl px-3.5 text-xs font-semibold transition-colors sm:h-9 sm:min-h-0 ${
                   viewMode === 'ROSTER'
                     ? 'bg-[#0F2744] text-white'
                     : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
-                {language === 'hi'
-                  ? `बल रोस्टर व कार्य-पद (${summary.total})`
-                  : `Force Roster & Posts (${summary.total})`}
+                <span className="sm:hidden">
+                  {language === 'hi'
+                    ? `बल रोस्टर (${summary.total})`
+                    : `Roster (${summary.total})`}
+                </span>
+                <span className="hidden sm:inline">
+                  {language === 'hi'
+                    ? `बल रोस्टर व कार्य-पद (${summary.total})`
+                    : `Force Roster & Posts (${summary.total})`}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode('OUT_DUTIES')}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-xs font-semibold transition-colors sm:h-9 sm:min-h-0 ${
                   viewMode === 'OUT_DUTIES'
                     ? 'bg-[#0F2744] text-white'
                     : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 <MapPin className="h-3.5 w-3.5 text-amber-400" />
-                <span>
+                <span className="sm:hidden">
+                  {language === 'hi'
+                    ? `बाहरी ड्यूटी (${summary.outDutyCount})`
+                    : `Out-Duty (${summary.outDutyCount})`}
+                </span>
+                <span className="hidden sm:inline">
                   {language === 'hi'
                     ? `बाहरी ड्यूटी (RJB / Yellow Zone) व पद (${summary.outDutyCount})`
                     : `Out-Duty (RJB / Yellow) & Posts (${summary.outDutyCount})`}
@@ -688,7 +703,7 @@ export function UnitForceView() {
                 <button
                   type="button"
                   onClick={() => setViewMode('INCOMING')}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-xs font-semibold transition-colors sm:h-9 sm:min-h-0 ${
                     viewMode === 'INCOMING'
                       ? 'bg-[#0F2744] text-white'
                       : 'text-slate-600 hover:bg-slate-100'
@@ -697,7 +712,7 @@ export function UnitForceView() {
                   <UsersRound className="h-3.5 w-3.5 text-indigo-500" />
                   <span>
                     {language === 'hi'
-                      ? `थानों से आगमन ड्यूटी (${incomingDeployments.length})`
+                      ? `थानों से आगमन (${incomingDeployments.length})`
                       : `Visiting Thana Staff (${incomingDeployments.length})`}
                   </span>
                 </button>

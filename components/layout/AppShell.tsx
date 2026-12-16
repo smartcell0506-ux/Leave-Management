@@ -931,7 +931,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <Link
               href={profile ? ROLE_DEFAULT_ROUTES[profile.role] : '/'}
-              className="flex min-w-0 items-center gap-2 md:hidden"
+              className="flex min-w-0 items-center gap-2 lg:hidden"
             >
               <EmblemPlaceholder size="sm" label={t.login.emblemAlt} />
               <span className="truncate text-sm font-bold tracking-tight text-[#0F1E3D]">
@@ -939,7 +939,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
             </Link>
 
-            <div className="hidden xl:block">
+            <div className="hidden lg:block">
               <p className="truncate text-xs font-medium text-slate-500">
                 {t.portalName} &middot; {t.portalSubtitle}
               </p>
@@ -987,7 +987,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 title={
                   language === 'hi' ? 'मोबाइल ऐप इंस्टॉल करें' : 'Install App'
                 }
-                className="hidden min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100 md:inline-flex"
+                className="hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100 md:inline-flex"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span className="hidden xl:inline">
@@ -1000,7 +1000,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={toggleLanguage}
-              className="inline-flex min-h-[38px] items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100"
+              className="inline-flex min-h-[40px] items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 md:h-9 md:min-h-0 md:rounded-lg"
             >
               <Languages className="h-3.5 w-3.5 text-slate-500" />
               <span className="md:hidden">
@@ -1021,7 +1021,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   setIsPasswordModalOpen(true);
                 }}
                 title={language === 'hi' ? 'पासवर्ड बदलें' : 'Change Password'}
-                className="hidden min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 md:inline-flex"
+                className="hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 md:inline-flex"
               >
                 <KeyRound className="h-3.5 w-3.5 text-slate-500" />
                 <span className="hidden xl:inline">
@@ -1034,14 +1034,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={signOut}
               disabled={isSigningOut}
-              className="hidden min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-60 md:inline-flex"
+              className="hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-60 md:inline-flex"
             >
               {isSigningOut ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <LogOut className="h-3.5 w-3.5" />
               )}
-              <span>
+              <span className="hidden lg:inline">
                 {isSigningOut ? t.header.loggingOut : t.header.logout}
               </span>
             </button>

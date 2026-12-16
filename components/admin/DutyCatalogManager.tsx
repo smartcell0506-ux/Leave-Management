@@ -249,7 +249,7 @@ export function DutyCatalogManager() {
           type="button"
           onClick={() => void loadCatalog()}
           disabled={isLoading}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          className="inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:h-9 sm:min-h-0"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           <span>{language === 'hi' ? 'रिफ्रेश' : 'Refresh'}</span>
@@ -274,7 +274,7 @@ export function DutyCatalogManager() {
               <button
                 type="button"
                 onClick={() => openAddModal('DUTY_POST')}
-                className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-2.5 py-1 text-[11px] font-semibold text-white"
+                className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F2744] px-2.5 text-[11px] font-semibold text-white sm:h-8 sm:min-h-0"
               >
                 <Plus className="h-3 w-3" />
                 {language === 'hi' ? 'नया पद' : 'Add Post'}
@@ -315,7 +315,7 @@ export function DutyCatalogManager() {
                       <button
                         type="button"
                         onClick={() => openEditPost(post)}
-                        className="rounded border border-slate-200 p-1 text-slate-600 hover:bg-slate-100"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
                         title={language === 'hi' ? 'संपादित करें' : 'Edit'}
                       >
                         <Edit2 className="h-3 w-3" />
@@ -326,7 +326,7 @@ export function DutyCatalogManager() {
                         onClick={() =>
                           void handleToggleActive('DUTY_POST', post.code, post.is_active)
                         }
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        className={`inline-flex h-7 items-center rounded-full px-2.5 text-[10px] font-bold whitespace-nowrap ${
                           post.is_active
                             ? 'bg-emerald-100 text-emerald-800'
                             : 'bg-slate-200 text-slate-600'
@@ -361,7 +361,7 @@ export function DutyCatalogManager() {
               <button
                 type="button"
                 onClick={() => openAddModal('EXTERNAL_DUTY_TYPE')}
-                className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-2.5 py-1 text-[11px] font-semibold text-white"
+                className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F2744] px-2.5 text-[11px] font-semibold text-white sm:h-8 sm:min-h-0"
               >
                 <Plus className="h-3 w-3" />
                 {language === 'hi' ? 'नई ड्यूटी' : 'Add Duty Type'}
@@ -405,7 +405,7 @@ export function DutyCatalogManager() {
                       <button
                         type="button"
                         onClick={() => openEditType(dt)}
-                        className="rounded border border-slate-200 p-1 text-slate-600 hover:bg-slate-100"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
                         title={language === 'hi' ? 'संपादित करें' : 'Edit'}
                       >
                         <Edit2 className="h-3 w-3" />
@@ -420,7 +420,7 @@ export function DutyCatalogManager() {
                             dt.is_active
                           )
                         }
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        className={`inline-flex h-7 items-center rounded-full px-2.5 text-[10px] font-bold whitespace-nowrap ${
                           dt.is_active
                             ? 'bg-emerald-100 text-emerald-800'
                             : 'bg-slate-200 text-slate-600'

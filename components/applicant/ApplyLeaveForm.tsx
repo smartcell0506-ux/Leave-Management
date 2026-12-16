@@ -724,7 +724,7 @@ export function ApplyLeaveForm() {
 
         <Link
           href="/applicant/history"
-          className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+          className="inline-flex min-h-[40px] w-full items-center justify-center whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:h-9 sm:min-h-0 sm:w-auto"
         >
           {language === 'hi' ? 'मेरा अवकाश इतिहास देखें' : 'View My Leave History'}
         </Link>

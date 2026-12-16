@@ -106,7 +106,7 @@ export function UnitLeaveCalendar({ entries }: UnitLeaveCalendarProps) {
               type="button"
               onClick={() => goMonth(-1)}
               aria-label="Previous month"
-              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -117,7 +117,7 @@ export function UnitLeaveCalendar({ entries }: UnitLeaveCalendarProps) {
                 setCursor({ year: y || 2026, month0: (m || 1) - 1 });
                 setSelectedYmd(todayYmd);
               }}
-              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="inline-flex h-8 items-center justify-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
             >
               {language === 'hi' ? 'आज' : 'Today'}
             </button>
@@ -125,7 +125,7 @@ export function UnitLeaveCalendar({ entries }: UnitLeaveCalendarProps) {
               type="button"
               onClick={() => goMonth(1)}
               aria-label="Next month"
-              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50"
             >
               <ChevronRight className="h-4 w-4" />
             </button>

@@ -266,10 +266,13 @@ export function ApplicantProfileView() {
           <button
             type="button"
             onClick={() => setIsCorrectionOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
+            className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] sm:h-9 sm:min-h-0 sm:w-auto"
           >
             <Send className="h-3.5 w-3.5" />
-            <span>
+            <span className="sm:hidden">
+              {language === 'hi' ? 'प्रोफ़ाइल सुधार अनुरोध' : 'Request Profile Fix'}
+            </span>
+            <span className="hidden sm:inline">
               {language === 'hi'
                 ? 'प्रोफ़ाइल / मोबाइल / इकाई सुधार अनुरोध'
                 : 'Request Profile / Mobile Correction'}

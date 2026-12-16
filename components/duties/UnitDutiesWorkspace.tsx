@@ -798,7 +798,7 @@ export function UnitDutiesWorkspace({
                   onUnitChange?.(nextId);
                   void loadWorkspace(nextId, false);
                 }}
-                className="mt-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-[#0F2744] outline-none focus:border-[#0F2744]"
+                className="mt-1 min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-[#0F2744] outline-none focus:border-[#0F2744] sm:h-9 sm:min-h-0"
               >
                 {units.map((u) => (
                   <option key={u.id} value={u.id}>
@@ -823,15 +823,15 @@ export function UnitDutiesWorkspace({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={() => void loadWorkspace(selectedUnitId, true)}
             disabled={isRefreshing}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-            {language === 'hi' ? 'रिफ्रेश' : 'Refresh'}
+            <span>{language === 'hi' ? 'रिफ्रेश' : 'Refresh'}</span>
           </button>
 
           <button
@@ -845,10 +845,10 @@ export function UnitDutiesWorkspace({
               setReopenOutModalAfterCatalog(false);
               setCatalogModalKind('EXTERNAL_DUTY_TYPE');
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-800 hover:bg-amber-100 sm:h-9 sm:min-h-0"
           >
             <Plus className="h-3.5 w-3.5" />
-            {language === 'hi' ? 'नया ड्यूटी प्रकार' : 'New Out-Duty Type'}
+            <span>{language === 'hi' ? 'नया ड्यूटी प्रकार' : 'New Duty Type'}</span>
           </button>
 
           {!hidePostsTab && (
@@ -862,10 +862,10 @@ export function UnitDutiesWorkspace({
                 setReopenOutModalAfterCatalog(false);
                 setCatalogModalKind('DUTY_POST');
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+              className="col-span-2 inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 sm:col-span-1 sm:h-9 sm:min-h-0"
             >
               <Plus className="h-3.5 w-3.5" />
-              {language === 'hi' ? 'नया पद जोड़ें' : 'New Duty Post'}
+              <span>{language === 'hi' ? 'नया कार्य-पद जोड़ें' : 'New Duty Post'}</span>
             </button>
           )}
 
@@ -879,12 +879,14 @@ export function UnitDutiesWorkspace({
               setOutExpectedDate('');
               setIsOutModalOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2744] px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#173a63]"
+            className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-[#173a63] sm:col-span-1 sm:h-9 sm:min-h-0"
           >
             <MapPin className="h-3.5 w-3.5 text-amber-300" />
-            {language === 'hi'
-              ? 'बाहरी ड्यूटी रवानगी (RJB / Yellow)'
-              : 'Mark Out-Duty (RJB / Yellow)'}
+            <span>
+              {language === 'hi'
+                ? 'बाहरी ड्यूटी रवानगी (RJB / Yellow)'
+                : 'Mark Out-Duty (RJB / Yellow)'}
+            </span>
           </button>
         </div>
       </div>
@@ -977,11 +979,11 @@ export function UnitDutiesWorkspace({
 
       {/* Sub-navigation + Search */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
+        <div className="flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1">
           <button
             type="button"
             onClick={() => setSubTab('OUT_DUTY')}
-            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+            className={`inline-flex min-h-[34px] items-center whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
               subTab === 'OUT_DUTY'
                 ? 'bg-[#0F2744] text-white'
                 : 'text-slate-600 hover:bg-slate-100'
@@ -996,35 +998,40 @@ export function UnitDutiesWorkspace({
             <button
               type="button"
               onClick={() => setSubTab('DUTY_POSTS')}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[34px] items-center whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
                 subTab === 'DUTY_POSTS'
                   ? 'bg-[#0F2744] text-white'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              {language === 'hi'
-                ? 'थाना कार्य-पद (SSI / CCTNS / GD / मालखाना)'
-                : 'Station Posts (SSI / CCTNS / GD)'}
+              <span className="sm:hidden">
+                {language === 'hi' ? 'थाना कार्य-पद' : 'Station Posts'}
+              </span>
+              <span className="hidden sm:inline">
+                {language === 'hi'
+                  ? 'थाना कार्य-पद (SSI / CCTNS / GD / मालखाना)'
+                  : 'Station Posts (SSI / CCTNS / GD)'}
+              </span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => setSubTab('HISTORY')}
-            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+            className={`inline-flex min-h-[34px] items-center whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
               subTab === 'HISTORY'
                 ? 'bg-[#0F2744] text-white'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
             {language === 'hi'
-              ? `ड्यूटी वापसी / रद्द इतिहास (${data?.recentDeployments.length ?? 0})`
+              ? `वापसी / रद्द इतिहास (${data?.recentDeployments.length ?? 0})`
               : `Out-Duty Log (${data?.recentDeployments.length ?? 0})`}
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="relative w-full sm:w-56">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -1033,7 +1040,7 @@ export function UnitDutiesWorkspace({
               placeholder={
                 language === 'hi' ? 'नाम / PNO / GD खोजें...' : 'Search name / PNO / GD...'
               }
-              className="w-56 rounded-lg border border-slate-200 bg-white py-1.5 pr-3 pl-8 text-xs outline-none focus:border-[#0F2744]"
+              className="min-h-[38px] w-full rounded-xl border border-slate-200 bg-white pr-3 pl-8 text-xs outline-none focus:border-[#0F2744] sm:h-9 sm:min-h-0"
             />
           </div>
 
@@ -1041,7 +1048,7 @@ export function UnitDutiesWorkspace({
             <select
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-[#0F2744]"
+              className="min-h-[38px] w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 outline-none focus:border-[#0F2744] sm:h-9 sm:min-h-0 sm:w-auto"
             >
               <option value="ALL">
                 {language === 'hi' ? 'सभी बाहरी ड्यूटी' : 'All Out-Duty Types'}
@@ -1058,7 +1065,7 @@ export function UnitDutiesWorkspace({
             <select
               value={postFilter}
               onChange={(e) => setPostFilter(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-[#0F2744]"
+              className="min-h-[38px] w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 outline-none focus:border-[#0F2744] sm:h-9 sm:min-h-0 sm:w-auto"
             >
               <option value="ALL">
                 {language === 'hi' ? 'सभी कार्य-पद' : 'All Duty Posts'}
@@ -1185,7 +1192,7 @@ export function UnitDutiesWorkspace({
                         {formatTimestampIst(dep.started_at, language)}
                         {dep.duty_location ? ` · ${dep.duty_location}` : ''}
                       </p>
-                      <div className="flex flex-wrap gap-2 pt-1">
+                      <div className="grid grid-cols-3 gap-1.5 border-t border-slate-100 pt-2.5">
                         <button
                           type="button"
                           onClick={() => {
@@ -1196,10 +1203,10 @@ export function UnitDutiesWorkspace({
                             setEditStartedLocal(formatIstLocalInput(dep.started_at));
                             setEditExpectedDate(dep.expected_return_date ?? '');
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700"
+                          className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700"
                         >
                           <Edit2 className="h-3 w-3" />
-                          {language === 'hi' ? 'सुधारें' : 'Edit'}
+                          <span>{language === 'hi' ? 'सुधारें' : 'Edit'}</span>
                         </button>
                         <button
                           type="button"
@@ -1207,10 +1214,10 @@ export function UnitDutiesWorkspace({
                             setCancelTargetIds([dep.id]);
                             setCancelReason('');
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700"
+                          className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-2 text-xs font-semibold text-rose-700"
                         >
                           <Trash2 className="h-3 w-3" />
-                          {language === 'hi' ? 'रद्द' : 'Cancel'}
+                          <span>{language === 'hi' ? 'रद्द' : 'Cancel'}</span>
                         </button>
                         <button
                           type="button"
@@ -1220,10 +1227,10 @@ export function UnitDutiesWorkspace({
                             setReturnTimeLocal(formatIstLocalInput());
                             setReturnRemarks('');
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800"
+                          className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-emerald-300 bg-emerald-50 px-2 text-xs font-semibold text-emerald-800"
                         >
                           <LogIn className="h-3 w-3" />
-                          {language === 'hi' ? 'वापसी' : 'Return'}
+                          <span>{language === 'hi' ? 'वापसी' : 'Return'}</span>
                         </button>
                       </div>
                     </div>
@@ -1334,8 +1341,8 @@ export function UnitDutiesWorkspace({
                               {formatTimestampIst(dep.started_at, language)}
                             </p>
                           </td>
-                          <td className="px-3 py-2.5 text-right">
-                            <div className="inline-flex items-center justify-end gap-1.5">
+                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1347,9 +1354,9 @@ export function UnitDutiesWorkspace({
                                   setEditExpectedDate(dep.expected_return_date ?? '');
                                 }}
                                 title={language === 'hi' ? 'सुधारें' : 'Edit'}
-                                className="inline-flex items-center rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
                               >
-                                <Edit2 className="h-3 w-3" />
+                                <Edit2 className="h-3.5 w-3.5" />
                               </button>
                               <button
                                 type="button"
@@ -1358,9 +1365,9 @@ export function UnitDutiesWorkspace({
                                   setCancelReason('');
                                 }}
                                 title={language === 'hi' ? 'गलत प्रविष्टि रद्द करें' : 'Cancel entry'}
-                                className="inline-flex items-center rounded-lg border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-100"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
                               >
-                                <Trash2 className="h-3 w-3" />
+                                <Trash2 className="h-3.5 w-3.5" />
                               </button>
                               <button
                                 type="button"
@@ -1370,10 +1377,10 @@ export function UnitDutiesWorkspace({
                                   setReturnTimeLocal(formatIstLocalInput());
                                   setReturnRemarks('');
                                 }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
                               >
-                                <LogIn className="h-3 w-3" />
-                                {language === 'hi' ? 'वापसी' : 'Return'}
+                                <LogIn className="h-3.5 w-3.5" />
+                                <span>{language === 'hi' ? 'वापसी' : 'Return'}</span>
                               </button>
                             </div>
                           </td>
@@ -1397,11 +1404,11 @@ export function UnitDutiesWorkspace({
                 {selectedStaffForPost.length}{' '}
                 {language === 'hi' ? 'चयनित कर्मी' : 'staff selected'}
               </span>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                 <select
                   value={bulkPostCode}
                   onChange={(e) => setBulkPostCode(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800"
+                  className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 sm:h-8 sm:min-h-0"
                 >
                   <option value="">
                     {language === 'hi' ? '— कार्य-पद चुनें —' : '— Select Duty Post —'}
@@ -1417,7 +1424,7 @@ export function UnitDutiesWorkspace({
                   value={bulkPostNote}
                   onChange={(e) => setBulkPostNote(e.target.value)}
                   placeholder={language === 'hi' ? 'वैकल्पिक विवरण (जैसे चौकी नाम)' : 'Optional note'}
-                  className="w-40 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs sm:h-8 sm:min-h-0 sm:w-44"
                 />
                 <button
                   type="button"
@@ -1429,7 +1436,7 @@ export function UnitDutiesWorkspace({
                       bulkPostNote
                     )
                   }
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-[#0F2744] px-3 text-xs font-semibold text-white disabled:opacity-50 sm:h-8 sm:min-h-0"
                 >
                   {isSavingPost && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   {language === 'hi' ? 'पद लागू करें' : 'Assign Post'}
@@ -1542,7 +1549,7 @@ export function UnitDutiesWorkspace({
                               setEditingNotePerson(person);
                               setNoteInput(person.duty_post_note ?? '');
                             }}
-                            className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600"
+                            className="inline-flex h-8 items-center whitespace-nowrap rounded-lg border border-slate-200 px-2.5 text-[11px] font-medium text-slate-600"
                           >
                             {person.duty_post_note
                               ? person.duty_post_note
@@ -1698,7 +1705,7 @@ export function UnitDutiesWorkspace({
                                   setEditingNotePerson(person);
                                   setNoteInput(person.duty_post_note ?? '');
                                 }}
-                                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100"
+                                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] text-slate-700 hover:bg-slate-100"
                               >
                                 <Edit2 className="h-2.5 w-2.5" />
                                 <span>

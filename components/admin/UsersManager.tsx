@@ -1197,14 +1197,17 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={openImportStaffModal}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50 sm:h-9 sm:min-h-0 sm:px-3.5"
           >
             <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
-            <span>
+            <span className="sm:hidden">
+              {language === 'hi' ? 'CSV आयात' : 'Bulk CSV'}
+            </span>
+            <span className="hidden sm:inline">
               {language === 'hi'
                 ? 'स्टाफ Excel / CSV आयात'
                 : 'Bulk Import Staff (Excel / CSV)'}
@@ -1214,10 +1217,13 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           <button
             type="button"
             onClick={openBulkProvisionModal}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50 sm:h-9 sm:min-h-0 sm:px-3.5"
           >
             <ShieldCheck className="h-4 w-4 text-[#0F2744]" />
-            <span>
+            <span className="sm:hidden">
+              {language === 'hi' ? 'CUG खाते' : 'Bulk CUG'}
+            </span>
+            <span className="hidden sm:inline">
               {language === 'hi'
                 ? 'CUG खाते एक साथ बनाएँ'
                 : 'Bulk Provision CUG Accounts'}
@@ -1227,7 +1233,7 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
           <button
             type="button"
             onClick={openAddModal}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
+            className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] sm:col-span-1 sm:h-9 sm:min-h-0"
           >
             <Plus className="h-4 w-4" />
             <span>{language === 'hi' ? 'नया उपयोगकर्ता जोड़ें' : 'Add User'}</span>
@@ -1351,54 +1357,70 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setLeaveProfileTarget(p)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#0F2744]/20 bg-[#0F2744]/5 px-2.5 py-1.5 text-[11px] font-semibold text-[#0F2744]"
-                    >
-                      <ClipboardList className="h-3.5 w-3.5" />
-                      <span>{language === 'hi' ? 'प्रोफ़ाइल' : 'Leave Profile'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openTransferModal(p)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] font-medium text-sky-800"
-                    >
-                      <ArrowRightLeft className="h-3.5 w-3.5" />
-                      <span>{language === 'hi' ? 'स्थानान्तरण' : 'Transfer'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(p)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700"
-                    >
-                      <Edit2 className="h-3.5 w-3.5" />
-                      <span>{language === 'hi' ? 'संपादित' : 'Edit'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canCreateAuthUsers}
-                      onClick={() => openResetPasswordModal(p)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 disabled:opacity-50"
-                    >
-                      <KeyRound className="h-3.5 w-3.5" />
-                      <span>{language === 'hi' ? 'पासवर्ड' : 'Password'}</span>
-                    </button>
-                    {!isSuperAdminAccount && (
+                  <div className="space-y-1.5 border-t border-slate-100 pt-2.5">
+                    <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
-                        disabled={togglingId === p.id}
-                        onClick={() => handleToggleActive(p)}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
-                          p.is_active
-                            ? 'border-rose-200 bg-rose-50 text-rose-700'
-                            : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                        }`}
+                        onClick={() => setLeaveProfileTarget(p)}
+                        className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-[#0F2744]/20 bg-[#0F2744]/5 px-2.5 text-xs font-semibold text-[#0F2744]"
                       >
-                        <span>{p.is_active ? 'Deactivate' : 'Activate'}</span>
+                        <ClipboardList className="h-3.5 w-3.5" />
+                        <span>{language === 'hi' ? 'प्रोफ़ाइल' : 'Leave Profile'}</span>
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => openTransferModal(p)}
+                        className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-2.5 text-xs font-medium text-sky-800"
+                      >
+                        <ArrowRightLeft className="h-3.5 w-3.5" />
+                        <span>{language === 'hi' ? 'स्थानान्तरण' : 'Transfer'}</span>
+                      </button>
+                    </div>
+                    <div
+                      className={`grid gap-1.5 ${
+                        !isSuperAdminAccount ? 'grid-cols-3' : 'grid-cols-2'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(p)}
+                        className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700"
+                      >
+                        <Edit2 className="h-3.5 w-3.5" />
+                        <span>{language === 'hi' ? 'संपादित' : 'Edit'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canCreateAuthUsers}
+                        onClick={() => openResetPasswordModal(p)}
+                        className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 disabled:opacity-50"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        <span>{language === 'hi' ? 'पासवर्ड' : 'Password'}</span>
+                      </button>
+                      {!isSuperAdminAccount && (
+                        <button
+                          type="button"
+                          disabled={togglingId === p.id}
+                          onClick={() => handleToggleActive(p)}
+                          className={`inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border px-2 text-xs font-medium ${
+                            p.is_active
+                              ? 'border-rose-200 bg-rose-50 text-rose-700'
+                              : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          }`}
+                        >
+                          <span>
+                            {p.is_active
+                              ? language === 'hi'
+                                ? 'निष्क्रिय'
+                                : 'Deactivate'
+                              : language === 'hi'
+                                ? 'सक्रिय'
+                                : 'Activate'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -1544,87 +1566,91 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
                           </button>
                         )}
                       </td>
-                      <td className="px-4 py-3.5 text-right">
-                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setLeaveProfileTarget(p)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-800 transition-colors hover:bg-indigo-100"
-                          >
-                            <ClipboardList className="h-3.5 w-3.5" />
-                            <span>
-                              {language === 'hi' ? 'अवकाश प्रोफ़ाइल' : 'Leave Profile'}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openTransferModal(p)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-800 transition-colors hover:bg-sky-100"
-                          >
-                            <ArrowRightLeft className="h-3.5 w-3.5" />
-                            <span>
-                              {language === 'hi' ? 'यूनिट बदलें' : 'Transfer Unit'}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(p)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
-                          >
-                            <Edit2 className="h-3.5 w-3.5" />
-                            <span>{language === 'hi' ? 'संपादित करें' : 'Edit'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!canCreateAuthUsers}
-                            onClick={() => openResetPasswordModal(p)}
-                            title={
-                              canCreateAuthUsers
-                                ? 'Reset user password'
-                                : 'Requires SUPABASE_SERVICE_ROLE_KEY'
-                            }
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            <KeyRound className="h-3.5 w-3.5" />
-                            <span>
-                              {language === 'hi' ? 'पासवर्ड रीसेट' : 'Reset Password'}
-                            </span>
-                          </button>
-                          {isSuperAdminAccount ? (
-                            <span
-                              title="Protected: SUPER_ADMIN account cannot be deactivated or deleted."
-                              className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800"
-                            >
-                              <Lock className="h-3.5 w-3.5" />
-                              <span>Protected</span>
-                            </span>
-                          ) : (
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <div className="inline-flex flex-col items-end gap-1.5">
+                          <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                             <button
                               type="button"
-                              disabled={togglingId === p.id}
-                              onClick={() => handleToggleActive(p)}
-                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
-                                p.is_active
-                                  ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
-                                  : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                              }`}
+                              onClick={() => setLeaveProfileTarget(p)}
+                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-medium text-indigo-800 transition-colors hover:bg-indigo-100"
                             >
-                              {p.is_active ? (
-                                <UserX className="h-3.5 w-3.5" />
-                              ) : (
-                                <UserCheck className="h-3.5 w-3.5" />
-                              )}
+                              <ClipboardList className="h-3.5 w-3.5" />
                               <span>
-                                {p.is_active
-                                  ? language === 'hi'
-                                    ? 'निष्क्रिय करें'
-                                    : 'Deactivate'
-                                  : language === 'hi'
-                                    ? 'सक्रिय करें'
-                                    : 'Activate'}
+                                {language === 'hi' ? 'अवकाश प्रोफ़ाइल' : 'Leave Profile'}
                               </span>
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              onClick={() => openTransferModal(p)}
+                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-xs font-medium text-sky-800 transition-colors hover:bg-sky-100"
+                            >
+                              <ArrowRightLeft className="h-3.5 w-3.5" />
+                              <span>
+                                {language === 'hi' ? 'यूनिट बदलें' : 'Transfer Unit'}
+                              </span>
+                            </button>
+                          </div>
+                          <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(p)}
+                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                              <span>{language === 'hi' ? 'संपादित करें' : 'Edit'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!canCreateAuthUsers}
+                              onClick={() => openResetPasswordModal(p)}
+                              title={
+                                canCreateAuthUsers
+                                  ? 'Reset user password'
+                                  : 'Requires SUPABASE_SERVICE_ROLE_KEY'
+                              }
+                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              <KeyRound className="h-3.5 w-3.5" />
+                              <span>
+                                {language === 'hi' ? 'पासवर्ड रीसेट' : 'Password'}
+                              </span>
+                            </button>
+                            {isSuperAdminAccount ? (
+                              <span
+                                title="Protected: SUPER_ADMIN account cannot be deactivated or deleted."
+                                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-200 bg-amber-50 px-2.5 text-xs font-semibold text-amber-800"
+                              >
+                                <Lock className="h-3.5 w-3.5" />
+                                <span>Protected</span>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={togglingId === p.id}
+                                onClick={() => handleToggleActive(p)}
+                                className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                                  p.is_active
+                                    ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                                    : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                }`}
+                              >
+                                {p.is_active ? (
+                                  <UserX className="h-3.5 w-3.5" />
+                                ) : (
+                                  <UserCheck className="h-3.5 w-3.5" />
+                                )}
+                                <span>
+                                  {p.is_active
+                                    ? language === 'hi'
+                                      ? 'निष्क्रिय करें'
+                                      : 'Deactivate'
+                                    : language === 'hi'
+                                      ? 'सक्रिय करें'
+                                      : 'Activate'}
+                                </span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </td>
                     </tr>

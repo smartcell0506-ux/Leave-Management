@@ -185,7 +185,7 @@ export function ActiveLeaveTrackerCard({
               type="button"
               onClick={onRefresh}
               disabled={isRefreshing}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-[#0F2744]/30 hover:bg-slate-50 hover:text-[#0F2744] disabled:opacity-60"
+              className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:border-[#0F2744]/30 hover:bg-slate-50 hover:text-[#0F2744] disabled:opacity-60 sm:h-8 sm:min-h-0"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
@@ -249,12 +249,12 @@ export function ActiveLeaveTrackerCard({
       </div>
 
       {/* Action Buttons */}
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
+      <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={() => setIsTimelineExpanded((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+            className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 sm:h-9 sm:min-h-0 sm:w-auto"
           >
             {isTimelineExpanded ? (
               <ChevronUp className="h-4 w-4 text-slate-500" />
@@ -288,14 +288,17 @@ export function ActiveLeaveTrackerCard({
                 : undefined
             }
             onClick={() => canPrintPass && onOpenPass(application.id)}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+            className={`inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-xs font-semibold transition-colors sm:h-9 sm:min-h-0 sm:w-auto ${
               canPrintPass
                 ? 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                 : 'cursor-not-allowed border border-slate-200 bg-slate-50 text-slate-400'
             }`}
           >
             <Printer className="h-4 w-4" />
-            <span>
+            <span className="sm:hidden">
+              {language === 'hi' ? 'अवकाश पास (PDF)' : 'Leave Pass (PDF)'}
+            </span>
+            <span className="hidden sm:inline">
               {language === 'hi'
                 ? 'अवकाश पास प्रिंट / डाउनलोड (QR PDF)'
                 : 'Print / Download Leave Pass (QR PDF)'}
@@ -304,12 +307,12 @@ export function ActiveLeaveTrackerCard({
         </div>
 
         {showCancelButton && (
-          <div>
+          <div className="w-full sm:w-auto">
             {withdrawable ? (
               <button
                 type="button"
                 onClick={() => onRequestWithdraw(application)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 py-2 text-xs font-semibold text-red-600 transition-colors hover:bg-red-50"
+                className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-red-200 bg-white px-3.5 text-xs font-semibold text-red-600 transition-colors hover:bg-red-50 sm:h-9 sm:min-h-0 sm:w-auto"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>
@@ -320,7 +323,7 @@ export function ActiveLeaveTrackerCard({
               <button
                 type="button"
                 onClick={() => onRequestCancel(application)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100"
+                className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 sm:h-9 sm:min-h-0 sm:w-auto"
               >
                 <XCircle className="h-3.5 w-3.5" />
                 <span>
@@ -334,7 +337,7 @@ export function ActiveLeaveTrackerCard({
                     ? 'अधिकारी द्वारा कार्यवाही दर्ज होने के बाद लंबित आवेदन वापस नहीं लिया जा सकता।'
                     : 'Cannot withdraw once an authority has logged an action.'
                 }
-                className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-medium text-slate-400"
+                className="inline-flex min-h-[40px] w-full cursor-not-allowed items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-3 text-[11px] font-medium text-slate-400 sm:h-9 sm:min-h-0 sm:w-auto"
               >
                 <XCircle className="h-3.5 w-3.5" />
                 <span>

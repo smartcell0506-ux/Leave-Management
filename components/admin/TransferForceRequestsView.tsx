@@ -553,7 +553,7 @@ export function TransferForceRequestsView() {
           type="button"
           onClick={loadData}
           disabled={isLoading}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:h-9 sm:min-h-0 sm:w-auto"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           <span>{language === 'hi' ? 'रीफ़्रेश' : 'Refresh'}</span>
@@ -667,24 +667,27 @@ export function TransferForceRequestsView() {
 
       {/* Tabs + Search + Filter Bar */}
       <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-2">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="grid grid-cols-3 gap-1.5 sm:inline-flex sm:flex-wrap sm:gap-2">
             <button
               type="button"
               onClick={() => setActiveTab('TRANSFERS')}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-semibold transition-colors sm:h-9 sm:min-h-0 sm:px-3.5 ${
                 activeTab === 'TRANSFERS'
                   ? 'bg-[#0F2744] text-white'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
-              <span>
+              <span className="sm:hidden">
+                {language === 'hi' ? 'स्थानान्तरण' : 'Transfers'}
+              </span>
+              <span className="hidden sm:inline">
                 {language === 'hi'
-                  ? 'स्थानान्तरण रवानगी अनुरोध (मुंशी)'
-                  : 'Transfer Ravanagi Requests (GD Munshi)'}
+                  ? 'स्थानान्तरण रवानगी (मुंशी)'
+                  : 'Transfer Ravanagi (Munshi)'}
               </span>
               <span
-                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold sm:px-2 sm:text-[11px] ${
                   activeTab === 'TRANSFERS'
                     ? 'bg-white/20 text-white'
                     : counts.pendingTransfers > 0
@@ -699,19 +702,22 @@ export function TransferForceRequestsView() {
             <button
               type="button"
               onClick={() => setActiveTab('DISCREPANCIES')}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-semibold transition-colors sm:h-9 sm:min-h-0 sm:px-3.5 ${
                 activeTab === 'DISCREPANCIES'
                   ? 'bg-[#0F2744] text-white'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
-              <span>
+              <span className="sm:hidden">
+                {language === 'hi' ? 'बल रिपोर्ट' : 'Force'}
+              </span>
+              <span className="hidden sm:inline">
                 {language === 'hi'
-                  ? 'इकाई बल विसंगति रिपोर्ट (थानाध्यक्ष)'
-                  : 'Unit Force Discrepancy Reports (SHO / Incharge)'}
+                  ? 'बल विसंगति रिपोर्ट (SHO)'
+                  : 'Force Discrepancy (SHO)'}
               </span>
               <span
-                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold sm:px-2 sm:text-[11px] ${
                   activeTab === 'DISCREPANCIES'
                     ? 'bg-white/20 text-white'
                     : counts.openReports > 0
@@ -726,19 +732,22 @@ export function TransferForceRequestsView() {
             <button
               type="button"
               onClick={() => setActiveTab('PASSWORD_RESETS')}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-semibold transition-colors sm:h-9 sm:min-h-0 sm:px-3.5 ${
                 activeTab === 'PASSWORD_RESETS'
                   ? 'bg-[#0F2744] text-white'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
-              <span>
+              <span className="sm:hidden">
+                {language === 'hi' ? 'पासवर्ड' : 'Resets'}
+              </span>
+              <span className="hidden sm:inline">
                 {language === 'hi'
                   ? 'पासवर्ड रीसेट अनुरोध'
                   : 'Password Reset Tickets'}
               </span>
               <span
-                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold sm:px-2 sm:text-[11px] ${
                   activeTab === 'PASSWORD_RESETS'
                     ? 'bg-white/20 text-white'
                     : counts.openPwdTickets > 0
@@ -751,7 +760,7 @@ export function TransferForceRequestsView() {
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:flex sm:items-center">
             <div className="relative w-full sm:w-64">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
@@ -763,7 +772,7 @@ export function TransferForceRequestsView() {
                     ? 'पीएनओ, नाम, यूनिट या आदेश खोजें...'
                     : 'Search PNO, Name, Unit, Order...'
                 }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
               />
             </div>
 
@@ -774,7 +783,7 @@ export function TransferForceRequestsView() {
                 onChange={(e) =>
                   setTransferStatusFilter(e.target.value as 'ALL' | TransferRequestStatus)
                 }
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0 sm:w-auto"
               >
                 <option value="ALL">
                   {language === 'hi' ? 'सभी स्थितियाँ' : 'All Statuses'}
@@ -796,7 +805,7 @@ export function TransferForceRequestsView() {
                 onChange={(e) =>
                   setReportStatusFilter(e.target.value as 'ALL' | DiscrepancyReportStatus)
                 }
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0 sm:w-auto"
               >
                 <option value="ALL">
                   {language === 'hi' ? 'सभी स्थितियाँ' : 'All Statuses'}
@@ -817,7 +826,7 @@ export function TransferForceRequestsView() {
                     e.target.value as 'ALL' | PasswordResetTicketStatus
                   )
                 }
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0 sm:w-auto"
               >
                 <option value="ALL">
                   {language === 'hi' ? 'सभी स्थितियाँ' : 'All Statuses'}
@@ -972,12 +981,12 @@ export function TransferForceRequestsView() {
                     )}
 
                     {req.status === 'PENDING' && (
-                      <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5">
+                      <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-2.5">
                         <button
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleApproveTransfer(req)}
-                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
+                          className="inline-flex min-h-[40px] items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
                         >
                           {isBusy ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -985,9 +994,7 @@ export function TransferForceRequestsView() {
                             <CheckCircle2 className="h-3.5 w-3.5" />
                           )}
                           <span>
-                            {language === 'hi'
-                              ? 'स्वीकृत व स्थानान्तरित करें'
-                              : 'Approve & Transfer'}
+                            {language === 'hi' ? 'स्वीकृत करें' : 'Approve & Transfer'}
                           </span>
                         </button>
                         <button
@@ -997,7 +1004,7 @@ export function TransferForceRequestsView() {
                             setRejectTarget(req);
                             setRejectionReason('');
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-60"
+                          className="inline-flex min-h-[40px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-60"
                         >
                           <XCircle className="h-3.5 w-3.5" />
                           <span>{language === 'hi' ? 'अस्वीकार' : 'Reject'}</span>
@@ -1159,14 +1166,14 @@ export function TransferForceRequestsView() {
                           )}
                         </td>
 
-                        <td className="px-4 py-3.5 text-right">
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
                           {req.status === 'PENDING' ? (
-                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                               <button
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => handleApproveTransfer(req)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
+                                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
                               >
                                 {isBusy ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1187,7 +1194,7 @@ export function TransferForceRequestsView() {
                                   setRejectTarget(req);
                                   setRejectionReason('');
                                 }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-60"
+                                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-red-200 bg-red-50 px-2.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-60"
                               >
                                 <XCircle className="h-3.5 w-3.5" />
                                 <span>{language === 'hi' ? 'अस्वीकार' : 'Reject'}</span>
@@ -1257,10 +1264,16 @@ export function TransferForceRequestsView() {
                       {formatTimestampIst(ticket.created_at, language)}
                     </p>
 
-                    <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
+                    <div
+                      className={`grid gap-2 border-t border-slate-100 pt-2.5 ${
+                        ticket.status === 'OPEN' ? 'grid-cols-2' : 'grid-cols-1'
+                      }`}
+                    >
                       <Link
                         href="/admin/users"
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 ${
+                          ticket.status === 'OPEN' ? 'col-span-2' : ''
+                        }`}
                       >
                         <ExternalLink className="h-3.5 w-3.5 text-[#0F2744]" />
                         <span>
@@ -1273,7 +1286,7 @@ export function TransferForceRequestsView() {
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleUpdatePasswordTicket(ticket, 'RESOLVED')}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+                            className="inline-flex min-h-[40px] items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-[#0F2744] px-3 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
                           >
                             {isBusy ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1286,7 +1299,7 @@ export function TransferForceRequestsView() {
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleUpdatePasswordTicket(ticket, 'REJECTED')}
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
+                            className="inline-flex min-h-[40px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
                           >
                             <XCircle className="h-3.5 w-3.5" />
                             <span>{language === 'hi' ? 'अस्वीकार' : 'Reject'}</span>
@@ -1360,11 +1373,11 @@ export function TransferForceRequestsView() {
                             {ticket.status}
                           </span>
                         </td>
-                        <td className="px-4 py-3.5 text-right">
-                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                             <Link
                               href="/admin/users"
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                             >
                               <ExternalLink className="h-3.5 w-3.5 text-[#0F2744]" />
                               <span>
@@ -1379,7 +1392,7 @@ export function TransferForceRequestsView() {
                                   onClick={() =>
                                     handleUpdatePasswordTicket(ticket, 'RESOLVED')
                                   }
-                                  className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+                                  className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F2744] px-2.5 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
                                 >
                                   {isBusy ? (
                                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1396,7 +1409,7 @@ export function TransferForceRequestsView() {
                                   onClick={() =>
                                     handleUpdatePasswordTicket(ticket, 'REJECTED')
                                   }
-                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
+                                  className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-red-200 bg-red-50 px-2.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
                                 >
                                   <XCircle className="h-3.5 w-3.5" />
                                   <span>
@@ -1489,10 +1502,14 @@ export function TransferForceRequestsView() {
                     </p>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5">
+                  <div
+                    className={`grid gap-2 border-t border-slate-100 pt-2.5 ${
+                      rep.status === 'OPEN' ? 'grid-cols-2' : 'grid-cols-1'
+                    }`}
+                  >
                     <Link
                       href="/admin/users"
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
                       <ExternalLink className="h-3.5 w-3.5 text-[#0F2744]" />
                       <span>
@@ -1505,7 +1522,7 @@ export function TransferForceRequestsView() {
                         type="button"
                         disabled={isResolving}
                         onClick={() => handleResolveReport(rep)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#16365C] disabled:opacity-60"
+                        className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#16365C] disabled:opacity-60"
                       >
                         {isResolving ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1513,7 +1530,7 @@ export function TransferForceRequestsView() {
                           <CheckCircle2 className="h-3.5 w-3.5" />
                         )}
                         <span>
-                          {language === 'hi' ? 'समाधान चिह्नित करें' : 'Mark Resolved'}
+                          {language === 'hi' ? 'समाधान करें' : 'Mark Resolved'}
                         </span>
                       </button>
                     )}
@@ -1608,11 +1625,11 @@ export function TransferForceRequestsView() {
                         )}
                       </td>
 
-                      <td className="px-4 py-3.5 text-right">
-                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                           <Link
                             href="/admin/users"
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                           >
                             <ExternalLink className="h-3.5 w-3.5 text-[#0F2744]" />
                             <span>
@@ -1625,7 +1642,7 @@ export function TransferForceRequestsView() {
                               type="button"
                               disabled={isResolving}
                               onClick={() => handleResolveReport(rep)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#16365C] disabled:opacity-60"
+                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F2744] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#16365C] disabled:opacity-60"
                             >
                               {isResolving ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

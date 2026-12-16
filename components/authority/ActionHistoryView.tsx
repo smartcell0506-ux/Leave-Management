@@ -387,7 +387,7 @@ export function ActionHistoryView() {
             setIncludeAllHistory((prev) => !prev);
           }}
           disabled={isLoading}
-          className={`inline-flex min-h-[38px] items-center gap-1.5 self-start rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 sm:self-auto ${
+          className={`inline-flex min-h-[38px] items-center justify-center self-start whitespace-nowrap rounded-xl border px-3.5 text-xs font-semibold transition-colors disabled:opacity-60 sm:h-9 sm:min-h-0 sm:self-auto ${
             includeAllHistory
               ? 'border-[#0F2744] bg-[#0F2744] text-white'
               : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -412,7 +412,7 @@ export function ActionHistoryView() {
           <button
             type="button"
             onClick={() => setChargeFilter('ALL')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+            className={`inline-flex min-h-[34px] items-center whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
               chargeFilter === 'ALL'
                 ? 'bg-[#0F2744] text-white shadow-2xs'
                 : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
@@ -428,7 +428,7 @@ export function ActionHistoryView() {
                 key={s.id}
                 type="button"
                 onClick={() => setChargeFilter(s.id)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[34px] items-center whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
                   active
                     ? 'bg-[#0F2744] text-white shadow-2xs'
                     : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
@@ -441,7 +441,7 @@ export function ActionHistoryView() {
         </div>
       )}
 
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap gap-1.5">
           {(
             [
@@ -483,7 +483,7 @@ export function ActionHistoryView() {
                 key={action}
                 type="button"
                 onClick={() => setActionFilter(action)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-[34px] items-center whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
                   active
                     ? 'bg-[#0F2744] text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
@@ -495,7 +495,7 @@ export function ActionHistoryView() {
           })}
         </div>
 
-        <div className="relative w-full sm:w-72">
+        <div className="relative w-full lg:w-72">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
@@ -506,7 +506,7 @@ export function ActionHistoryView() {
                 ? 'नाम, पीएनओ या टिप्पणी खोजें...'
                 : 'Search name, PNO, or remarks...'
             }
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
           />
         </div>
       </div>

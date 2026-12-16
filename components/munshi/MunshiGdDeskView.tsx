@@ -1080,12 +1080,12 @@ export function MunshiGdDeskView() {
         </div>
 
         {(coveredUnitIdSet.size > 0 || profile.unit_id) && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <button
               type="button"
               disabled={isLoading || isRefreshing}
               onClick={() => void reloadDesk(true)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-50"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-50 sm:h-9 sm:min-h-0"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
               <span>{language === 'hi' ? 'रिफ्रेश' : 'Refresh'}</span>
@@ -1095,10 +1095,13 @@ export function MunshiGdDeskView() {
               type="button"
               disabled={isLoading}
               onClick={() => window.print()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-50"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-50 sm:h-9 sm:min-h-0"
             >
               <Printer className="h-3.5 w-3.5" />
-              <span>
+              <span className="sm:hidden">
+                {language === 'hi' ? 'जीडी रजिस्टर' : 'Print GD'}
+              </span>
+              <span className="hidden sm:inline">
                 {language === 'hi'
                   ? 'दैनिक जीडी अवकाश रजिस्टर प्रिंट'
                   : 'Print Daily GD Register'}
@@ -1231,7 +1234,7 @@ export function MunshiGdDeskView() {
                         router.replace(pathname, { scroll: false });
                       }
                     }}
-                    className={`inline-flex items-center gap-2 rounded-xl border border-transparent px-3.5 py-2 text-xs font-semibold transition-colors ${badgeTone}`}
+                    className={`inline-flex min-h-[38px] items-center gap-2 whitespace-nowrap rounded-xl border border-transparent px-3.5 text-xs font-semibold transition-colors sm:h-9 sm:min-h-0 ${badgeTone}`}
                   >
                     <span>{tab.label}</span>
                     <span
@@ -1266,7 +1269,7 @@ export function MunshiGdDeskView() {
                           : 'Search Name, PNO, Order No., GD No., or Unit...'
                         : 'Search Name, PNO, Unit, or GD Number...'
                     }
-                    className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+                    className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
                   />
                 </div>
 
@@ -1275,7 +1278,7 @@ export function MunshiGdDeskView() {
                     aria-label="Filter by Covered Unit"
                     value={unitFilter}
                     onChange={(e) => setUnitFilter(e.target.value)}
-                    className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:w-64"
+                    className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0 sm:w-64"
                   >
                     <option value="ALL">
                       {language === 'hi'
@@ -1292,31 +1295,41 @@ export function MunshiGdDeskView() {
               </div>
 
               {activeTab === 'TRANSFER_RAVANAGI' && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                  <div className="grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs sm:inline-flex">
                     <button
                       type="button"
                       onClick={() => setTransferSubTab('OUTGOING')}
-                      className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${
+                      className={`inline-flex min-h-[34px] items-center justify-center whitespace-nowrap rounded-lg px-3 font-semibold transition-colors sm:h-8 sm:min-h-0 ${
                         transferSubTab === 'OUTGOING'
                           ? 'bg-white text-[#0F2744] shadow-2xs'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      {language === 'hi'
-                        ? `प्रस्थान रवानगी (${outgoingTransfers.length})`
-                        : `Outgoing Ravanagi (${outgoingTransfers.length})`}
+                      <span className="sm:hidden">
+                        {language === 'hi'
+                          ? `प्रस्थान (${outgoingTransfers.length})`
+                          : `Outgoing (${outgoingTransfers.length})`}
+                      </span>
+                      <span className="hidden sm:inline">
+                        {language === 'hi'
+                          ? `प्रस्थान रवानगी (${outgoingTransfers.length})`
+                          : `Outgoing Ravanagi (${outgoingTransfers.length})`}
+                      </span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setTransferSubTab('INCOMING')}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition-colors ${
+                      className={`inline-flex min-h-[34px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 font-semibold transition-colors sm:h-8 sm:min-h-0 ${
                         transferSubTab === 'INCOMING'
                           ? 'bg-white text-[#0F2744] shadow-2xs'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      <span>
+                      <span className="sm:hidden">
+                        {language === 'hi' ? 'आगमन आमद' : 'Incoming'}
+                      </span>
+                      <span className="hidden sm:inline">
                         {language === 'hi'
                           ? 'स्थानान्तरण आमद (Incoming)'
                           : 'Incoming Joining (Aamad)'}
@@ -1333,7 +1346,7 @@ export function MunshiGdDeskView() {
                     <button
                       type="button"
                       onClick={openTransferModal}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C]"
+                      className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] sm:h-9 sm:min-h-0 sm:w-auto"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>
@@ -1766,13 +1779,21 @@ export function MunshiGdDeskView() {
                         )}
                       </div>
 
-                      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                      <div
+                        className={`mt-3 grid gap-2 border-t border-slate-100 pt-2.5 ${
+                          app.status === 'APPROVED' ||
+                          app.status === 'DEPARTED' ||
+                          app.status === 'OVERSTAY'
+                            ? 'grid-cols-2'
+                            : 'grid-cols-1'
+                        }`}
+                      >
                         <button
                           type="button"
                           onClick={() => setPassAppId(app.id)}
-                          className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:w-auto"
+                          className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                         >
-                          <Printer className="h-4 w-4" />
+                          <Printer className="h-3.5 w-3.5" />
                           <span>Leave Pass</span>
                         </button>
 
@@ -1780,10 +1801,10 @@ export function MunshiGdDeskView() {
                           <button
                             type="button"
                             onClick={() => openDepartModal(app)}
-                            className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-3 py-2 text-xs font-semibold text-white hover:bg-[#16365C] sm:w-auto"
+                            className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-3 text-xs font-semibold text-white hover:bg-[#16365C]"
                           >
-                            <LogOutIcon className="h-4 w-4" />
-                            <span>रवानगी दर्ज करें (Depart)</span>
+                            <LogOutIcon className="h-3.5 w-3.5" />
+                            <span>रवानगी (Depart)</span>
                           </button>
                         )}
 
@@ -1792,14 +1813,14 @@ export function MunshiGdDeskView() {
                           <button
                             type="button"
                             onClick={() => openReturnModal(app)}
-                            className={`inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold text-white sm:w-auto ${
+                            className={`inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-semibold text-white ${
                               isOverstay
                                 ? 'bg-red-600 hover:bg-red-700'
                                 : 'bg-emerald-600 hover:bg-emerald-700'
                             }`}
                           >
-                            <LogIn className="h-4 w-4" />
-                            <span>आमद दर्ज करें (Return)</span>
+                            <LogIn className="h-3.5 w-3.5" />
+                            <span>आमद दर्ज (Return)</span>
                           </button>
                         )}
                       </div>
@@ -1935,12 +1956,12 @@ export function MunshiGdDeskView() {
                               <span>{app.status as ApplicationStatus}</span>
                             </span>
                           </td>
-                          <td className="px-4 py-3.5 text-right">
-                            <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                          <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                               <button
                                 type="button"
                                 onClick={() => setPassAppId(app.id)}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                               >
                                 <Printer className="h-3.5 w-3.5" />
                                 <span>Leave Pass</span>
@@ -1950,7 +1971,7 @@ export function MunshiGdDeskView() {
                                 <button
                                   type="button"
                                   onClick={() => openDepartModal(app)}
-                                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2744] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#16365C]"
+                                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F2744] px-3 text-xs font-semibold text-white hover:bg-[#16365C]"
                                 >
                                   <LogOutIcon className="h-3.5 w-3.5" />
                                   <span>रवानगी दर्ज करें (Depart)</span>
@@ -1962,7 +1983,7 @@ export function MunshiGdDeskView() {
                                 <button
                                   type="button"
                                   onClick={() => openReturnModal(app)}
-                                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white ${
+                                  className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold text-white ${
                                     isOverstay
                                       ? 'bg-red-600 hover:bg-red-700'
                                       : 'bg-emerald-600 hover:bg-emerald-700'

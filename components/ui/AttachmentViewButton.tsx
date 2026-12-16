@@ -87,10 +87,10 @@ export function AttachmentViewButton({
         }
         className={`inline-flex items-center justify-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 font-semibold text-indigo-800 transition-colors hover:bg-indigo-100 disabled:opacity-60 ${
           iconOnly
-            ? 'h-7 w-7 p-0 text-xs'
+            ? 'h-8 w-8 p-0 text-xs'
             : compact
-              ? 'px-2 py-1 text-[11px]'
-              : 'px-2.5 py-1.5 text-xs'
+              ? 'min-h-[34px] px-2.5 py-1 text-[11px] sm:min-h-0 sm:h-8'
+              : 'min-h-[36px] px-2.5 py-1.5 text-xs sm:h-8'
         }`}
       >
         {isOpening ? (

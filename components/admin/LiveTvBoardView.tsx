@@ -903,163 +903,169 @@ export function LiveTvBoardView() {
           </div>
         </div>
 
-        {/* Controls */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Unit Scope Tabs */}
-          <div
-            className={`inline-flex rounded-xl border p-0.5 text-xs ${
-              isTvFullscreen
-                ? 'border-slate-700 bg-slate-900/70'
-                : 'border-slate-200 bg-slate-100'
-            }`}
-          >
-            {(
-              [
-                { key: 'THANA', en: '21 Thanas', hi: 'थाने (21)' },
-                { key: 'OFFICES', en: 'Lines / Offices', hi: 'पुलिस लाइन / कार्यालय' },
-                { key: 'ALL', en: 'All Units', hi: 'सभी इकाइयाँ' },
-              ] as const
-            ).map((tab) => {
-              const active = unitTab === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => {
-                    setUnitTab(tab.key);
-                    setCircleFilter('ALL');
-                    setPageIndex(0);
-                  }}
-                  className={`rounded-lg px-2.5 py-1.5 font-semibold transition-colors ${
-                    active
-                      ? isTvFullscreen
-                        ? 'bg-amber-400 text-[#071121]'
-                        : 'bg-[#0F2744] text-white'
-                      : isTvFullscreen
-                        ? 'text-slate-300 hover:text-white'
-                        : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {language === 'hi' ? tab.hi : tab.en}
-                </button>
-              );
-            })}
-          </div>
-
-          {circleOptions.length > 1 && (
-            <select
-              aria-label="Filter by Circle"
-              value={circleFilter}
-              onChange={(e) => {
-                setCircleFilter(e.target.value);
-                setPageIndex(0);
-              }}
-              className={`rounded-xl border px-2.5 py-1.5 text-xs font-semibold outline-none ${
+        {/* Controls: 2 clean uniform rows */}
+        <div className="flex flex-col gap-2 lg:items-end">
+          {/* Row 1: Unit Scope Tabs + Circle Filter */}
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div
+              className={`grid grid-cols-3 rounded-xl border p-0.5 text-xs sm:inline-flex ${
                 isTvFullscreen
-                  ? 'border-slate-700 bg-slate-900 text-slate-100'
-                  : 'border-slate-200 bg-white text-slate-700'
+                  ? 'border-slate-700 bg-slate-900/70'
+                  : 'border-slate-200 bg-slate-100'
               }`}
             >
-              <option value="ALL">
-                {language === 'hi' ? 'सभी सर्किल (Circle Wise)' : 'All Circles'}
-              </option>
-              {circleOptions.map((c) => (
-                <option key={c.circleKey} value={c.circleKey}>
-                  {language === 'hi' ? c.titleHi : c.titleEn}
-                </option>
-              ))}
-            </select>
-          )}
+              {(
+                [
+                  { key: 'THANA', en: '21 Thanas', hi: 'थाने (21)' },
+                  { key: 'OFFICES', en: 'Lines / Offices', hi: 'लाइन / कार्यालय' },
+                  { key: 'ALL', en: 'All Units', hi: 'सभी इकाइयाँ' },
+                ] as const
+              ).map((tab) => {
+                const active = unitTab === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => {
+                      setUnitTab(tab.key);
+                      setCircleFilter('ALL');
+                      setPageIndex(0);
+                    }}
+                    className={`min-h-[36px] truncate rounded-lg px-2.5 py-1.5 font-semibold transition-colors sm:h-8 sm:min-h-0 ${
+                      active
+                        ? isTvFullscreen
+                          ? 'bg-amber-400 text-[#071121]'
+                          : 'bg-[#0F2744] text-white'
+                        : isTvFullscreen
+                          ? 'text-slate-300 hover:text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {language === 'hi' ? tab.hi : tab.en}
+                  </button>
+                );
+              })}
+            </div>
 
-          {/* Count Mode Toggle */}
-          <button
-            type="button"
-            onClick={() =>
-              setCountMode((m) => (m === 'OUT' ? 'OUT_AND_APPROVED' : 'OUT'))
-            }
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
-              countMode === 'OUT_AND_APPROVED'
-                ? isTvFullscreen
-                  ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
-                  : 'border-sky-300 bg-sky-50 text-sky-900'
-                : isTvFullscreen
+            {circleOptions.length > 1 && (
+              <select
+                aria-label="Filter by Circle"
+                value={circleFilter}
+                onChange={(e) => {
+                  setCircleFilter(e.target.value);
+                  setPageIndex(0);
+                }}
+                className={`min-h-[40px] rounded-xl border px-3 text-xs font-semibold outline-none sm:h-9 sm:min-h-0 ${
+                  isTvFullscreen
+                    ? 'border-slate-700 bg-slate-900 text-slate-100'
+                    : 'border-slate-200 bg-white text-slate-700'
+                }`}
+              >
+                <option value="ALL">
+                  {language === 'hi' ? 'सभी सर्किल (Circle Wise)' : 'All Circles'}
+                </option>
+                {circleOptions.map((c) => (
+                  <option key={c.circleKey} value={c.circleKey}>
+                    {language === 'hi' ? c.titleHi : c.titleEn}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {/* Row 2: Mode, Auto Cycle, Refresh, Fullscreen TV */}
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+            {/* Count Mode Toggle */}
+            <button
+              type="button"
+              onClick={() =>
+                setCountMode((m) => (m === 'OUT' ? 'OUT_AND_APPROVED' : 'OUT'))
+              }
+              className={`col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors sm:col-span-1 sm:h-9 sm:min-h-0 ${
+                countMode === 'OUT_AND_APPROVED'
+                  ? isTvFullscreen
+                    ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
+                    : 'border-sky-300 bg-sky-50 text-sky-900'
+                  : isTvFullscreen
+                    ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+              title={
+                language === 'hi'
+                  ? 'रवाना हो चुके बनाम आज से स्वीकृत शामिल करें'
+                  : 'Toggle between physically departed vs departed + approved today'
+              }
+            >
+              <Users className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {countMode === 'OUT'
+                  ? language === 'hi'
+                    ? 'मोड: केवल रवाना (GD Out)'
+                    : 'Mode: Out on Leave (GD)'
+                  : language === 'hi'
+                    ? 'मोड: रवाना + आज स्वीकृत'
+                    : 'Mode: Out + Approved Today'}
+              </span>
+            </button>
+
+            {/* Auto-Cycle Toggle */}
+            <button
+              type="button"
+              onClick={() => setAutoCycle((prev) => !prev)}
+              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors sm:h-9 sm:min-h-0 ${
+                autoCycle
+                  ? isTvFullscreen
+                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                    : 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                  : isTvFullscreen
+                    ? 'border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-slate-800'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {autoCycle ? <Pause className="h-3.5 w-3.5 shrink-0" /> : <Play className="h-3.5 w-3.5 shrink-0" />}
+              <span>{language === 'hi' ? 'ऑटो स्लाइड' : 'Auto Cycle'}</span>
+            </button>
+
+            {/* Manual Refresh */}
+            <button
+              type="button"
+              disabled={isRefreshing || isLoading}
+              onClick={() => void syncBoard('manual')}
+              aria-label="Refresh TV Board"
+              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors disabled:opacity-60 sm:h-9 sm:min-h-0 sm:min-w-[36px] ${
+                isTvFullscreen
                   ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-            title={
-              language === 'hi'
-                ? 'रवाना हो चुके बनाम आज से स्वीकृत शामिल करें'
-                : 'Toggle between physically departed vs departed + approved today'
-            }
-          >
-            <Users className="h-3.5 w-3.5" />
-            <span>
-              {countMode === 'OUT'
-                ? language === 'hi'
-                  ? 'मोड: केवल रवाना (GD Out)'
-                  : 'Mode: Out on Leave (GD)'
-                : language === 'hi'
-                  ? 'मोड: रवाना + आज स्वीकृत'
-                  : 'Mode: Out + Approved Today'}
-            </span>
-          </button>
+              }`}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span className="sm:hidden">{language === 'hi' ? 'रीफ़्रेश' : 'Refresh'}</span>
+            </button>
 
-          {/* Auto-Cycle Toggle */}
-          <button
-            type="button"
-            onClick={() => setAutoCycle((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-              autoCycle
-                ? isTvFullscreen
-                  ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-                  : 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                : isTvFullscreen
-                  ? 'border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-slate-800'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            {autoCycle ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            <span>{language === 'hi' ? 'ऑटो स्लाइड' : 'Auto Cycle'}</span>
-          </button>
-
-          {/* Manual Refresh */}
-          <button
-            type="button"
-            disabled={isRefreshing || isLoading}
-            onClick={() => void syncBoard('manual')}
-            aria-label="Refresh TV Board"
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
-              isTvFullscreen
-                ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-          </button>
-
-          {/* TV Fullscreen Kiosk Toggle */}
-          <button
-            type="button"
-            onClick={() => void toggleTvFullscreen()}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold shadow-xs transition-colors ${
-              isTvFullscreen
-                ? 'bg-amber-400 text-[#071121] hover:bg-amber-300'
-                : 'bg-[#0F2744] text-white hover:bg-[#16365C]'
-            }`}
-          >
-            {isTvFullscreen ? (
-              <>
-                <Minimize2 className="h-3.5 w-3.5" />
-                <span>{language === 'hi' ? 'TV मोड बंद' : 'Exit TV Mode'}</span>
-              </>
-            ) : (
-              <>
-                <Maximize2 className="h-3.5 w-3.5" />
-                <Tv className="h-3.5 w-3.5" />
-                <span>{language === 'hi' ? 'TV फुलस्क्रीन मोड' : 'Fullscreen TV Mode'}</span>
-              </>
-            )}
-          </button>
+            {/* TV Fullscreen Kiosk Toggle */}
+            <button
+              type="button"
+              onClick={() => void toggleTvFullscreen()}
+              className={`col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-bold whitespace-nowrap shadow-xs transition-colors sm:col-span-1 sm:h-9 sm:min-h-0 ${
+                isTvFullscreen
+                  ? 'bg-amber-400 text-[#071121] hover:bg-amber-300'
+                  : 'bg-[#0F2744] text-white hover:bg-[#16365C]'
+              }`}
+            >
+              {isTvFullscreen ? (
+                <>
+                  <Minimize2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>{language === 'hi' ? 'TV मोड बंद' : 'Exit TV Mode'}</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+                  <Tv className="h-3.5 w-3.5 shrink-0" />
+                  <span>{language === 'hi' ? 'TV फुलस्क्रीन मोड' : 'Fullscreen TV Mode'}</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </header>
 

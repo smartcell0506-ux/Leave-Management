@@ -104,49 +104,135 @@ export async function loadProfileWithAdminFallback(
   return loadProfileWithHeldSeats(adminClient, userId);
 }
 
+async function resolveFastUserIdentity(
+  supabase: SupabaseClient
+): Promise<{ userId: string; email: string | null } | null> {
+  try {
+    const { data: claimsData } = await supabase.auth.getClaims();
+    const sub = claimsData?.claims?.sub;
+    if (typeof sub === 'string' && sub.length > 0) {
+      const claimEmail = claimsData?.claims?.email;
+      return {
+        userId: sub,
+        email: typeof claimEmail === 'string' ? claimEmail : null,
+      };
+    }
+  } catch {
+    // Fallback to getUser() below
+  }
+
+  const {
+    data: { user },
+    error: userError,
+  } = await supabase.auth.getUser();
+
+  if (userError || !user) return null;
+  return { userId: user.id, email: user.email ?? null };
+}
+
 export const getServerAuthContext = cache(async (): Promise<ServerAuthContext> => {
   if (!isServerSupabaseConfigured()) {
     return { userId: null, email: null, profile: null };
   }
 
   const supabase = await createClient();
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser();
-
-  if (userError || !user) {
+  const identity = await resolveFastUserIdentity(supabase);
+  if (!identity) {
     return { userId: null, email: null, profile: null };
   }
 
-  const normalizedProfile = await loadProfileWithAdminFallback(supabase, user.id);
+  const normalizedProfile = await loadProfileWithAdminFallback(
+    supabase,
+    identity.userId
+  );
 
   return {
-    userId: user.id,
-    email: user.email ?? null,
+    userId: identity.userId,
+    email: identity.email,
     profile: normalizedProfile,
   };
 });
 
+const getFastRoleGuardContext = cache(
+  async (): Promise<{
+    id: string;
+    role: ProfileWithDetails['role'];
+    seat_id: string | null;
+    is_active: boolean;
+    seats: Array<{ authority_level: number; seat_code: string | null }>;
+  } | null> => {
+    if (!isServerSupabaseConfigured()) return null;
+
+    const supabase = await createClient();
+    const identity = await resolveFastUserIdentity(supabase);
+    if (!identity) return null;
+
+    const loadGuardRow = async (client: SupabaseClient) => {
+      const { data: row } = await client
+        .from('profiles')
+        .select('id, role, seat_id, is_active')
+        .eq('id', identity.userId)
+        .maybeSingle();
+
+      if (!row) return null;
+      const typed = row as {
+        id: string;
+        role: ProfileWithDetails['role'];
+        seat_id: string | null;
+        is_active: boolean;
+      };
+
+      if (typed.role !== 'AUTHORITY') {
+        return { ...typed, seats: [] };
+      }
+
+      const seatOr = typed.seat_id
+        ? `id.eq.${typed.seat_id},user_id.eq.${typed.id},acting_user_id.eq.${typed.id}`
+        : `user_id.eq.${typed.id},acting_user_id.eq.${typed.id}`;
+      const { data: seatRows } = await client
+        .from('seats')
+        .select('authority_level, seat_code')
+        .or(seatOr);
+
+      return {
+        ...typed,
+        seats: (seatRows ?? []) as Array<{
+          authority_level: number;
+          seat_code: string | null;
+        }>,
+      };
+    };
+
+    const direct = await loadGuardRow(supabase);
+    if (direct) return direct;
+
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!supabaseUrl || !serviceRoleKey) return null;
+
+    const adminClient = createSupabaseAdmin(supabaseUrl, serviceRoleKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    return loadGuardRow(adminClient);
+  }
+);
+
 export async function enforceSuperAdminPage(allowSsp: boolean = false): Promise<void> {
-  const { profile } = await getServerAuthContext();
-  if (!profile) {
+  const guard = await getFastRoleGuardContext();
+  if (!guard) {
     redirect('/login');
   }
-  if (!profile.is_active) return;
-  if (profile.role === 'SUPER_ADMIN') return;
+  if (!guard.is_active) return;
+  if (guard.role === 'SUPER_ADMIN') return;
 
-  const seats = [
-    ...(profile.held_seats ?? []),
-    ...(profile.seat ? [profile.seat] : []),
-  ];
   const isSsp =
-    profile.role === 'AUTHORITY' && seats.some((s) => s.authority_level === 4);
+    guard.role === 'AUTHORITY' &&
+    guard.seats.some((s) => s.authority_level === 4);
   if (allowSsp && isSsp) return;
 
   const isHeadClerk =
-    profile.role === 'AUTHORITY' &&
-    seats.some((s) => s.seat_code?.toUpperCase() === 'HEAD_CLERK');
+    guard.role === 'AUTHORITY' &&
+    guard.seats.some((s) => s.seat_code?.toUpperCase() === 'HEAD_CLERK');
 
   if (isHeadClerk) {
     redirect('/admin/hob-register');
@@ -154,5 +240,5 @@ export async function enforceSuperAdminPage(allowSsp: boolean = false): Promise<
   if (isSsp) {
     redirect('/admin/dashboard');
   }
-  redirect(ROLE_DEFAULT_ROUTES[profile.role]);
+  redirect(ROLE_DEFAULT_ROUTES[guard.role]);
 }

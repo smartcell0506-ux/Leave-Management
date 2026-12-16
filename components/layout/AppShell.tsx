@@ -374,6 +374,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [pendingSidebarNav, setPendingSidebarNav] = useState<{
+    href: string;
+    fromPath: string;
+  } | null>(null);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
   const [pendingTransferForceCount, setPendingTransferForceCount] = useState(0);
@@ -389,6 +393,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     type: 'error' | 'success';
     text: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!pendingSidebarNav) return;
+    const timer = window.setTimeout(() => {
+      setPendingSidebarNav(null);
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [pendingSidebarNav]);
+
+  const pendingSidebarHref =
+    pendingSidebarNav &&
+    pendingSidebarNav.fromPath === pathname &&
+    pendingSidebarNav.href !== pathname
+      ? pendingSidebarNav.href
+      : null;
 
   async function handleChangeOwnPassword(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -697,6 +716,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-[100dvh] w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900">
+      {pendingSidebarHref && (
+        <div
+          aria-hidden="true"
+          className="no-print fixed inset-x-0 top-0 z-[80] h-0.5 overflow-hidden bg-slate-200/70"
+        >
+          <div className="h-full w-2/3 animate-pulse bg-gradient-to-r from-[#0F2744] via-sky-500 to-[#0F2744]" />
+        </div>
+      )}
       {/* Mobile Drawer Backdrop */}
       {isMobileMenuOpen && (
         <div
@@ -751,6 +778,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {navItems.map((item, idx) => {
             const isActive =
               pathname === item.href || pathname.startsWith(`${item.href}/`);
+            const isNavigatingHere = pendingSidebarHref === item.href;
+            const active = pendingSidebarHref ? isNavigatingHere : isActive;
             const label = t.nav[item.labelKey];
             const prevSection = idx > 0 ? navItems[idx - 1]?.section : undefined;
             const showAuthorityGrouping = profile?.role === 'AUTHORITY';
@@ -775,25 +804,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 )}
                 <Link
                   href={item.href}
-                  prefetch={false}
-                  onClick={() => setIsMobileMenuOpen(false)}
+                  prefetch={true}
+                  onClick={() => {
+                    setIsMobileMenuOpen(false);
+                    if (item.href !== pathname) {
+                      setPendingSidebarNav({ href: item.href, fromPath: pathname });
+                    }
+                  }}
                   title={isCollapsed ? label : undefined}
                   className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
                     isCollapsed ? 'lg:justify-center lg:px-2' : ''
                   } ${
-                    isActive
+                    active
                       ? 'bg-[#0F2744] text-white shadow-xs'
                       : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
-                  <NavIcon
-                    name={item.icon}
-                    className={`h-4 w-4 shrink-0 ${
-                      isActive
-                        ? 'text-amber-300'
-                        : 'text-slate-500 group-hover:text-slate-800'
-                    }`}
-                  />
+                  {isNavigatingHere ? (
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-300" />
+                  ) : (
+                    <NavIcon
+                      name={item.icon}
+                      className={`h-4 w-4 shrink-0 ${
+                        active
+                          ? 'text-amber-300'
+                          : 'text-slate-500 group-hover:text-slate-800'
+                      }`}
+                    />
+                  )}
                   {!isCollapsed && (
                     <span className="min-w-0 flex-1 truncate">{label}</span>
                   )}
@@ -807,7 +845,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     ) : (
                       <span
                         className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                          isActive
+                          active
                             ? 'bg-amber-400 text-[#0F2744]'
                             : 'bg-amber-100 text-amber-800'
                         }`}

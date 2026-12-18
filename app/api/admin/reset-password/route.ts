@@ -117,10 +117,44 @@ export async function POST(request: Request) {
       target_label: targetProf
         ? `${targetProf.full_name}${targetProf.pno_number ? ` (${targetProf.pno_number})` : ''}`
         : targetUserId,
-      details: 'Password updated by Super Admin via User Management',
+      details: 'Password updated by Super Admin',
     });
 
-    return NextResponse.json({ success: true });
+    const resolvedAtIso = new Date().toISOString();
+    let resolvedTicketsCount = 0;
+
+    const { data: resolvedByProfile } = await adminClient
+      .from('password_reset_requests')
+      .update({
+        status: 'RESOLVED',
+        resolved_by: user.id,
+        resolved_at: resolvedAtIso,
+      })
+      .eq('profile_id', targetUserId)
+      .eq('status', 'OPEN')
+      .select('id');
+
+    resolvedTicketsCount += (resolvedByProfile ?? []).length;
+
+    const targetPno = targetProf?.pno_number?.trim();
+    if (targetPno) {
+      const { data: resolvedByPno } = await adminClient
+        .from('password_reset_requests')
+        .update({
+          status: 'RESOLVED',
+          resolved_by: user.id,
+          resolved_at: resolvedAtIso,
+          profile_id: targetUserId,
+        })
+        .is('profile_id', null)
+        .ilike('pno_number', targetPno)
+        .eq('status', 'OPEN')
+        .select('id');
+
+      resolvedTicketsCount += (resolvedByPno ?? []).length;
+    }
+
+    return NextResponse.json({ success: true, resolvedTicketsCount });
   } catch (err) {
     return NextResponse.json(
       {

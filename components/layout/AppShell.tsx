@@ -415,7 +415,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pendingSidebarHref =
     pendingSidebarNav &&
     pendingSidebarNav.fromPath === pathname &&
-    pendingSidebarNav.href !== pathname
+    pendingSidebarNav.href.split('?')[0] !== pathname
       ? pendingSidebarNav.href
       : null;
 
@@ -863,7 +863,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       prefetch={true}
                       onClick={() => {
                         setIsMobileMenuOpen(false);
-                        if (targetHref !== pathname) {
+                        if (targetHref.split('?')[0] !== pathname) {
                           setPendingSidebarNav({ href: targetHref, fromPath: pathname });
                         }
                       }}

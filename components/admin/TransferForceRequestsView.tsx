@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -13,6 +14,7 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
+  Phone,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -49,7 +51,14 @@ type ActiveTab = 'TRANSFERS' | 'DISCREPANCIES' | 'PASSWORD_RESETS';
 
 type PersonSnippet = Pick<
   Profile,
-  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'seat_id' | 'mobile' | 'cug_number'
+  | 'id'
+  | 'pno_number'
+  | 'full_name'
+  | 'rank_id'
+  | 'unit_id'
+  | 'seat_id'
+  | 'mobile'
+  | 'cug_number'
 >;
 type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
 type UnitSnippet = Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'>;
@@ -188,7 +197,7 @@ async function fetchTransferAndDiscrepancyData(): Promise<{
     for (let i = 0; i < profileIds.length; i += 150) {
       const { data: profilesData, error: profilesError } = await supabase
         .from('profiles')
-        .select('id, pno_number, full_name, rank_id, seat_id, mobile, cug_number')
+        .select('id, pno_number, full_name, rank_id, unit_id, seat_id, mobile, cug_number')
         .in('id', profileIds.slice(i, i + 150));
 
       if (profilesError) throw profilesError;
@@ -227,6 +236,8 @@ export function TransferForceRequestsView({
   const { profile } = useAuth();
   const { language } = useLanguage();
   const toast = useToast();
+  const pathname = usePathname();
+  const router = useRouter();
 
   const [transfers, setTransfers] = useState<UnitTransferRequest[]>([]);
   const [reports, setReports] = useState<ForceDiscrepancyReport[]>([]);
@@ -249,6 +260,25 @@ export function TransferForceRequestsView({
       if (initialSearch !== undefined) setSearchQuery(initialSearch);
     });
   }, [initialTab, initialSearch]);
+
+  const selectTab = useCallback(
+    (tab: ActiveTab) => {
+      setActiveTab(tab);
+      if (typeof window === 'undefined') return;
+      const params = new URLSearchParams(window.location.search);
+      params.set(
+        'tab',
+        tab === 'DISCREPANCIES'
+          ? 'discrepancies'
+          : tab === 'PASSWORD_RESETS'
+            ? 'password_resets'
+            : 'transfers'
+      );
+      const qs = params.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [pathname, router]
+  );
   const [transferStatusFilter, setTransferStatusFilter] = useState<
     'ALL' | TransferRequestStatus
   >('PENDING');
@@ -353,6 +383,8 @@ export function TransferForceRequestsView({
       openReports: reports.filter((r) => r.status === 'OPEN').length,
       resolvedReports: reports.filter((r) => r.status === 'RESOLVED').length,
       openPwdTickets: passwordTickets.filter((t) => t.status === 'OPEN').length,
+      resolvedPwdTickets: passwordTickets.filter((t) => t.status === 'RESOLVED')
+        .length,
     }),
     [transfers, reports, passwordTickets]
   );
@@ -365,14 +397,30 @@ export function TransferForceRequestsView({
       }
       if (!q) return true;
       const person = t.profile_id ? profilesById[t.profile_id] : undefined;
+      const unit = person?.unit_id ? unitsById[person.unit_id] : undefined;
+      const rank = person?.rank_id ? ranksById[person.rank_id] : undefined;
+      const resolver = t.resolved_by ? profilesById[t.resolved_by] : undefined;
       return (
         t.pno_number.toLowerCase().includes(q) ||
         t.mobile.toLowerCase().includes(q) ||
         (person?.full_name ?? '').toLowerCase().includes(q) ||
+        (unit?.name_en ?? '').toLowerCase().includes(q) ||
+        (unit?.name_hi ?? '').toLowerCase().includes(q) ||
+        (rank?.code ?? '').toLowerCase().includes(q) ||
+        (rank?.name_en ?? '').toLowerCase().includes(q) ||
+        (rank?.name_hi ?? '').toLowerCase().includes(q) ||
+        (resolver?.full_name ?? '').toLowerCase().includes(q) ||
         (t.remarks ?? '').toLowerCase().includes(q)
       );
     });
-  }, [passwordTickets, ticketStatusFilter, searchQuery, profilesById]);
+  }, [
+    passwordTickets,
+    ticketStatusFilter,
+    searchQuery,
+    profilesById,
+    unitsById,
+    ranksById,
+  ]);
 
   async function handleUpdatePasswordTicket(
     ticket: PasswordResetRequest,
@@ -459,38 +507,61 @@ export function TransferForceRequestsView({
           new_password: newTicketPassword,
         }),
       });
-      const result = (await res.json()) as { error?: string };
+      const result = (await res.json()) as {
+        error?: string;
+        resolvedTicketsCount?: number;
+      };
       if (!res.ok) {
         throw new Error(result.error || 'Unable to reset password.');
       }
 
       const supabase = createClient();
-      const { error: ticketUpdateErr } = await supabase
-        .from('password_reset_requests')
-        .update({
-          status: 'RESOLVED',
-          resolved_by: profile.id,
-          resolved_at: new Date().toISOString(),
-        })
-        .eq('id', resetModalTicket.id)
-        .eq('status', 'OPEN');
+      const wasAlreadyResolved = resetModalTicket.status === 'RESOLVED';
+      const serverResolvedCount = result.resolvedTicketsCount ?? 0;
+      let ticketUpdateErr: { message: string } | null = null;
+
+      if (wasAlreadyResolved || serverResolvedCount === 0) {
+        const { error: fallbackErr } = await supabase
+          .from('password_reset_requests')
+          .update({
+            status: 'RESOLVED',
+            resolved_by: profile.id,
+            resolved_at: new Date().toISOString(),
+          })
+          .eq('id', resetModalTicket.id)
+          .in('status', ['OPEN', 'RESOLVED']);
+        if (fallbackErr) {
+          ticketUpdateErr = fallbackErr;
+        }
+      }
 
       const person = profilesById[resetModalTicket.profile_id];
       const label = `${person?.full_name ?? 'Personnel'} (${resetModalTicket.pno_number})`;
 
-      if (ticketUpdateErr) {
+      if (ticketUpdateErr && !wasAlreadyResolved && serverResolvedCount === 0) {
         toast.success(
           language === 'hi' ? 'पासवर्ड रीसेट हो गया' : 'Password Reset',
           language === 'hi'
             ? `${label} का पासवर्ड बदला गया, पर टिकट स्टेटस अपडेट नहीं हुआ — कृपया Mark Resolved दबाएँ।`
             : `Password updated for ${label}, but ticket status update failed — please click Mark Resolved.`
         );
+      } else if (wasAlreadyResolved) {
+        toast.success(
+          language === 'hi' ? 'पासवर्ड पुनः अपडेट हो गया' : 'Password Updated Again',
+          label
+        );
       } else {
+        const extraResolvedSuffix =
+          serverResolvedCount > 1
+            ? language === 'hi'
+              ? ` · ${serverResolvedCount} टिकट पूर्ण`
+              : ` · ${serverResolvedCount} tickets resolved`
+            : '';
         toast.success(
           language === 'hi'
             ? 'पासवर्ड अपडेट व टिकट पूर्ण'
             : 'Password Updated & Ticket Resolved',
-          label
+          `${label}${extraResolvedSuffix}`
         );
       }
 
@@ -700,8 +771,8 @@ export function TransferForceRequestsView({
             </h1>
             <p className="text-xs text-slate-500">
               {language === 'hi'
-                ? 'मुंशी द्वारा भेजी गई स्थानान्तरण रवानगी व थानाध्यक्षों की बल विसंगति रिपोर्टें'
-                : 'Review Munshi Transfer Ravanagi requests and SHO unit force discrepancy reports'}
+                ? 'मुंशी स्थानान्तरण रवानगी, SHO बल विसंगति रिपोर्टें व पासवर्ड रीसेट टिकट'
+                : 'Review Munshi Transfer Ravanagi requests, SHO force discrepancy reports, and password reset tickets'}
             </p>
           </div>
         </div>
@@ -718,11 +789,11 @@ export function TransferForceRequestsView({
       </div>
 
       {/* Top KPI Summary Cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <button
           type="button"
           onClick={() => {
-            setActiveTab('TRANSFERS');
+            selectTab('TRANSFERS');
             setTransferStatusFilter('PENDING');
           }}
           className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
@@ -748,7 +819,7 @@ export function TransferForceRequestsView({
         <button
           type="button"
           onClick={() => {
-            setActiveTab('TRANSFERS');
+            selectTab('TRANSFERS');
             setTransferStatusFilter('APPROVED');
           }}
           className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
@@ -774,7 +845,7 @@ export function TransferForceRequestsView({
         <button
           type="button"
           onClick={() => {
-            setActiveTab('DISCREPANCIES');
+            selectTab('DISCREPANCIES');
             setReportStatusFilter('OPEN');
           }}
           className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
@@ -798,7 +869,7 @@ export function TransferForceRequestsView({
         <button
           type="button"
           onClick={() => {
-            setActiveTab('DISCREPANCIES');
+            selectTab('DISCREPANCIES');
             setReportStatusFilter('RESOLVED');
           }}
           className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
@@ -820,6 +891,58 @@ export function TransferForceRequestsView({
             {language === 'hi' ? 'स्मार्ट सेल द्वारा पूर्ण' : 'Closed by Smart Cell'}
           </p>
         </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            selectTab('PASSWORD_RESETS');
+            setTicketStatusFilter('OPEN');
+          }}
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            activeTab === 'PASSWORD_RESETS' && ticketStatusFilter === 'OPEN'
+              ? 'border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-500/20'
+              : 'border-slate-200 bg-white hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-700">
+              {language === 'hi' ? 'लंबित पासवर्ड टिकट' : 'Open Pwd Tickets'}
+            </span>
+            <KeyRound className="h-4 w-4 text-indigo-600" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-indigo-700">
+            {counts.openPwdTickets}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {language === 'hi' ? 'लॉगिन पासवर्ड अनुरोध' : 'Forgot-password queue'}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            selectTab('PASSWORD_RESETS');
+            setTicketStatusFilter('RESOLVED');
+          }}
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            activeTab === 'PASSWORD_RESETS' && ticketStatusFilter === 'RESOLVED'
+              ? 'border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-500/20'
+              : 'border-slate-200 bg-white hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
+              {language === 'hi' ? 'पूर्ण पासवर्ड टिकट' : 'Resolved Pwds'}
+            </span>
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          </div>
+          <p className="mt-2 text-2xl font-bold text-emerald-700">
+            {counts.resolvedPwdTickets}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            {language === 'hi' ? 'पासवर्ड रीसेट पूर्ण' : 'Reset & closed tickets'}
+          </p>
+        </button>
       </div>
 
       {/* Tabs + Search + Filter Bar */}
@@ -828,7 +951,7 @@ export function TransferForceRequestsView({
           <div className="grid grid-cols-3 gap-1.5 sm:inline-flex sm:flex-wrap sm:gap-2">
             <button
               type="button"
-              onClick={() => setActiveTab('TRANSFERS')}
+              onClick={() => selectTab('TRANSFERS')}
               className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-semibold transition-colors sm:h-9 sm:min-h-0 sm:px-3.5 ${
                 activeTab === 'TRANSFERS'
                   ? 'bg-[#0F2744] text-white'
@@ -858,7 +981,7 @@ export function TransferForceRequestsView({
 
             <button
               type="button"
-              onClick={() => setActiveTab('DISCREPANCIES')}
+              onClick={() => selectTab('DISCREPANCIES')}
               className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-semibold transition-colors sm:h-9 sm:min-h-0 sm:px-3.5 ${
                 activeTab === 'DISCREPANCIES'
                   ? 'bg-[#0F2744] text-white'
@@ -888,7 +1011,7 @@ export function TransferForceRequestsView({
 
             <button
               type="button"
-              onClick={() => setActiveTab('PASSWORD_RESETS')}
+              onClick={() => selectTab('PASSWORD_RESETS')}
               className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-semibold transition-colors sm:h-9 sm:min-h-0 sm:px-3.5 ${
                 activeTab === 'PASSWORD_RESETS'
                   ? 'bg-[#0F2744] text-white'
@@ -925,9 +1048,17 @@ export function TransferForceRequestsView({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={
-                  language === 'hi'
-                    ? 'पीएनओ, नाम, यूनिट या आदेश खोजें...'
-                    : 'Search PNO, Name, Unit, Order...'
+                  activeTab === 'PASSWORD_RESETS'
+                    ? language === 'hi'
+                      ? 'पीएनओ, नाम, मोबाइल, थाना या टिप्पणी...'
+                      : 'Search PNO, Name, Mobile, Unit...'
+                    : activeTab === 'DISCREPANCIES'
+                      ? language === 'hi'
+                        ? 'पीएनओ, नाम, थाना या विवरण खोजें...'
+                        : 'Search PNO, Name, Unit, Details...'
+                      : language === 'hi'
+                        ? 'पीएनओ, नाम, यूनिट या आदेश खोजें...'
+                        : 'Search PNO, Name, Unit, Order...'
                 }
                 className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
               />
@@ -1434,20 +1565,64 @@ export function TransferForceRequestsView({
                 const person = ticket.profile_id
                   ? profilesById[ticket.profile_id]
                   : undefined;
+                const rank = person?.rank_id ? ranksById[person.rank_id] : undefined;
+                const unit = person?.unit_id ? unitsById[person.unit_id] : undefined;
+                const resolver = ticket.resolved_by
+                  ? profilesById[ticket.resolved_by]
+                  : undefined;
                 const isBusy = updatingTicketId === ticket.id;
                 return (
                   <div
                     key={ticket.id}
-                    className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5 text-xs"
+                    className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4 text-xs shadow-2xs"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-sm font-semibold text-slate-900">
-                          {person?.full_name ?? 'Active Personnel'}
-                        </p>
-                        <p className="font-mono text-[11px] text-slate-500">
-                          PNO: {ticket.pno_number} · {ticket.mobile}
-                        </p>
+                      <div className="min-w-0">
+                        {person ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProfileDrawerTarget({
+                                id: person.id,
+                                full_name: person.full_name,
+                                pno_number: person.pno_number,
+                                mobile: person.mobile,
+                                cug_number: person.cug_number,
+                                rank: rank ?? null,
+                                unit: unit ?? null,
+                              })
+                            }
+                            className="text-left text-sm font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                          >
+                            {person.full_name}
+                          </button>
+                        ) : (
+                          <p className="text-sm font-semibold text-slate-900">
+                            Active Personnel
+                          </p>
+                        )}
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                            PNO: {ticket.pno_number}
+                          </span>
+                          {rank && (
+                            <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700">
+                              {rank.code}
+                            </span>
+                          )}
+                          {unit && (
+                            <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
+                              {language === 'hi' ? unit.name_hi : unit.name_en}
+                            </span>
+                          )}
+                        </div>
+                        <a
+                          href={`tel:${ticket.mobile}`}
+                          className="mt-1.5 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                        >
+                          <Phone className="h-3 w-3 text-slate-400" />
+                          <span>{ticket.mobile}</span>
+                        </a>
                       </div>
                       <span
                         className={`inline-flex shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -1464,29 +1639,62 @@ export function TransferForceRequestsView({
 
                     <p className="text-slate-700">{ticket.remarks || '—'}</p>
                     <p className="text-[10px] text-slate-400">
+                      {language === 'hi' ? 'अनुरोध:' : 'Requested:'}{' '}
                       {formatTimestampIst(ticket.created_at, language)}
                     </p>
 
+                    {ticket.status !== 'OPEN' &&
+                      (ticket.resolved_at || resolver || ticket.resolved_by) && (
+                        <div className="rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
+                          {ticket.resolved_at && (
+                            <p>
+                              <span className="font-semibold text-slate-700">
+                                {language === 'hi' ? 'समाधान:' : 'Resolved:'}
+                              </span>{' '}
+                              {formatTimestampIst(ticket.resolved_at, language)}
+                            </p>
+                          )}
+                          {(resolver || ticket.resolved_by) && (
+                            <p>
+                              <span className="font-semibold text-slate-700">
+                                {language === 'hi' ? 'द्वारा:' : 'By:'}
+                              </span>{' '}
+                              {resolver
+                                ? `${resolver.full_name} (${resolver.pno_number})`
+                                : 'Smart Cell Admin'}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
                     <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-2.5">
-                      {ticket.status === 'OPEN' && ticket.profile_id && (
+                      {ticket.profile_id && (
                         <button
                           type="button"
                           disabled={isBusy}
                           onClick={() => openTicketResetModal(ticket)}
-                          className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-3 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+                          className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-semibold disabled:opacity-60 ${
+                            ticket.status === 'OPEN'
+                              ? 'col-span-2 bg-[#0F2744] text-white hover:bg-[#16365C]'
+                              : 'border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                          }`}
                         >
                           <KeyRound className="h-3.5 w-3.5" />
                           <span>
-                            {language === 'hi'
-                              ? 'सीधे पासवर्ड रीसेट करें'
-                              : 'Reset Password Here'}
+                            {ticket.status === 'OPEN'
+                              ? language === 'hi'
+                                ? 'सीधे पासवर्ड रीसेट करें'
+                                : 'Reset Password Here'
+                              : language === 'hi'
+                                ? 'पुनः रीसेट करें'
+                                : 'Reset Again'}
                           </span>
                         </button>
                       )}
                       <Link
                         href={buildTicketUserHref(ticket)}
                         className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 ${
-                          ticket.status !== 'OPEN' ? 'col-span-2' : ''
+                          ticket.status !== 'OPEN' && !ticket.profile_id ? 'col-span-2' : ''
                         }`}
                       >
                         <ExternalLink className="h-3.5 w-3.5 text-[#0F2744]" />
@@ -1533,44 +1741,88 @@ export function TransferForceRequestsView({
                   <thead className="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="px-4 py-3.5">
-                        {language === 'hi' ? 'पीएनओ व नाम' : 'PNO & Personnel'}
+                        {language === 'hi' ? 'पीएनओ, नाम व यूनिट' : 'PNO, Personnel & Unit'}
                       </th>
                       <th className="px-4 py-3.5">
                         {language === 'hi' ? 'मोबाइल' : 'Verified Mobile'}
-                    </th>
-                    <th className="px-4 py-3.5">
-                      {language === 'hi' ? 'टिप्पणी / समय' : 'Remarks & Time'}
-                    </th>
-                    <th className="px-4 py-3.5">
-                      {language === 'hi' ? 'स्थिति' : 'Status'}
-                    </th>
-                    <th className="px-4 py-3.5 text-right">
-                      {language === 'hi' ? 'कार्यवाही' : 'Actions'}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
+                      </th>
+                      <th className="px-4 py-3.5">
+                        {language === 'hi' ? 'टिप्पणी / समय' : 'Remarks & Time'}
+                      </th>
+                      <th className="px-4 py-3.5">
+                        {language === 'hi' ? 'स्थिति व समाधान' : 'Status & Resolution'}
+                      </th>
+                      <th className="px-4 py-3.5 text-right">
+                        {language === 'hi' ? 'कार्यवाही' : 'Actions'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
                   {filteredPasswordTickets.map((ticket) => {
                     const person = ticket.profile_id
                       ? profilesById[ticket.profile_id]
+                      : undefined;
+                    const rank = person?.rank_id ? ranksById[person.rank_id] : undefined;
+                    const unit = person?.unit_id ? unitsById[person.unit_id] : undefined;
+                    const resolver = ticket.resolved_by
+                      ? profilesById[ticket.resolved_by]
                       : undefined;
                     const isBusy = updatingTicketId === ticket.id;
                     return (
                       <tr key={ticket.id} className="align-top hover:bg-slate-50/70">
                         <td className="px-4 py-3.5">
-                          <p className="text-sm font-semibold text-slate-900">
-                            {person?.full_name ?? 'Active Personnel'}
-                          </p>
-                          <p className="font-mono text-[11px] text-slate-500">
-                            PNO: {ticket.pno_number}
-                          </p>
+                          {person ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setProfileDrawerTarget({
+                                  id: person.id,
+                                  full_name: person.full_name,
+                                  pno_number: person.pno_number,
+                                  mobile: person.mobile,
+                                  cug_number: person.cug_number,
+                                  rank: rank ?? null,
+                                  unit: unit ?? null,
+                                })
+                              }
+                              className="text-left text-sm font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                            >
+                              {person.full_name}
+                            </button>
+                          ) : (
+                            <p className="text-sm font-semibold text-slate-900">
+                              Active Personnel
+                            </p>
+                          )}
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                              PNO: {ticket.pno_number}
+                            </span>
+                            {rank && (
+                              <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700">
+                                {rank.code}
+                              </span>
+                            )}
+                            {unit && (
+                              <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
+                                {language === 'hi' ? unit.name_hi : unit.name_en}
+                              </span>
+                            )}
+                          </div>
                         </td>
-                        <td className="px-4 py-3.5 font-mono font-semibold text-slate-800">
-                          {ticket.mobile}
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          <a
+                            href={`tel:${ticket.mobile}`}
+                            className="inline-flex items-center gap-1 font-mono font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                          >
+                            <Phone className="h-3 w-3 text-slate-400" />
+                            <span>{ticket.mobile}</span>
+                          </a>
                         </td>
                         <td className="px-4 py-3.5">
                           <p className="text-slate-700">{ticket.remarks || '—'}</p>
                           <p className="mt-0.5 text-[10px] text-slate-400">
+                            {language === 'hi' ? 'अनुरोध:' : 'Requested:'}{' '}
                             {formatTimestampIst(ticket.created_at, language)}
                           </p>
                         </td>
@@ -1586,21 +1838,45 @@ export function TransferForceRequestsView({
                           >
                             {ticket.status}
                           </span>
+                          {ticket.status !== 'OPEN' &&
+                            (ticket.resolved_at || resolver || ticket.resolved_by) && (
+                              <div className="mt-1.5 space-y-0.5 text-[11px] text-slate-500">
+                                {ticket.resolved_at && (
+                                  <p>{formatTimestampIst(ticket.resolved_at, language)}</p>
+                                )}
+                                {(resolver || ticket.resolved_by) && (
+                                  <p className="text-slate-600">
+                                    {language === 'hi' ? 'द्वारा:' : 'By:'}{' '}
+                                    {resolver
+                                      ? `${resolver.full_name} (${resolver.pno_number})`
+                                      : 'Smart Cell Admin'}
+                                  </p>
+                                )}
+                              </div>
+                            )}
                         </td>
                         <td className="px-4 py-3.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
-                            {ticket.status === 'OPEN' && ticket.profile_id && (
+                            {ticket.profile_id && (
                               <button
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => openTicketResetModal(ticket)}
-                                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F2744] px-2.5 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+                                className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold disabled:opacity-60 ${
+                                  ticket.status === 'OPEN'
+                                    ? 'bg-[#0F2744] text-white hover:bg-[#16365C]'
+                                    : 'border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                                }`}
                               >
                                 <KeyRound className="h-3.5 w-3.5" />
                                 <span>
-                                  {language === 'hi'
-                                    ? 'पासवर्ड रीसेट'
-                                    : 'Reset Password'}
+                                  {ticket.status === 'OPEN'
+                                    ? language === 'hi'
+                                      ? 'पासवर्ड रीसेट'
+                                      : 'Reset Password'
+                                    : language === 'hi'
+                                      ? 'पुनः रीसेट'
+                                      : 'Reset Again'}
                                 </span>
                               </button>
                             )}
@@ -1968,9 +2244,13 @@ export function TransferForceRequestsView({
         open={Boolean(resetModalTicket)}
         onClose={() => !isResettingTicketPwd && setResetModalTicket(null)}
         title={
-          language === 'hi'
-            ? 'पासवर्ड रीसेट करें'
-            : 'Reset Personnel Password'
+          resetModalTicket?.status === 'RESOLVED'
+            ? language === 'hi'
+              ? 'पासवर्ड पुनः रीसेट करें'
+              : 'Reset Password Again'
+            : language === 'hi'
+              ? 'पासवर्ड रीसेट करें'
+              : 'Reset Personnel Password'
         }
         subtitle={
           resetModalTicket
@@ -1985,9 +2265,13 @@ export function TransferForceRequestsView({
       >
         <form onSubmit={handleResetTicketPassword} className="space-y-4">
           <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-            {language === 'hi'
-              ? 'नया पासवर्ड सेव करने पर लॉगिन पासवर्ड तुरंत अपडेट होगा और यह टिकट अपने-आप RESOLVED चिह्नित हो जाएगा।'
-              : 'Saving will immediately update the login password and automatically mark this ticket as RESOLVED.'}
+            {resetModalTicket?.status === 'RESOLVED'
+              ? language === 'hi'
+                ? 'यह टिकट पहले से RESOLVED है। नया पासवर्ड सेव करने पर कार्मिक का लॉगिन पासवर्ड तुरंत पुनः अपडेट हो जाएगा।'
+                : 'This ticket is already RESOLVED. Saving will immediately update the login password for this personnel.'
+              : language === 'hi'
+                ? 'नया पासवर्ड सेव करने पर लॉगिन पासवर्ड तुरंत अपडेट होगा और यह टिकट अपने-आप RESOLVED चिह्नित हो जाएगा।'
+                : 'Saving will immediately update the login password and automatically mark this ticket as RESOLVED.'}
           </div>
 
           <div>
@@ -2045,9 +2329,13 @@ export function TransferForceRequestsView({
                 <Loader2 className="h-4 w-4 animate-spin" />
               )}
               <span>
-                {language === 'hi'
-                  ? 'पासवर्ड बदलें व टिकट पूर्ण करें'
-                  : 'Update Password & Resolve'}
+                {resetModalTicket?.status === 'RESOLVED'
+                  ? language === 'hi'
+                    ? 'पासवर्ड पुनः अपडेट करें'
+                    : 'Update Password Again'
+                  : language === 'hi'
+                    ? 'पासवर्ड बदलें व टिकट पूर्ण करें'
+                    : 'Update Password & Resolve'}
               </span>
             </button>
           </div>

@@ -777,14 +777,24 @@ export function UsersManager({
           new_password: newPassword,
         }),
       });
-      const result = (await res.json()) as { error?: string };
+      const result = (await res.json()) as {
+        error?: string;
+        resolvedTicketsCount?: number;
+      };
       if (!res.ok) {
         throw new Error(result.error || 'Unable to reset password.');
       }
 
+      const closedCount = Number(result.resolvedTicketsCount ?? 0);
+      if (closedCount > 0 && typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('ayodhya:refresh-admin-badges'));
+      }
+
       toast.success(
         'Password updated',
-        `Password reset for ${resetTarget.full_name} (${resetTarget.pno_number || 'Gazetted'}).`
+        closedCount > 0
+          ? `Password reset for ${resetTarget.full_name} (${resetTarget.pno_number || 'Gazetted'}) & ${closedCount} open ticket(s) auto-resolved.`
+          : `Password reset for ${resetTarget.full_name} (${resetTarget.pno_number || 'Gazetted'}).`
       );
       setResetTarget(null);
       setNewPassword('');

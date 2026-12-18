@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   Loader2,
   RefreshCw,
@@ -77,6 +79,32 @@ function dispatchAdminBadgeRefresh() {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('ayodhya:refresh-admin-badges'));
   }
+}
+
+function buildDiscrepancyUserHref(rep: ForceDiscrepancyReport): string {
+  const params = new URLSearchParams();
+  const raw = (rep.pno_or_name ?? '').trim();
+  const pnoMatch = raw.match(/\b\d{6,12}\b/);
+
+  if (pnoMatch) {
+    params.set('search', pnoMatch[0]);
+  } else if (rep.issue_type === 'MISSING_STAFF' && raw) {
+    params.set('search', raw);
+  }
+
+  if (rep.issue_type !== 'MISSING_STAFF' && rep.unit_id) {
+    params.set('unit', rep.unit_id);
+  } else if (!pnoMatch && rep.unit_id) {
+    params.set('unit', rep.unit_id);
+  }
+
+  const qs = params.toString();
+  return qs ? `/admin/users?${qs}` : '/admin/users';
+}
+
+function buildTicketUserHref(ticket: PasswordResetRequest): string {
+  const q = (ticket.pno_number ?? '').trim();
+  return q ? `/admin/users?search=${encodeURIComponent(q)}` : '/admin/users';
 }
 
 function getSupabaseErrorMessage(err: unknown): string {
@@ -207,6 +235,11 @@ export function TransferForceRequestsView() {
 
   const [resolvingReportId, setResolvingReportId] = useState<string | null>(null);
   const [updatingTicketId, setUpdatingTicketId] = useState<string | null>(null);
+  const [resetModalTicket, setResetModalTicket] =
+    useState<PasswordResetRequest | null>(null);
+  const [newTicketPassword, setNewTicketPassword] = useState('');
+  const [showTicketPassword, setShowTicketPassword] = useState(false);
+  const [isResettingTicketPwd, setIsResettingTicketPwd] = useState(false);
   const lastLoadErrorRef = useRef<{ key: string; at: number } | null>(null);
   const actionLockRef = useRef(false);
   const languageRef = useRef(language);
@@ -349,6 +382,99 @@ export function TransferForceRequestsView() {
     } finally {
       actionLockRef.current = false;
       setUpdatingTicketId(null);
+    }
+  }
+
+  function openTicketResetModal(ticket: PasswordResetRequest) {
+    setResetModalTicket(ticket);
+    setNewTicketPassword('');
+    setShowTicketPassword(false);
+  }
+
+  async function handleResetTicketPassword(
+    e: React.FormEvent<HTMLFormElement>
+  ) {
+    e.preventDefault();
+    if (!profile || !resetModalTicket || actionLockRef.current) return;
+
+    if (!resetModalTicket.profile_id) {
+      toast.error(
+        language === 'hi' ? 'प्रोफ़ाइल लिंक नहीं मिली' : 'Profile Not Linked',
+        language === 'hi'
+          ? 'कृपया "यूज़र खोलें" बटन से मैन्युअल रीसेट करें।'
+          : 'Please use Open User Mgmt to reset manually.'
+      );
+      return;
+    }
+
+    if (newTicketPassword.length < 6) {
+      toast.error(
+        language === 'hi' ? 'पासवर्ड छोटा है' : 'Password Too Short',
+        language === 'hi'
+          ? 'नया पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।'
+          : 'New password must be at least 6 characters.'
+      );
+      return;
+    }
+
+    actionLockRef.current = true;
+    setIsResettingTicketPwd(true);
+    try {
+      const res = await fetch('/api/admin/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: resetModalTicket.profile_id,
+          new_password: newTicketPassword,
+        }),
+      });
+      const result = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        throw new Error(result.error || 'Unable to reset password.');
+      }
+
+      const supabase = createClient();
+      const { error: ticketUpdateErr } = await supabase
+        .from('password_reset_requests')
+        .update({
+          status: 'RESOLVED',
+          resolved_by: profile.id,
+          resolved_at: new Date().toISOString(),
+        })
+        .eq('id', resetModalTicket.id)
+        .eq('status', 'OPEN');
+
+      const person = profilesById[resetModalTicket.profile_id];
+      const label = `${person?.full_name ?? 'Personnel'} (${resetModalTicket.pno_number})`;
+
+      if (ticketUpdateErr) {
+        toast.success(
+          language === 'hi' ? 'पासवर्ड रीसेट हो गया' : 'Password Reset',
+          language === 'hi'
+            ? `${label} का पासवर्ड बदला गया, पर टिकट स्टेटस अपडेट नहीं हुआ — कृपया Mark Resolved दबाएँ।`
+            : `Password updated for ${label}, but ticket status update failed — please click Mark Resolved.`
+        );
+      } else {
+        toast.success(
+          language === 'hi'
+            ? 'पासवर्ड अपडेट व टिकट पूर्ण'
+            : 'Password Updated & Ticket Resolved',
+          label
+        );
+      }
+
+      setResetModalTicket(null);
+      setNewTicketPassword('');
+      await loadData();
+      dispatchAdminBadgeRefresh();
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'पासवर्ड रीसेट विफल' : 'Password Reset Failed',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      actionLockRef.current = false;
+      setIsResettingTicketPwd(false);
     }
   }
 
@@ -1264,20 +1390,31 @@ export function TransferForceRequestsView() {
                       {formatTimestampIst(ticket.created_at, language)}
                     </p>
 
-                    <div
-                      className={`grid gap-2 border-t border-slate-100 pt-2.5 ${
-                        ticket.status === 'OPEN' ? 'grid-cols-2' : 'grid-cols-1'
-                      }`}
-                    >
+                    <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-2.5">
+                      {ticket.status === 'OPEN' && ticket.profile_id && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => openTicketResetModal(ticket)}
+                          className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-3 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          <span>
+                            {language === 'hi'
+                              ? 'सीधे पासवर्ड रीसेट करें'
+                              : 'Reset Password Here'}
+                          </span>
+                        </button>
+                      )}
                       <Link
-                        href="/admin/users"
+                        href={buildTicketUserHref(ticket)}
                         className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 ${
-                          ticket.status === 'OPEN' ? 'col-span-2' : ''
+                          ticket.status !== 'OPEN' ? 'col-span-2' : ''
                         }`}
                       >
                         <ExternalLink className="h-3.5 w-3.5 text-[#0F2744]" />
                         <span>
-                          {language === 'hi' ? 'रीसेट / यूज़र खोलें' : 'Open User Mgmt'}
+                          {language === 'hi' ? 'यूज़र खोलें' : 'Open User Mgmt'}
                         </span>
                       </Link>
                       {ticket.status === 'OPEN' && (
@@ -1286,7 +1423,7 @@ export function TransferForceRequestsView() {
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleUpdatePasswordTicket(ticket, 'RESOLVED')}
-                            className="inline-flex min-h-[40px] items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-[#0F2744] px-3 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+                            className="inline-flex min-h-[40px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
                           >
                             {isBusy ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1299,7 +1436,7 @@ export function TransferForceRequestsView() {
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleUpdatePasswordTicket(ticket, 'REJECTED')}
-                            className="inline-flex min-h-[40px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
+                            className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
                           >
                             <XCircle className="h-3.5 w-3.5" />
                             <span>{language === 'hi' ? 'अस्वीकार' : 'Reject'}</span>
@@ -1375,13 +1512,28 @@ export function TransferForceRequestsView() {
                         </td>
                         <td className="px-4 py-3.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
+                            {ticket.status === 'OPEN' && ticket.profile_id && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => openTicketResetModal(ticket)}
+                                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F2744] px-2.5 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+                              >
+                                <KeyRound className="h-3.5 w-3.5" />
+                                <span>
+                                  {language === 'hi'
+                                    ? 'पासवर्ड रीसेट'
+                                    : 'Reset Password'}
+                                </span>
+                              </button>
+                            )}
                             <Link
-                              href="/admin/users"
+                              href={buildTicketUserHref(ticket)}
                               className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                             >
                               <ExternalLink className="h-3.5 w-3.5 text-[#0F2744]" />
                               <span>
-                                {language === 'hi' ? 'रीसेट / यूज़र खोलें' : 'Open User Mgmt'}
+                                {language === 'hi' ? 'यूज़र खोलें' : 'Open User Mgmt'}
                               </span>
                             </Link>
                             {ticket.status === 'OPEN' && (
@@ -1392,7 +1544,7 @@ export function TransferForceRequestsView() {
                                   onClick={() =>
                                     handleUpdatePasswordTicket(ticket, 'RESOLVED')
                                   }
-                                  className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg bg-[#0F2744] px-2.5 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+                                  className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
                                 >
                                   {isBusy ? (
                                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1508,7 +1660,7 @@ export function TransferForceRequestsView() {
                     }`}
                   >
                     <Link
-                      href="/admin/users"
+                      href={buildDiscrepancyUserHref(rep)}
                       className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
                       <ExternalLink className="h-3.5 w-3.5 text-[#0F2744]" />
@@ -1628,7 +1780,7 @@ export function TransferForceRequestsView() {
                       <td className="px-4 py-3.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                           <Link
-                            href="/admin/users"
+                            href={buildDiscrepancyUserHref(rep)}
                             className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                           >
                             <ExternalLink className="h-3.5 w-3.5 text-[#0F2744]" />
@@ -1722,6 +1874,97 @@ export function TransferForceRequestsView() {
               {isRejecting && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>
                 {language === 'hi' ? 'अस्वीकृति पुष्टि करें' : 'Confirm Rejection'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Direct Password Reset Modal */}
+      <Modal
+        open={Boolean(resetModalTicket)}
+        onClose={() => !isResettingTicketPwd && setResetModalTicket(null)}
+        title={
+          language === 'hi'
+            ? 'पासवर्ड रीसेट करें'
+            : 'Reset Personnel Password'
+        }
+        subtitle={
+          resetModalTicket
+            ? `${
+                resetModalTicket.profile_id
+                  ? profilesById[resetModalTicket.profile_id]?.full_name ??
+                    'Active Personnel'
+                  : 'Active Personnel'
+              } · PNO: ${resetModalTicket.pno_number} · Mob: ${resetModalTicket.mobile}`
+            : undefined
+        }
+      >
+        <form onSubmit={handleResetTicketPassword} className="space-y-4">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+            {language === 'hi'
+              ? 'नया पासवर्ड सेव करने पर लॉगिन पासवर्ड तुरंत अपडेट होगा और यह टिकट अपने-आप RESOLVED चिह्नित हो जाएगा।'
+              : 'Saving will immediately update the login password and automatically mark this ticket as RESOLVED.'}
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'नया अस्थायी पासवर्ड' : 'New Temporary Password'}{' '}
+              <span className="text-red-500">*</span>
+            </label>
+            <div className="relative mt-1.5">
+              <input
+                type={showTicketPassword ? 'text' : 'password'}
+                required
+                minLength={6}
+                autoFocus
+                value={newTicketPassword}
+                onChange={(e) => setNewTicketPassword(e.target.value)}
+                placeholder={
+                  language === 'hi'
+                    ? 'कम से कम 6 अक्षर दर्ज करें'
+                    : 'Min. 6 characters'
+                }
+                className="w-full rounded-xl border border-slate-300 py-2 pr-10 pl-3.5 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowTicketPassword((prev) => !prev)}
+                aria-label={
+                  showTicketPassword ? 'Hide password' : 'Show password'
+                }
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700"
+              >
+                {showTicketPassword ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={isResettingTicketPwd}
+              onClick={() => setResetModalTicket(null)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              disabled={isResettingTicketPwd}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+            >
+              {isResettingTicketPwd && (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              )}
+              <span>
+                {language === 'hi'
+                  ? 'पासवर्ड बदलें व टिकट पूर्ण करें'
+                  : 'Update Password & Resolve'}
               </span>
             </button>
           </div>

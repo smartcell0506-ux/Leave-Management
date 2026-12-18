@@ -3,9 +3,36 @@ import { enforceSuperAdminPage } from '@/lib/supabase/profile';
 
 export const dynamic = 'force-dynamic';
 
-export default async function AdminUsersPage() {
+function pickSingleParam(val: string | string[] | undefined): string {
+  if (Array.isArray(val)) return (val[0] ?? '').trim();
+  return typeof val === 'string' ? val.trim() : '';
+}
+
+interface AdminUsersPageProps {
+  searchParams: Promise<{
+    search?: string | string[];
+    unit?: string | string[];
+    resetUser?: string | string[];
+  }>;
+}
+
+export default async function AdminUsersPage({
+  searchParams,
+}: AdminUsersPageProps) {
   await enforceSuperAdminPage();
   const canCreateAuthUsers = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const resolved = await searchParams;
 
-  return <UsersManager canCreateAuthUsers={canCreateAuthUsers} />;
+  const initialSearch = pickSingleParam(resolved.search);
+  const initialUnit = pickSingleParam(resolved.unit);
+  const initialResetUserId = pickSingleParam(resolved.resetUser);
+
+  return (
+    <UsersManager
+      canCreateAuthUsers={canCreateAuthUsers}
+      initialSearch={initialSearch}
+      initialUnit={initialUnit}
+      initialResetUserId={initialResetUserId}
+    />
+  );
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   ArrowRightLeft,
@@ -22,6 +23,7 @@ import {
   UserCheck,
   Users,
   UserX,
+  X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { fetchAllRange } from '@/lib/supabase/pagination';
@@ -61,6 +63,9 @@ const ROLE_BADGE_STYLES: Record<UserRole, string> = {
 
 interface UsersManagerProps {
   canCreateAuthUsers: boolean;
+  initialSearch?: string;
+  initialUnit?: string;
+  initialResetUserId?: string;
 }
 
 interface BulkProvisionResult {
@@ -240,19 +245,26 @@ async function fetchPersonnelDirectory(): Promise<{
   };
 }
 
-export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
+export function UsersManager({
+  canCreateAuthUsers,
+  initialSearch = '',
+  initialUnit = '',
+  initialResetUserId = '',
+}: UsersManagerProps) {
   const { language } = useLanguage();
   const toast = useToast();
+  const router = useRouter();
   const [profiles, setProfiles] = useState<ProfileWithDetails[]>([]);
   const [activeRanks, setActiveRanks] = useState<Rank[]>([]);
   const [units, setUnits] = useState<Unit[]>([]);
   const [seats, setSeats] = useState<Seat[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [unitFilter, setUnitFilter] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
+  const [unitFilter, setUnitFilter] = useState(initialUnit || 'ALL');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL');
   const [displayLimit, setDisplayLimit] = useState(100);
+  const autoOpenedResetRef = useRef<string | null>(null);
 
   // Add / Edit Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -373,6 +385,42 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
       cancelled = true;
     };
   }, [toast]);
+
+  // Keep filter state synced if navigated between /admin/users and /admin/users?search=...
+  useEffect(() => {
+    queueMicrotask(() => {
+      setSearchQuery(initialSearch);
+      setUnitFilter(initialUnit || 'ALL');
+      setDisplayLimit(100);
+    });
+  }, [initialSearch, initialUnit]);
+
+  // Auto-open Reset Password modal if deep-linked with ?resetUser=<id>
+  useEffect(() => {
+    if (isLoading || !initialResetUserId) return;
+    if (autoOpenedResetRef.current === initialResetUserId) return;
+    const target = profiles.find((p) => p.id === initialResetUserId);
+    if (!target) return;
+    autoOpenedResetRef.current = initialResetUserId;
+    queueMicrotask(() => {
+      setResetTarget(target);
+      setNewPassword('');
+      setShowNewPassword(false);
+    });
+  }, [isLoading, initialResetUserId, profiles]);
+
+  const hasActiveFilters =
+    searchQuery.trim() !== '' || unitFilter !== 'ALL' || roleFilter !== 'ALL';
+
+  function handleClearAllFilters() {
+    setSearchQuery('');
+    setUnitFilter('ALL');
+    setRoleFilter('ALL');
+    setDisplayLimit(100);
+    if (initialSearch || initialUnit || initialResetUserId) {
+      router.replace('/admin/users', { scroll: false });
+    }
+  }
 
   const unprovisionedCugSeats = useMemo(
     () =>
@@ -1242,54 +1290,101 @@ export function UsersManager({ canCreateAuthUsers }: UsersManagerProps) {
       </div>
 
       {/* Filters & Search */}
-      <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="relative sm:col-span-2">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={searchQuery}
+      <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="relative sm:col-span-2">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setDisplayLimit(100);
+              }}
+              placeholder={
+                language === 'hi'
+                  ? 'पीएनओ, नाम या मोबाइल से खोजें...'
+                  : 'Search by PNO, Name, or Mobile...'
+              }
+              className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setDisplayLimit(100);
+                }}
+                aria-label={language === 'hi' ? 'खोज साफ़ करें' : 'Clear search'}
+                className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <select
+            aria-label="Filter by Unit"
+            value={unitFilter}
             onChange={(e) => {
-              setSearchQuery(e.target.value);
+              setUnitFilter(e.target.value);
               setDisplayLimit(100);
             }}
-            placeholder="Search by PNO, Name, or Mobile..."
-            className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-          />
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+          >
+            <option value="ALL">All Units</option>
+            {units.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name_en}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by Role"
+            value={roleFilter}
+            onChange={(e) => {
+              setRoleFilter(e.target.value as RoleFilter);
+              setDisplayLimit(100);
+            }}
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+          >
+            <option value="ALL">All Roles</option>
+            {ROLE_OPTIONS.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
         </div>
 
-        <select
-          aria-label="Filter by Unit"
-          value={unitFilter}
-          onChange={(e) => {
-            setUnitFilter(e.target.value);
-            setDisplayLimit(100);
-          }}
-          className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-        >
-          <option value="ALL">All Units</option>
-          {units.map((u) => (
-            <option key={u.id} value={u.id}>
-              {u.name_en}
-            </option>
-          ))}
-        </select>
-
-        <select
-          aria-label="Filter by Role"
-          value={roleFilter}
-          onChange={(e) => {
-            setRoleFilter(e.target.value as RoleFilter);
-            setDisplayLimit(100);
-          }}
-          className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-        >
-          <option value="ALL">All Roles</option>
-          {ROLE_OPTIONS.map((r) => (
-            <option key={r} value={r}>
-              {r}
-            </option>
-          ))}
-        </select>
+        {hasActiveFilters && !isLoading && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/60 px-3 py-2 text-xs text-indigo-950">
+            <span>
+              {language === 'hi' ? (
+                <>
+                  फ़िल्टर सक्रिय: <strong>{filteredProfiles.length}</strong> /{' '}
+                  {profiles.length} कार्मिक दिख रहे हैं
+                </>
+              ) : (
+                <>
+                  Filter active: showing <strong>{filteredProfiles.length}</strong> of{' '}
+                  {profiles.length} personnel
+                </>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={handleClearAllFilters}
+              className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-300 bg-white px-2.5 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100"
+            >
+              <X className="h-3 w-3" />
+              <span>
+                {language === 'hi' ? 'फ़िल्टर हटाएँ / सभी देखें' : 'Show All Personnel'}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Personnel Table */}

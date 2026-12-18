@@ -1,8 +1,11 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  AlertTriangle,
+  ArrowUpRight,
   Download,
   FileSpreadsheet,
   Phone,
@@ -37,8 +40,34 @@ type ProfileSnippet = Pick<
 type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
 type SeatSnippet = Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'>;
 
+type HobStatusFilter = 'ALL' | 'APPROVED' | 'DEPARTED' | 'RETURNED' | 'OVERSTAY';
+
+const HOB_STATUS_STYLES: Record<Exclude<HobStatusFilter, 'ALL'>, { en: string; hi: string; cls: string }> = {
+  APPROVED: {
+    en: 'Approved',
+    hi: 'स्वीकृत',
+    cls: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  },
+  DEPARTED: {
+    en: 'On EL / Departed',
+    hi: 'रवाना',
+    cls: 'border-blue-200 bg-blue-50 text-blue-700',
+  },
+  RETURNED: {
+    en: 'Returned',
+    hi: 'आमद पूर्ण',
+    cls: 'border-slate-200 bg-slate-100 text-slate-700',
+  },
+  OVERSTAY: {
+    en: 'Overstay',
+    hi: 'विलंबित आमद',
+    cls: 'border-red-200 bg-red-50 text-red-700',
+  },
+};
+
 interface HobRegisterData {
   applications: LeaveApplication[];
+  pendingElCount: number;
   units: Unit[];
   profilesById: Record<string, ProfileSnippet>;
   ranksById: Record<string, RankSnippet>;
@@ -59,6 +88,7 @@ async function fetchHobRegisterData(): Promise<HobRegisterData> {
   const res = await fetch('/api/admin/hob-register', { cache: 'no-store' });
   const json = (await res.json()) as {
     applications?: LeaveApplication[];
+    pendingElCount?: number;
     units?: Unit[];
     ranks?: RankSnippet[];
     seats?: SeatSnippet[];
@@ -78,6 +108,7 @@ async function fetchHobRegisterData(): Promise<HobRegisterData> {
 
   return {
     applications: json.applications ?? [],
+    pendingElCount: json.pendingElCount ?? 0,
     units: json.units ?? [],
     profilesById: json.profilesById ?? {},
     ranksById,
@@ -103,8 +134,10 @@ export function HobRegisterView({
 
   const [data, setData] = useState<HobRegisterData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState(initialSearch ?? '');
   const [unitFilter, setUnitFilter] = useState(initialUnit || 'ALL');
+  const [statusFilter, setStatusFilter] = useState<HobStatusFilter>('ALL');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [profileDrawerTarget, setProfileDrawerTarget] =
@@ -124,15 +157,19 @@ export function HobRegisterView({
 
   const reloadData = useCallback(async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
       const next = await fetchHobRegisterData();
       setData(next);
     } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to fetch HOB Register.';
+      setLoadError(message);
       toast.error(
         languageRef.current === 'hi'
           ? 'एचओबी रजिस्टर लोड करने में त्रुटि'
           : 'Failed to load HOB Register',
-        err instanceof Error ? err.message : undefined
+        message
       );
     } finally {
       setIsLoading(false);
@@ -143,15 +180,21 @@ export function HobRegisterView({
     let cancelled = false;
     fetchHobRegisterData()
       .then((next) => {
-        if (!cancelled) setData(next);
+        if (!cancelled) {
+          setData(next);
+          setLoadError(null);
+        }
       })
       .catch((err) => {
         if (!cancelled) {
+          const message =
+            err instanceof Error ? err.message : 'Unable to fetch HOB Register.';
+          setLoadError(message);
           toast.error(
             languageRef.current === 'hi'
               ? 'एचओबी रजिस्टर लोड करने में त्रुटि'
               : 'Failed to load HOB Register',
-            err instanceof Error ? err.message : undefined
+            message
           );
         }
       })
@@ -172,6 +215,28 @@ export function HobRegisterView({
     return map;
   }, [data]);
 
+  const summaryCounts = useMemo(() => {
+    const apps = data?.applications ?? [];
+    let approved = 0;
+    let departed = 0;
+    let returned = 0;
+    let overstay = 0;
+    for (const app of apps) {
+      if (app.status === 'APPROVED') approved += 1;
+      else if (app.status === 'DEPARTED') departed += 1;
+      else if (app.status === 'RETURNED') returned += 1;
+      else if (app.status === 'OVERSTAY') overstay += 1;
+    }
+    return {
+      total: apps.length,
+      approved,
+      departed,
+      returned,
+      overstay,
+      pendingEl: data?.pendingElCount ?? 0,
+    };
+  }, [data]);
+
   const filteredRows = useMemo(() => {
     if (!data) return [];
     const q = searchQuery.trim().toLowerCase();
@@ -184,20 +249,36 @@ export function HobRegisterView({
       ) {
         return false;
       }
-      if (fromDate && app.start_date < fromDate) return false;
+      if (statusFilter !== 'ALL' && app.status !== statusFilter) return false;
+      // Overlap check: include leaves spanning any portion of the chosen date window
+      if (fromDate && app.end_date < fromDate) return false;
       if (toDate && app.start_date > toDate) return false;
 
       if (!q) return true;
       const applicant = data.profilesById[app.applicant_id];
+      const unit = unitsById[app.unit_id];
+      const routedUnit = app.routing_unit_id
+        ? unitsById[app.routing_unit_id]
+        : undefined;
       return (
         (applicant?.full_name ?? '').toLowerCase().includes(q) ||
         (applicant?.pno_number ?? '').toLowerCase().includes(q) ||
         (applicant?.mobile ?? '').toLowerCase().includes(q) ||
         (app.gd_departure_no ?? '').toLowerCase().includes(q) ||
-        (app.gd_return_no ?? '').toLowerCase().includes(q)
+        (app.gd_return_no ?? '').toLowerCase().includes(q) ||
+        (unit?.name_en ?? '').toLowerCase().includes(q) ||
+        (unit?.name_hi ?? '').toLowerCase().includes(q) ||
+        (routedUnit?.name_en ?? '').toLowerCase().includes(q)
       );
     });
-  }, [data, searchQuery, unitFilter, fromDate, toDate]);
+  }, [data, unitsById, searchQuery, unitFilter, statusFilter, fromDate, toDate]);
+
+  const hasActiveFilters =
+    searchQuery.trim() !== '' ||
+    unitFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    fromDate !== '' ||
+    toDate !== '';
 
   function getApproverSummary(app: LeaveApplication): {
     approverLabel: string;
@@ -245,6 +326,7 @@ export function HobRegisterView({
       'From Date (कब से)',
       'To Date (कब तक)',
       'Approved Days (कुल दिन)',
+      'Status (स्थिति)',
       'Approved By (स्वीकृतकर्ता अधिकारी)',
       'Approval Date (स्वीकृति दिनांक)',
       'Departure GD No.',
@@ -269,6 +351,7 @@ export function HobRegisterView({
         app.start_date,
         app.end_date,
         app.current_recommended_days,
+        app.status,
         approverLabel,
         approvalDateIso ? formatTimestampIst(approvalDateIso, 'en') : '—',
         app.gd_departure_no ?? '—',
@@ -359,65 +442,183 @@ export function HobRegisterView({
         </div>
       </div>
 
+      {/* KPI Summary Strip */}
+      <div className="no-print grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            {language === 'hi' ? 'कुल स्वीकृत EL' : 'Total Sanctioned EL'}
+          </p>
+          <p className="mt-1 text-2xl font-bold text-slate-900">{summaryCounts.total}</p>
+        </div>
+        <div className="rounded-2xl border border-emerald-200 bg-white p-3.5 shadow-2xs">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+            {language === 'hi' ? 'स्वीकृत (रवानगी शेष)' : 'Approved / Ready'}
+          </p>
+          <p className="mt-1 text-2xl font-bold text-emerald-700">{summaryCounts.approved}</p>
+        </div>
+        <div className="rounded-2xl border border-blue-200 bg-white p-3.5 shadow-2xs">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-blue-700">
+            {language === 'hi' ? 'वर्तमान में EL पर' : 'On EL / Departed'}
+          </p>
+          <p className="mt-1 text-2xl font-bold text-blue-700">{summaryCounts.departed}</p>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            {language === 'hi' ? 'आमद पूर्ण / ओवरस्टे' : 'Returned / Overstay'}
+          </p>
+          <p className="mt-1 text-2xl font-bold text-slate-900">
+            {summaryCounts.returned}
+            {summaryCounts.overstay > 0 && (
+              <span className="ml-2 text-xs font-bold text-red-600">
+                · {summaryCounts.overstay} {language === 'hi' ? 'विलंबित' : 'Overstay'}
+              </span>
+            )}
+          </p>
+        </div>
+        <div className="col-span-2 rounded-2xl border border-amber-200 bg-amber-50/50 p-3.5 shadow-2xs sm:col-span-1">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
+              {language === 'hi' ? 'लंबित EL आवेदन' : 'Pending EL Pipeline'}
+            </p>
+            {isSuperAdmin && summaryCounts.pendingEl > 0 && (
+              <Link
+                href="/admin/master-leaves?status=PENDING"
+                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0F2744] hover:underline"
+              >
+                <span>{language === 'hi' ? 'देखें' : 'View'}</span>
+                <ArrowUpRight className="h-3 w-3" />
+              </Link>
+            )}
+          </div>
+          <p className="mt-1 text-2xl font-bold text-amber-900">{summaryCounts.pendingEl}</p>
+        </div>
+      </div>
+
       {/* Filters Bar */}
-      <div className="no-print grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-5">
-        <div className="relative sm:col-span-2 lg:col-span-2">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search Name, PNO, Mobile, or GD No..."
-            className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:text-sm"
-          />
-        </div>
+      <div className="no-print space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+          <div className="sm:col-span-2">
+            <label
+              htmlFor="hob-search-input"
+              className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500"
+            >
+              {language === 'hi' ? 'खोजें' : 'Search'}
+            </label>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                id="hob-search-input"
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  language === 'hi'
+                    ? 'नाम, PNO, मोबाइल, थाना या GD नं०...'
+                    : 'Search Name, PNO, Mobile, Unit, or GD No...'
+                }
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:text-sm"
+              />
+            </div>
+          </div>
 
-        <div>
-          <select
-            aria-label="Filter by Unit"
-            value={unitFilter}
-            onChange={(e) => setUnitFilter(e.target.value)}
-            className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-          >
-            <option value="ALL">All Units / Thanas</option>
-            {(data?.units ?? []).map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name_en}
+          <div>
+            <label
+              htmlFor="hob-unit-filter"
+              className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500"
+            >
+              {language === 'hi' ? 'थाना / इकाई' : 'Unit / Thana'}
+            </label>
+            <select
+              id="hob-unit-filter"
+              value={unitFilter}
+              onChange={(e) => setUnitFilter(e.target.value)}
+              className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            >
+              <option value="ALL">
+                {language === 'hi' ? 'सभी थाने / इकाइयाँ' : 'All Units / Thanas'}
               </option>
-            ))}
-          </select>
+              {(data?.units ?? []).map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name_en}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="hob-status-filter"
+              className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500"
+            >
+              {language === 'hi' ? 'स्थिति' : 'Status'}
+            </label>
+            <select
+              id="hob-status-filter"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as HobStatusFilter)}
+              className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            >
+              <option value="ALL">
+                {language === 'hi' ? 'सभी स्थितियाँ' : 'All Statuses'}
+              </option>
+              {(Object.keys(HOB_STATUS_STYLES) as Exclude<HobStatusFilter, 'ALL'>[]).map(
+                (st) => (
+                  <option key={st} value={st}>
+                    {language === 'hi'
+                      ? HOB_STATUS_STYLES[st].hi
+                      : HOB_STATUS_STYLES[st].en}
+                  </option>
+                )
+              )}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="hob-from-date"
+              className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500"
+            >
+              {language === 'hi' ? 'कब से (दिनांक)' : 'From Date'}
+            </label>
+            <input
+              id="hob-from-date"
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="hob-to-date"
+              className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500"
+            >
+              {language === 'hi' ? 'कब तक (दिनांक)' : 'To Date'}
+            </label>
+            <input
+              id="hob-to-date"
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+            />
+          </div>
         </div>
 
-        <div>
-          <input
-            type="date"
-            aria-label="From Date"
-            value={fromDate}
-            onChange={(e) => setFromDate(e.target.value)}
-            className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-          />
-        </div>
-
-        <div>
-          <input
-            type="date"
-            aria-label="To Date"
-            value={toDate}
-            onChange={(e) => setToDate(e.target.value)}
-            className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
-          />
-        </div>
-
-        {(searchQuery.trim() !== '' ||
-          unitFilter !== 'ALL' ||
-          fromDate !== '' ||
-          toDate !== '') && (
-          <div className="sm:col-span-2 lg:col-span-5 flex items-center justify-end">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
+          <span>
+            {language === 'hi'
+              ? `प्रदर्शित अभिलेख: ${filteredRows.length} / ${summaryCounts.total}`
+              : `Showing ${filteredRows.length} of ${summaryCounts.total} sanctioned EL record(s)`}
+          </span>
+          {hasActiveFilters && (
             <button
               type="button"
               onClick={() => {
                 setSearchQuery('');
                 setUnitFilter('ALL');
+                setStatusFilter('ALL');
                 setFromDate('');
                 setToDate('');
                 router.replace('/admin/hob-register', { scroll: false });
@@ -427,26 +628,75 @@ export function HobRegisterView({
               <RotateCcw className="h-3.5 w-3.5" />
               <span>{language === 'hi' ? 'फ़िल्टर रीसेट करें' : 'Reset Filters'}</span>
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Register Table (Printable Root) */}
-      {isLoading ? (
+      {loadError ? (
+        <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-red-200 bg-red-50/70 px-6 py-10 text-center">
+          <AlertTriangle className="h-7 w-7 text-red-600" />
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-red-950">
+              {language === 'hi'
+                ? 'एचओबी / EL रजिस्टर लोड नहीं हो सका'
+                : 'Unable to load HOB / EL Register'}
+            </p>
+            <p className="text-xs text-red-700">{loadError}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void reloadData()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-red-600 px-4 text-xs font-semibold text-white hover:bg-red-700"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>{language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}</span>
+          </button>
+        </div>
+      ) : isLoading ? (
         <TableSkeleton rows={8} columns={10} />
       ) : filteredRows.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <FileSpreadsheet className="mx-auto h-8 w-8 text-slate-400" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
-            {language === 'hi'
-              ? 'कोई उपार्जित अवकाश (EL) रिकॉर्ड नहीं मिला'
-              : 'No Earned Leave (EL) records found'}
+            {hasActiveFilters
+              ? language === 'hi'
+                ? 'चयनित फ़िल्टर के लिए कोई EL रिकॉर्ड नहीं मिला'
+                : 'No Earned Leave (EL) records match your filters'
+              : language === 'hi'
+                ? 'अभी तक कोई उपार्जित अवकाश (EL) स्वीकृत नहीं हुआ है'
+                : 'No Sanctioned Earned Leave (EL) Records Yet'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            {language === 'hi'
-              ? 'फ़िल्टर बदलकर पुनः जांचें।'
-              : 'Try adjusting the unit or date-range filters.'}
+            {hasActiveFilters
+              ? language === 'hi'
+                ? 'सही रिकॉर्ड देखने के लिए फ़िल्टर रीसेट करें।'
+                : 'Reset or adjust the unit, status, or date-range filters.'
+              : summaryCounts.pendingEl > 0
+                ? language === 'hi'
+                  ? `वर्तमान में ${summaryCounts.pendingEl} EL आवेदन अधिकारियों के पास स्वीकृति हेतु लंबित हैं — स्वीकृत होते ही वे यहाँ HOB रजिस्टर में दर्ज हो जाएँगे।`
+                  : `${summaryCounts.pendingEl} EL application(s) are currently PENDING officer action — records appear here automatically once sanctioned.`
+                : language === 'hi'
+                  ? 'जब किसी कार्मिक की EL स्वीकृत होगी (या रवाना/आमद होगी), वह स्वतः यहाँ दर्ज हो जाएगी।'
+                  : 'Sanctioned, departed, returned, and overstay Earned Leave (EL) applications appear here automatically.'}
           </p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setUnitFilter('ALL');
+                setStatusFilter('ALL');
+                setFromDate('');
+                setToDate('');
+                router.replace('/admin/hob-register', { scroll: false });
+              }}
+              className="mt-4 inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>{language === 'hi' ? 'फ़िल्टर रीसेट करें' : 'Reset Filters'}</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="print-hob-register-root overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
@@ -510,9 +760,22 @@ export function HobRegisterView({
                         {rank ? ` · ${rank.code}` : ''}
                       </p>
                     </div>
-                    <span className="rounded bg-[#0F2744]/10 px-2 py-0.5 font-bold text-[#0F2744]">
-                      {app.current_recommended_days}d EL
-                    </span>
+                    <div className="flex flex-col items-end gap-1">
+                      <span className="rounded bg-[#0F2744]/10 px-2 py-0.5 font-bold text-[#0F2744]">
+                        {app.current_recommended_days}d EL
+                      </span>
+                      {HOB_STATUS_STYLES[app.status as Exclude<HobStatusFilter, 'ALL'>] && (
+                        <span
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                            HOB_STATUS_STYLES[app.status as Exclude<HobStatusFilter, 'ALL'>].cls
+                          }`}
+                        >
+                          {language === 'hi'
+                            ? HOB_STATUS_STYLES[app.status as Exclude<HobStatusFilter, 'ALL'>].hi
+                            : HOB_STATUS_STYLES[app.status as Exclude<HobStatusFilter, 'ALL'>].en}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <p className="text-slate-700">
                     {unit ? (language === 'hi' ? unit.name_hi : unit.name_en) : '—'} ·{' '}
@@ -543,6 +806,7 @@ export function HobRegisterView({
                   <th className="px-3 py-3">From Date (कब से)</th>
                   <th className="px-3 py-3">To Date (कब तक)</th>
                   <th className="px-3 py-3 text-center">Approved Days (कुल दिन)</th>
+                  <th className="px-3 py-3">Status (स्थिति)</th>
                   <th className="px-3 py-3">Approved By (स्वीकृतकर्ता अधिकारी)</th>
                   <th className="px-3 py-3">Approval Date (स्वीकृति दिनांक)</th>
                   <th className="px-3 py-3">Departure GD No.</th>
@@ -620,6 +884,21 @@ export function HobRegisterView({
                       </td>
                       <td className="px-3 py-3 text-center font-bold text-[#0F2744]">
                         {app.current_recommended_days}
+                      </td>
+                      <td className="px-3 py-3">
+                        {HOB_STATUS_STYLES[app.status as Exclude<HobStatusFilter, 'ALL'>] ? (
+                          <span
+                            className={`inline-flex whitespace-nowrap rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                              HOB_STATUS_STYLES[app.status as Exclude<HobStatusFilter, 'ALL'>].cls
+                            }`}
+                          >
+                            {language === 'hi'
+                              ? HOB_STATUS_STYLES[app.status as Exclude<HobStatusFilter, 'ALL'>].hi
+                              : HOB_STATUS_STYLES[app.status as Exclude<HobStatusFilter, 'ALL'>].en}
+                          </span>
+                        ) : (
+                          app.status
+                        )}
                       </td>
                       <td className="px-3 py-3 text-slate-800">{approverLabel}</td>
                       <td className="whitespace-nowrap px-3 py-3 text-slate-700">

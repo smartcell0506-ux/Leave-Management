@@ -2,12 +2,17 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Edit2,
+  FileText,
   Loader2,
   Megaphone,
   Pin,
   Plus,
   ShieldAlert,
   Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { compressImageForUpload } from '@/lib/image-compression';
@@ -35,8 +40,9 @@ export function HqNoticesManager() {
   const [notices, setNotices] = useState<HqNotice[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Add Notice Modal
+  // Add / Edit Notice Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingNotice, setEditingNotice] = useState<HqNotice | null>(null);
   const [titleEn, setTitleEn] = useState('');
   const [titleHi, setTitleHi] = useState('');
   const [body, setBody] = useState('');
@@ -44,8 +50,54 @@ export function HqNoticesManager() {
   const [isPinned, setIsPinned] = useState(true);
   const [isUrgent, setIsUrgent] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const [removeExistingAttachment, setRemoveExistingAttachment] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<HqNotice | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const publishLockRef = useRef(false);
+
+  function resetNoticeForm() {
+    setEditingNotice(null);
+    setTitleEn('');
+    setTitleHi('');
+    setBody('');
+    setAudience('ALL');
+    setIsPinned(true);
+    setIsUrgent(false);
+    setFile(null);
+    setRemoveExistingAttachment(false);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  }
+
+  function openPublishModal() {
+    resetNoticeForm();
+    setIsModalOpen(true);
+  }
+
+  function openEditModal(notice: HqNotice) {
+    setEditingNotice(notice);
+    setTitleEn(notice.title_en);
+    setTitleHi(notice.title_hi === notice.title_en ? '' : notice.title_hi);
+    setBody(notice.body);
+    setAudience(notice.target_audience);
+    setIsPinned(notice.is_pinned);
+    setIsUrgent(notice.is_urgent);
+    setFile(null);
+    setRemoveExistingAttachment(false);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+    setIsModalOpen(true);
+  }
+
+  function closeNoticeModal() {
+    if (isSaving) return;
+    setIsModalOpen(false);
+    resetNoticeForm();
+  }
 
   const loadNotices = useCallback(async () => {
     setIsLoading(true);
@@ -96,7 +148,7 @@ export function HqNoticesManager() {
     };
   }, [profile, toast]);
 
-  async function handlePublishNotice(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSaveNotice(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (publishLockRef.current || !profile || !titleEn.trim() || !body.trim()) return;
 
@@ -117,40 +169,82 @@ export function HqNoticesManager() {
         uploadedName = file.name;
       }
 
-      const { error } = await supabase.from('hq_notices').insert({
-        title_en: titleEn.trim(),
-        title_hi: titleHi.trim() || titleEn.trim(),
-        body: body.trim(),
-        target_audience: audience,
-        is_pinned: isPinned,
-        is_urgent: isUrgent,
-        attachment_path: uploadedPath,
-        attachment_name: uploadedName,
-        created_by: profile.id,
-      });
+      if (editingNotice) {
+        const nextAttachmentPath = uploadedPath
+          ? uploadedPath
+          : removeExistingAttachment
+            ? null
+            : editingNotice.attachment_path;
+        const nextAttachmentName = uploadedPath
+          ? uploadedName
+          : removeExistingAttachment
+            ? null
+            : editingNotice.attachment_name;
 
-      if (error) {
-        if (uploadedPath) {
-          await supabase.storage.from('hq-notices').remove([uploadedPath]);
+        const { error } = await supabase
+          .from('hq_notices')
+          .update({
+            title_en: titleEn.trim(),
+            title_hi: titleHi.trim() || titleEn.trim(),
+            body: body.trim(),
+            target_audience: audience,
+            is_pinned: isPinned,
+            is_urgent: isUrgent,
+            attachment_path: nextAttachmentPath,
+            attachment_name: nextAttachmentName,
+          })
+          .eq('id', editingNotice.id);
+
+        if (error) {
+          if (uploadedPath) {
+            await supabase.storage.from('hq-notices').remove([uploadedPath]);
+          }
+          throw error;
         }
-        throw error;
+
+        const oldPathToRemove =
+          editingNotice.attachment_path &&
+          (uploadedPath !== null || removeExistingAttachment)
+            ? editingNotice.attachment_path
+            : null;
+        if (oldPathToRemove) {
+          await supabase.storage.from('hq-notices').remove([oldPathToRemove]);
+        }
+
+        toast.success(
+          language === 'hi' ? 'आदेश अपडेट हो गया' : 'HQ Notice Updated'
+        );
+      } else {
+        const { error } = await supabase.from('hq_notices').insert({
+          title_en: titleEn.trim(),
+          title_hi: titleHi.trim() || titleEn.trim(),
+          body: body.trim(),
+          target_audience: audience,
+          is_pinned: isPinned,
+          is_urgent: isUrgent,
+          attachment_path: uploadedPath,
+          attachment_name: uploadedName,
+          created_by: profile.id,
+        });
+
+        if (error) {
+          if (uploadedPath) {
+            await supabase.storage.from('hq-notices').remove([uploadedPath]);
+          }
+          throw error;
+        }
+
+        toast.success(
+          language === 'hi' ? 'आदेश प्रकाशित हो गया' : 'HQ Notice Published'
+        );
       }
 
-      toast.success(
-        language === 'hi' ? 'आदेश प्रकाशित हो गया' : 'HQ Notice Published'
-      );
       setIsModalOpen(false);
-      setTitleEn('');
-      setTitleHi('');
-      setBody('');
-      setAudience('ALL');
-      setIsPinned(true);
-      setIsUrgent(false);
-      setFile(null);
+      resetNoticeForm();
       await loadNotices();
     } catch (err) {
       toast.error(
-        'Failed to publish notice',
+        editingNotice ? 'Failed to update notice' : 'Failed to publish notice',
         err instanceof Error ? err.message : undefined
       );
     } finally {
@@ -180,21 +274,31 @@ export function HqNoticesManager() {
     }
   }
 
-  async function handleDelete(notice: HqNotice) {
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setIsDeleting(true);
     try {
       const supabase = createClient();
-      const { error } = await supabase.from('hq_notices').delete().eq('id', notice.id);
+      const { error } = await supabase
+        .from('hq_notices')
+        .delete()
+        .eq('id', deleteTarget.id);
       if (error) throw error;
-      if (notice.attachment_path) {
-        await supabase.storage.from('hq-notices').remove([notice.attachment_path]);
+      if (deleteTarget.attachment_path) {
+        await supabase.storage
+          .from('hq-notices')
+          .remove([deleteTarget.attachment_path]);
       }
-      setNotices((prev) => prev.filter((n) => n.id !== notice.id));
+      setNotices((prev) => prev.filter((n) => n.id !== deleteTarget.id));
       toast.success(language === 'hi' ? 'सूचना हटाई गई' : 'Notice deleted');
+      setDeleteTarget(null);
     } catch (err) {
       toast.error(
         'Delete failed',
         err instanceof Error ? err.message : undefined
       );
+    } finally {
+      setIsDeleting(false);
     }
   }
 
@@ -233,7 +337,7 @@ export function HqNoticesManager() {
 
         <button
           type="button"
-          onClick={() => setIsModalOpen(true)}
+          onClick={openPublishModal}
           className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs hover:bg-[#16365C] sm:h-9 sm:min-h-0 sm:w-auto"
         >
           <Plus className="h-3.5 w-3.5" />
@@ -247,12 +351,27 @@ export function HqNoticesManager() {
         <TableSkeleton rows={4} columns={4} />
       ) : notices.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
-          <Megaphone className="mx-auto h-8 w-8 text-slate-400" />
+          <Megaphone className="mx-auto h-9 w-9 text-slate-400" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
             {language === 'hi'
               ? 'अभी कोई मुख्यालय सूचना प्रकाशित नहीं है'
               : 'No HQ Circulars Published Yet'}
           </p>
+          <p className="mt-1 text-xs text-slate-500">
+            {language === 'hi'
+              ? 'सभी थानों, अधिकारियों या मुंशियों के डैशबोर्ड पर आधिकारिक आदेश दिखाने के लिए प्रथम परिपत्र प्रकाशित करें।'
+              : 'Publish an official order or circular to display a pinned announcement across dashboards.'}
+          </p>
+          <button
+            type="button"
+            onClick={openPublishModal}
+            className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white hover:bg-[#16365C]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>
+              {language === 'hi' ? 'पहला आदेश प्रकाशित करें' : 'Publish First Circular'}
+            </span>
+          </button>
         </div>
       ) : (
         <div className="space-y-3">
@@ -265,13 +384,13 @@ export function HqNoticesManager() {
                 <div className="flex flex-wrap items-center gap-2">
                   {n.is_urgent && (
                     <span className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                      URGENT
+                      {language === 'hi' ? 'अति आवश्यक' : 'URGENT'}
                     </span>
                   )}
                   {n.is_pinned && (
                     <span className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
                       <Pin className="h-3 w-3" />
-                      Pinned
+                      {language === 'hi' ? 'पिन किया गया' : 'Pinned'}
                     </span>
                   )}
                   <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
@@ -299,22 +418,36 @@ export function HqNoticesManager() {
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => handleToggleActive(n)}
                   className={`inline-flex h-8 items-center justify-center whitespace-nowrap rounded-lg border px-3 text-xs font-semibold ${
                     n.is_active
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                      : 'border-slate-200 bg-slate-100 text-slate-500'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                      : 'border-slate-200 bg-slate-100 text-slate-500 hover:bg-slate-200'
                   }`}
                 >
-                  {n.is_active ? 'Active' : 'Archived'}
+                  {n.is_active
+                    ? language === 'hi'
+                      ? 'सक्रिय'
+                      : 'Active'
+                    : language === 'hi'
+                      ? 'संग्रहीत'
+                      : 'Archived'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleDelete(n)}
-                  aria-label="Delete notice"
+                  onClick={() => openEditModal(n)}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <Edit2 className="h-3.5 w-3.5" />
+                  <span>{language === 'hi' ? 'संपादित' : 'Edit'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(n)}
+                  aria-label={language === 'hi' ? 'सूचना हटाएँ' : 'Delete notice'}
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50"
                 >
                   <Trash2 className="h-4 w-4" />
@@ -327,15 +460,19 @@ export function HqNoticesManager() {
 
       <Modal
         open={isModalOpen}
-        onClose={() => !isSaving && setIsModalOpen(false)}
+        onClose={closeNoticeModal}
         title={
-          language === 'hi'
-            ? 'मुख्यालय आदेश / परिपत्र प्रकाशित करें'
-            : 'Publish HQ Circular / Notice'
+          editingNotice
+            ? language === 'hi'
+              ? 'मुख्यालय आदेश संपादित करें'
+              : 'Edit HQ Circular / Notice'
+            : language === 'hi'
+              ? 'मुख्यालय आदेश / परिपत्र प्रकाशित करें'
+              : 'Publish HQ Circular / Notice'
         }
         maxWidthClass="max-w-lg"
       >
-        <form onSubmit={handlePublishNotice} className="space-y-4">
+        <form onSubmit={handleSaveNotice} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
@@ -347,7 +484,11 @@ export function HqNoticesManager() {
                 required
                 value={titleEn}
                 onChange={(e) => setTitleEn(e.target.value)}
-                placeholder="e.g. Special Mela Duty Order"
+                placeholder={
+                  language === 'hi'
+                    ? 'उदा. Special Mela Duty Order'
+                    : 'e.g. Special Mela Duty Order'
+                }
                 className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               />
             </div>
@@ -367,14 +508,21 @@ export function HqNoticesManager() {
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              Circular Details / Order Text <span className="text-red-500">*</span>
+              {language === 'hi'
+                ? 'परिपत्र विवरण / आदेश पाठ'
+                : 'Circular Details / Order Text'}{' '}
+              <span className="text-red-500">*</span>
             </label>
             <textarea
               rows={3}
               required
               value={body}
               onChange={(e) => setBody(e.target.value)}
-              placeholder="Write official notice details..."
+              placeholder={
+                language === 'hi'
+                  ? 'आधिकारिक आदेश या निर्देश का विवरण लिखें...'
+                  : 'Write official notice details...'
+              }
               className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
             />
           </div>
@@ -382,7 +530,7 @@ export function HqNoticesManager() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Target Audience
+                {language === 'hi' ? 'लक्षित वर्ग' : 'Target Audience'}
               </label>
               <select
                 value={audience}
@@ -403,8 +551,10 @@ export function HqNoticesManager() {
                   : 'Attach Order PDF / Image'}
               </label>
               <input
+                ref={fileInputRef}
                 type="file"
                 accept="application/pdf,image/jpeg,image/png,image/webp"
+                className="hidden"
                 onChange={async (e) => {
                   const chosen = e.target.files?.[0] ?? null;
                   if (!chosen) {
@@ -453,9 +603,72 @@ export function HqNoticesManager() {
                     return;
                   }
                   setFile(prepared);
+                  setRemoveExistingAttachment(false);
                 }}
-                className="mt-1.5 block w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-[#0F2744] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
               />
+              {file ? (
+                <div className="mt-1.5 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FileText className="h-4 w-4 shrink-0 text-emerald-700" />
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-800">{file.name}</p>
+                      <p className="text-[10px] text-slate-500">
+                        {Math.max(1, Math.round(file.size / 1024))} KB
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFile(null);
+                      if (fileInputRef.current) fileInputRef.current.value = '';
+                    }}
+                    aria-label="Remove selected file"
+                    className="rounded-lg p-1 text-slate-500 hover:bg-white hover:text-red-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : editingNotice?.attachment_path && !removeExistingAttachment ? (
+                <div className="mt-1.5 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FileText className="h-4 w-4 shrink-0 text-[#0F2744]" />
+                    <p className="truncate font-medium text-slate-700">
+                      {editingNotice.attachment_name || 'Attached Order'}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      {language === 'hi' ? 'बदलें' : 'Replace'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRemoveExistingAttachment(true)}
+                      aria-label="Remove attachment"
+                      className="rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="mt-1.5 flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-[#0F2744] hover:bg-slate-100/70"
+                >
+                  <Upload className="h-3.5 w-3.5 text-[#0F2744]" />
+                  <span>
+                    {language === 'hi'
+                      ? 'PDF या फोटो चुनें (Max 5 MB)'
+                      : 'Choose PDF or Image (Max 5 MB)'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -488,7 +701,7 @@ export function HqNoticesManager() {
             <button
               type="button"
               disabled={isSaving}
-              onClick={() => setIsModalOpen(false)}
+              onClick={closeNoticeModal}
               className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
               {language === 'hi' ? 'रद्द करें' : 'Cancel'}
@@ -499,10 +712,65 @@ export function HqNoticesManager() {
               className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
             >
               {isSaving && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>{language === 'hi' ? 'प्रकाशित करें' : 'Publish'}</span>
+              <span>
+                {editingNotice
+                  ? language === 'hi'
+                    ? 'बदलाव सहेजें'
+                    : 'Save Changes'
+                  : language === 'hi'
+                    ? 'प्रकाशित करें'
+                    : 'Publish'}
+              </span>
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => !isDeleting && setDeleteTarget(null)}
+        title={language === 'hi' ? 'मुख्यालय सूचना हटाएँ?' : 'Delete HQ Notice?'}
+        maxWidthClass="max-w-md"
+      >
+        {deleteTarget && (
+          <div className="space-y-4">
+            <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50/70 p-3.5 text-xs text-red-900">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              <div>
+                <p className="font-semibold">
+                  {deleteTarget.title_en}
+                  {deleteTarget.title_hi !== deleteTarget.title_en
+                    ? ` · ${deleteTarget.title_hi}`
+                    : ''}
+                </p>
+                <p className="mt-1 text-red-700">
+                  {language === 'hi'
+                    ? 'यह आदेश पोर्टल और संबद्ध फ़ाइल से स्थायी रूप से हट जाएगा।'
+                    : 'This circular and any attached file will be permanently removed from the portal.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={handleConfirmDelete}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+              >
+                {isDeleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{language === 'hi' ? 'हाँ, हटाएँ' : 'Yes, Delete'}</span>
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

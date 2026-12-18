@@ -85,7 +85,7 @@ export async function GET() {
       from += pageSize;
     }
 
-    const [unitsRes, ranksRes, seatsRes] = await Promise.all([
+    const [unitsRes, ranksRes, seatsRes, pendingElRes] = await Promise.all([
       adminClient
         .from('units')
         .select('*')
@@ -97,6 +97,11 @@ export async function GET() {
         .from('seats')
         .select('id, seat_code, title_en, title_hi')
         .range(0, 999),
+      adminClient
+        .from('leave_applications')
+        .select('id', { count: 'exact', head: true })
+        .eq('leave_type', 'EL')
+        .eq('status', 'PENDING'),
     ]);
 
     if (unitsRes.error) {
@@ -154,6 +159,7 @@ export async function GET() {
 
     return NextResponse.json({
       applications: apps,
+      pendingElCount: pendingElRes.count ?? 0,
       units: unitsRes.data ?? [],
       ranks: ranksRes.data ?? [],
       seats: seatsRes.data ?? [],

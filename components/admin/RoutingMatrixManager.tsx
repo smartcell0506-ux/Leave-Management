@@ -14,6 +14,7 @@ import { createClient } from '@/lib/supabase/client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import { recordAdminAuditLog, recordAdminAuditLogs } from '@/lib/admin/audit-log-client';
 import type { RoutingMatrix, Seat, Unit } from '@/types/database';
 
 type RoutingUnitFilter = 'ALL' | 'THANA' | 'OFFICE' | 'SSP_OFFICE';
@@ -374,6 +375,23 @@ export function RoutingMatrixManager({
 
       if (error) throw error;
 
+      const seatTitle = (seatId: string) =>
+        seats.find((s) => s.id === seatId)?.title_en ?? null;
+      const chainParts = [
+        payload.level_1_seat_id ? `L1: ${seatTitle(payload.level_1_seat_id) ?? 'Custom'}` : null,
+        payload.level_2_seat_id ? `L2: ${seatTitle(payload.level_2_seat_id) ?? 'CO'}` : null,
+        payload.level_3_seat_id ? `L3: ${seatTitle(payload.level_3_seat_id) ?? 'Addl. SP'}` : null,
+        `L4: ${seatTitle(payload.level_4_seat_id) ?? 'SSP'}`,
+      ].filter(Boolean);
+
+      void recordAdminAuditLog({
+        actionType: 'ROUTING_UPDATED',
+        entityType: 'ROUTING',
+        entityId: unit.id,
+        targetLabel: unit.name_en,
+        details: chainParts.join(' -> '),
+      });
+
       setSavedMatrix((prev) => ({
         ...prev,
         [unit.id]: { ...draft },
@@ -427,6 +445,26 @@ export function RoutingMatrixManager({
         .upsert(rows, { onConflict: 'unit_id' });
 
       if (error) throw error;
+
+      const seatTitle = (seatId: string) =>
+        seats.find((s) => s.id === seatId)?.title_en ?? null;
+      const auditEntries = rows.map((row) => {
+        const targetUnit = units.find((u) => u.id === row.unit_id);
+        const chainParts = [
+          row.level_1_seat_id ? `L1: ${seatTitle(row.level_1_seat_id) ?? 'Custom'}` : null,
+          row.level_2_seat_id ? `L2: ${seatTitle(row.level_2_seat_id) ?? 'CO'}` : null,
+          row.level_3_seat_id ? `L3: ${seatTitle(row.level_3_seat_id) ?? 'Addl. SP'}` : null,
+          `L4: ${seatTitle(row.level_4_seat_id) ?? 'SSP'}`,
+        ].filter(Boolean);
+        return {
+          actionType: 'ROUTING_UPDATED',
+          entityType: 'ROUTING' as const,
+          entityId: row.unit_id,
+          targetLabel: targetUnit?.name_en ?? row.unit_id,
+          details: chainParts.join(' -> '),
+        };
+      });
+      void recordAdminAuditLogs(auditEntries);
 
       setSavedMatrix((prev) => {
         const next = { ...prev };

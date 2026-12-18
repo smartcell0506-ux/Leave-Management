@@ -23,6 +23,7 @@ import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { buildSeatAutoFill, syncProfileSeatLink } from '@/lib/admin/seat-sync';
+import { recordAdminAuditLog, recordAdminAuditLogs } from '@/lib/admin/audit-log-client';
 import {
   OfficerSearchCombobox,
   normalizeOfficerRow,
@@ -49,6 +50,95 @@ const UNIT_TYPE_BADGE_STYLES: Record<UnitType, string> = {
   OFFICE: 'border-violet-200 bg-violet-50 text-violet-700',
   SSP_OFFICE: 'border-amber-200 bg-amber-50 text-amber-800',
 };
+
+const UNIT_TYPE_SORT_RANK: Record<UnitType, number> = {
+  THANA: 0,
+  SSP_OFFICE: 1,
+  OFFICE: 2,
+};
+
+interface ResolvedUnitAuthority {
+  hasRoute: boolean;
+  l1Kind: 'DEDICATED' | 'DIRECT_SENIOR' | 'UNASSIGNED';
+  directLevelLabel: string;
+  l1Seat: Seat | null;
+  l1OfficerDisplay: string | null;
+  chainSeats: Array<{ lvl: string; seat: Seat }>;
+}
+
+function resolveUnitAuthorityDisplay(
+  route: RoutingMatrix | undefined,
+  seatsById: Map<string, Seat>,
+  officersById: Record<string, OfficerOption>
+): ResolvedUnitAuthority {
+  if (!route) {
+    return {
+      hasRoute: false,
+      l1Kind: 'UNASSIGNED',
+      directLevelLabel: 'L2',
+      l1Seat: null,
+      l1OfficerDisplay: null,
+      chainSeats: [],
+    };
+  }
+
+  const l1Seat = route.level_1_seat_id
+    ? seatsById.get(route.level_1_seat_id) ?? null
+    : null;
+  const l1Officer = l1Seat?.user_id ? officersById[l1Seat.user_id] ?? null : null;
+  const l1OfficerDisplay =
+    l1Seat?.current_officer_name || l1Officer?.full_name || null;
+
+  const isDirectSeniorL1 = Boolean(l1Seat && l1Seat.authority_level > 1);
+
+  const rawChain: Array<{ lvl: string; seat: Seat } | null> = [
+    isDirectSeniorL1 && l1Seat
+      ? { lvl: `L${l1Seat.authority_level}`, seat: l1Seat }
+      : null,
+    route.level_2_seat_id
+      ? { lvl: 'L2', seat: seatsById.get(route.level_2_seat_id) as Seat }
+      : null,
+    route.level_3_seat_id
+      ? { lvl: 'L3', seat: seatsById.get(route.level_3_seat_id) as Seat }
+      : null,
+    route.level_4_seat_id
+      ? { lvl: 'L4', seat: seatsById.get(route.level_4_seat_id) as Seat }
+      : null,
+  ];
+
+  const seenSeatIds = new Set<string>();
+  const chainSeats: Array<{ lvl: string; seat: Seat }> = [];
+  for (const item of rawChain) {
+    if (!item || !item.seat) continue;
+    if (seenSeatIds.has(item.seat.id)) continue;
+    seenSeatIds.add(item.seat.id);
+    chainSeats.push(item);
+  }
+
+  if (l1Seat && l1Seat.authority_level === 1) {
+    return {
+      hasRoute: true,
+      l1Kind: 'DEDICATED',
+      directLevelLabel: 'L1',
+      l1Seat,
+      l1OfficerDisplay,
+      chainSeats,
+    };
+  }
+
+  const directLevelLabel = isDirectSeniorL1 && l1Seat
+    ? `L${l1Seat.authority_level}`
+    : chainSeats[0]?.lvl ?? 'L2';
+
+  return {
+    hasRoute: true,
+    l1Kind: 'DIRECT_SENIOR',
+    directLevelLabel,
+    l1Seat,
+    l1OfficerDisplay,
+    chainSeats,
+  };
+}
 
 function getUnitCategory(unit: Unit): Exclude<FilterCategory, 'ALL'> {
   if (unit.unit_type === 'THANA') return 'THANA';
@@ -167,7 +257,13 @@ async function fetchUnitsAuthorityData(): Promise<{
   if (seatsRes.error) throw seatsRes.error;
   if (routingRes.error) throw routingRes.error;
 
-  const units = (unitsRes.data ?? []) as Unit[];
+  const units = ((unitsRes.data ?? []) as Unit[]).sort((a, b) => {
+    const rankDiff =
+      (UNIT_TYPE_SORT_RANK[a.unit_type] ?? 9) -
+      (UNIT_TYPE_SORT_RANK[b.unit_type] ?? 9);
+    if (rankDiff !== 0) return rankDiff;
+    return a.name_en.localeCompare(b.name_en);
+  });
   const seats = (seatsRes.data ?? []) as Seat[];
   const linkedUserIds = Array.from(
     new Set([
@@ -549,18 +645,17 @@ export function UnitsManager({
         ''
     );
 
-    const nextL2 = route ? route.level_2_seat_id ?? '' : suggestions.level2Id;
-    const nextL3 = route ? route.level_3_seat_id ?? '' : suggestions.level3Id;
-    const nextL4 = route?.level_4_seat_id || suggestions.level4Id;
-    const fallbackDirectSenior =
-      directSeniorSeatOptions.find(
-        (s) => s.id !== nextL2 && s.id !== nextL3 && s.id !== nextL4
-      )?.id ?? '';
+    const nextL2Raw = route ? route.level_2_seat_id ?? '' : suggestions.level2Id;
+    const nextL3Raw = route ? route.level_3_seat_id ?? '' : suggestions.level3Id;
+    const nextL4Raw = route?.level_4_seat_id || suggestions.level4Id;
+
+    const seniorDupId = isDirectSenior && currentL1Seat ? currentL1Seat.id : '';
+    const nextL2 = seniorDupId && nextL2Raw === seniorDupId ? '' : nextL2Raw;
+    const nextL3 = seniorDupId && nextL3Raw === seniorDupId ? '' : nextL3Raw;
+    const nextL4 = seniorDupId && nextL4Raw === seniorDupId ? suggestions.level4Id : nextL4Raw;
 
     setDirectSeniorSeatId(
-      isDirectSenior && currentL1Seat
-        ? currentL1Seat.id
-        : fallbackDirectSenior
+      isDirectSenior && currentL1Seat ? currentL1Seat.id : ''
     );
 
     setChainLevel2Id(nextL2);
@@ -621,7 +716,7 @@ export function UnitsManager({
         const [{ data: prevProfile }, { data: otherGdUnits }] = await Promise.all([
           supabase
             .from('profiles')
-            .select('role')
+            .select('role, duty_post_code')
             .eq('id', previousMunshiId)
             .maybeSingle(),
           supabase
@@ -638,7 +733,12 @@ export function UnitsManager({
         ) {
           const { error: revertError } = await supabase
             .from('profiles')
-            .update({ role: 'APPLICANT' })
+            .update({
+              role: 'APPLICANT',
+              ...(prevProfile.duty_post_code === 'GD_OFFICE'
+                ? { duty_post_code: null }
+                : {}),
+            })
             .eq('id', previousMunshiId);
           if (revertError) throw revertError;
         }
@@ -675,6 +775,7 @@ export function UnitsManager({
             .from('profiles')
             .update({
               role: 'MUNSHI',
+              duty_post_code: 'GD_OFFICE',
               unit_id: nextProfile.unit_id ?? gdUnit.id,
               ...(nextProfile.role === 'AUTHORITY' ? { seat_id: null } : {}),
             })
@@ -682,6 +783,29 @@ export function UnitsManager({
           if (promoteError) throw promoteError;
         }
       }
+
+      const prevMunshiLabel = previousMunshiId
+        ? officersById[previousMunshiId]?.full_name ?? previousMunshiId
+        : 'None';
+      const nextMunshiLabel = nextMunshiId
+        ? munshiOfficer?.full_name ??
+          officersById[nextMunshiId]?.full_name ??
+          nextMunshiId
+        : 'Unassigned';
+      const sharedGdLabel = nextGdUnitId
+        ? unitsById.get(nextGdUnitId)?.name_en ?? 'Shared Unit'
+        : null;
+
+      void recordAdminAuditLog({
+        actionType: 'GD_DESK_UPDATED',
+        entityType: 'GD_DESK',
+        entityId: gdUnit.id,
+        targetLabel: gdUnit.name_en,
+        details:
+          gdMode === 'OWN'
+            ? `Own Independent GD | Munshi: ${prevMunshiLabel} -> ${nextMunshiLabel}`
+            : `Shared GD -> ${sharedGdLabel}`,
+      });
 
       toast.success(
         language === 'hi' ? 'जीडी डेस्क व मुंशी अपडेट हुआ' : 'GD Desk & Munshi Updated',
@@ -822,6 +946,29 @@ export function UnitsManager({
 
       if (routingError) throw routingError;
 
+      const l1Title = resolvedLevel1SeatId
+        ? seatsById.get(resolvedLevel1SeatId)?.title_en ??
+          (level1Mode === 'DEDICATED' ? buildSeatAutoFill(authorityUnit, 1).titleEn : 'Direct Senior')
+        : 'Direct Senior Skip';
+      const l2Title = chainLevel2Id ? seatsById.get(chainLevel2Id)?.title_en : null;
+      const l3Title = chainLevel3Id ? seatsById.get(chainLevel3Id)?.title_en : null;
+      const l4Title = seatsById.get(chainLevel4Id)?.title_en ?? 'SSP';
+
+      void recordAdminAuditLog({
+        actionType: 'ROUTING_UPDATED',
+        entityType: 'ROUTING',
+        entityId: authorityUnit.id,
+        targetLabel: authorityUnit.name_en,
+        details: [
+          `L1: ${l1Title}`,
+          l2Title ? `L2: ${l2Title}` : null,
+          l3Title ? `L3: ${l3Title}` : null,
+          `L4: ${l4Title}`,
+        ]
+          .filter(Boolean)
+          .join(' -> '),
+      });
+
       toast.success(
         language === 'hi' ? 'इकाई अधिकार सहेजा गया' : 'Unit authority saved',
         `${authorityUnit.name_en} Incharge & approval chain updated.`
@@ -854,6 +1001,13 @@ export function UnitsManager({
     try {
       const supabase = createClient();
       let configuredCount = 0;
+      const auditEntries: Array<{
+        actionType: string;
+        entityType: 'ROUTING';
+        entityId: string;
+        targetLabel: string;
+        details: string;
+      }> = [];
 
       for (const unit of unconfiguredSspBranches) {
         const autoFill = buildSeatAutoFill(unit, 1);
@@ -901,7 +1055,16 @@ export function UnitsManager({
           );
         if (routeErr) throw routeErr;
         configuredCount += 1;
+        auditEntries.push({
+          actionType: 'ROUTING_BULK_CONFIGURED',
+          entityType: 'ROUTING',
+          entityId: unit.id,
+          targetLabel: unit.name_en,
+          details: `SSP branch configured with L1 (${autoFill.seatCode}) -> L4 (${seatsById.get(bulkLevel4Id)?.title_en ?? 'SSP'})`,
+        });
       }
+
+      void recordAdminAuditLogs(auditEntries);
 
       toast.success(
         language === 'hi'
@@ -948,15 +1111,45 @@ export function UnitsManager({
           })
           .eq('id', editingUnit.id);
         if (error) throw error;
+        void recordAdminAuditLog({
+          actionType: 'UNIT_UPDATED',
+          entityType: 'UNIT',
+          entityId: editingUnit.id,
+          targetLabel: trimmedEn,
+          details: [
+            editingUnit.name_en !== trimmedEn
+              ? `Name: ${editingUnit.name_en} -> ${trimmedEn}`
+              : null,
+            editingUnit.unit_type !== unitType
+              ? `Type: ${editingUnit.unit_type} -> ${unitType}`
+              : `Type: ${unitType}`,
+            editingUnit.is_active !== isActive
+              ? `Active: ${editingUnit.is_active} -> ${isActive}`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(' | '),
+        });
         toast.success('Unit updated', `${trimmedEn} saved successfully.`);
       } else {
-        const { error } = await supabase.from('units').insert({
-          name_en: trimmedEn,
-          name_hi: trimmedHi,
-          unit_type: unitType,
-          is_active: isActive,
-        });
+        const { data: createdUnit, error } = await supabase
+          .from('units')
+          .insert({
+            name_en: trimmedEn,
+            name_hi: trimmedHi,
+            unit_type: unitType,
+            is_active: isActive,
+          })
+          .select('id')
+          .single();
         if (error) throw error;
+        void recordAdminAuditLog({
+          actionType: 'UNIT_CREATED',
+          entityType: 'UNIT',
+          entityId: (createdUnit as { id?: string } | null)?.id ?? null,
+          targetLabel: trimmedEn,
+          details: `Type: ${unitType} | Active: ${isActive}`,
+        });
         toast.success('Unit created', `${trimmedEn} added to directory.`);
       }
 
@@ -982,6 +1175,14 @@ export function UnitsManager({
         .update({ is_active: nextState })
         .eq('id', unit.id);
       if (error) throw error;
+
+      void recordAdminAuditLog({
+        actionType: nextState ? 'UNIT_ACTIVATED' : 'UNIT_DEACTIVATED',
+        entityType: 'UNIT',
+        entityId: unit.id,
+        targetLabel: unit.name_en,
+        details: `Status changed to ${nextState ? 'Active' : 'Inactive'}`,
+      });
 
       setUnits((prev) =>
         prev.map((u) => (u.id === unit.id ? { ...u, is_active: nextState } : u))
@@ -1167,19 +1368,11 @@ export function UnitsManager({
           <div className="space-y-3 md:hidden">
             {filteredUnits.map((unit) => {
               const route = routingByUnitId.get(unit.id);
-              const l1Seat = route?.level_1_seat_id
-                ? seatsById.get(route.level_1_seat_id) ?? null
-                : null;
-              const l1Officer = l1Seat?.user_id
-                ? officersById[l1Seat.user_id] ?? null
-                : null;
-              const l1OfficerDisplay =
-                l1Seat?.current_officer_name || l1Officer?.full_name || null;
-              const chainSeats = [
-                route?.level_2_seat_id ? { lvl: 'L2', seat: seatsById.get(route.level_2_seat_id) } : null,
-                route?.level_3_seat_id ? { lvl: 'L3', seat: seatsById.get(route.level_3_seat_id) } : null,
-                route?.level_4_seat_id ? { lvl: 'L4', seat: seatsById.get(route.level_4_seat_id) } : null,
-              ].filter((x): x is { lvl: string; seat: Seat } => Boolean(x?.seat));
+              const authorityInfo = resolveUnitAuthorityDisplay(
+                route,
+                seatsById,
+                officersById
+              );
               const sharedGdUnit = unit.gd_unit_id
                 ? unitsById.get(unit.gd_unit_id) ?? null
                 : null;
@@ -1193,40 +1386,60 @@ export function UnitsManager({
                   key={unit.id}
                   className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900">
-                        {unit.name_en}
-                      </p>
-                      <p className="text-xs text-slate-500">{unit.name_hi}</p>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900">
+                      {unit.name_en}
+                    </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                          UNIT_TYPE_BADGE_STYLES[unit.unit_type]
+                        }`}
+                      >
+                        {UNIT_TYPE_LABELS[unit.unit_type]}
+                      </span>
+                      <span className="text-xs text-slate-500">{unit.name_hi}</span>
                     </div>
-                    <span
-                      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
-                        UNIT_TYPE_BADGE_STYLES[unit.unit_type]
-                      }`}
-                    >
-                      {UNIT_TYPE_LABELS[unit.unit_type]}
-                    </span>
                   </div>
 
                   <div className="mt-2.5 space-y-2 rounded-xl bg-slate-50 p-3 text-xs">
                     <div>
                       <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        {language === 'hi' ? 'लेवल 1 प्रभारी' : 'Level 1 Incharge'}
+                        {language === 'hi' ? 'प्रथम स्तर / प्रभारी' : 'Level 1 / Reporting'}
                       </p>
-                      {l1Seat ? (
+                      {authorityInfo.l1Kind === 'DEDICATED' && authorityInfo.l1Seat ? (
                         <div className="mt-0.5">
                           <p className="font-semibold text-slate-900">
-                            {language === 'hi' ? l1Seat.title_hi : l1Seat.title_en}
+                            {language === 'hi'
+                              ? authorityInfo.l1Seat.title_hi
+                              : authorityInfo.l1Seat.title_en}
                           </p>
-                          {l1OfficerDisplay ? (
+                          {authorityInfo.l1OfficerDisplay ? (
                             <p className="text-[11px] font-medium text-emerald-700">
-                              {l1OfficerDisplay}
+                              {authorityInfo.l1OfficerDisplay}
                             </p>
                           ) : (
                             <span className="mt-1 inline-flex items-center rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
                               {language === 'hi' ? 'अधिकारी अनियुक्त' : 'Officer Not Assigned'}
                             </span>
+                          )}
+                        </div>
+                      ) : authorityInfo.l1Kind === 'DIRECT_SENIOR' ? (
+                        <div className="mt-1 space-y-0.5">
+                          <span className="inline-flex items-center rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                            {language === 'hi'
+                              ? `सीधा ${authorityInfo.directLevelLabel} रिपोर्टिंग`
+                              : `Direct ${authorityInfo.directLevelLabel} Reporting`}
+                          </span>
+                          {authorityInfo.l1Seat && (
+                            <p className="text-[11px] text-slate-600">
+                              {language === 'hi'
+                                ? authorityInfo.l1Seat.title_hi
+                                : authorityInfo.l1Seat.title_en}
+                              {authorityInfo.l1OfficerDisplay
+                                ? ` · ${authorityInfo.l1OfficerDisplay}`
+                                : ''}
+                            </p>
                           )}
                         </div>
                       ) : (
@@ -1240,15 +1453,15 @@ export function UnitsManager({
                       <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                         {language === 'hi' ? 'स्वीकृति श्रृंखला' : 'Approval Chain'}
                       </p>
-                      {route && chainSeats.length > 0 ? (
+                      {authorityInfo.hasRoute && authorityInfo.chainSeats.length > 0 ? (
                         <div className="mt-1 flex flex-wrap items-center gap-1">
-                          {chainSeats.map((item, idx) => (
+                          {authorityInfo.chainSeats.map((item, idx) => (
                             <React.Fragment key={`${item.lvl}-${item.seat.id}`}>
                               {idx > 0 && (
                                 <ArrowRight className="h-3 w-3 text-slate-400" />
                               )}
                               <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
-                                {item.lvl}: {item.seat.seat_code}
+                                {item.lvl}: {item.seat.title_en}
                               </span>
                             </React.Fragment>
                           ))}
@@ -1365,25 +1578,11 @@ export function UnitsManager({
                 <tbody className="divide-y divide-slate-100">
                   {filteredUnits.map((unit) => {
                     const route = routingByUnitId.get(unit.id);
-                    const l1Seat = route?.level_1_seat_id
-                      ? seatsById.get(route.level_1_seat_id) ?? null
-                      : null;
-                    const l1Officer = l1Seat?.user_id
-                      ? officersById[l1Seat.user_id] ?? null
-                      : null;
-                    const l1OfficerDisplay =
-                      l1Seat?.current_officer_name || l1Officer?.full_name || null;
-                    const chainSeats = [
-                      route?.level_2_seat_id
-                        ? { lvl: 'L2', seat: seatsById.get(route.level_2_seat_id) }
-                        : null,
-                      route?.level_3_seat_id
-                        ? { lvl: 'L3', seat: seatsById.get(route.level_3_seat_id) }
-                        : null,
-                      route?.level_4_seat_id
-                        ? { lvl: 'L4', seat: seatsById.get(route.level_4_seat_id) }
-                        : null,
-                    ].filter((x): x is { lvl: string; seat: Seat } => Boolean(x?.seat));
+                    const authorityInfo = resolveUnitAuthorityDisplay(
+                      route,
+                      seatsById,
+                      officersById
+                    );
                     const sharedGdUnit = unit.gd_unit_id
                       ? unitsById.get(unit.gd_unit_id) ?? null
                       : null;
@@ -1395,8 +1594,8 @@ export function UnitsManager({
                     return (
                       <tr key={unit.id} className="transition-colors hover:bg-slate-50/70">
                         <td className="px-5 py-3.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-medium text-slate-900">{unit.name_en}</p>
+                          <p className="font-semibold text-slate-900">{unit.name_en}</p>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             <span
                               className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
                                 UNIT_TYPE_BADGE_STYLES[unit.unit_type]
@@ -1404,20 +1603,22 @@ export function UnitsManager({
                             >
                               {UNIT_TYPE_LABELS[unit.unit_type]}
                             </span>
+                            <span className="text-xs text-slate-500">{unit.name_hi}</span>
                           </div>
-                          <p className="mt-0.5 text-xs text-slate-500">{unit.name_hi}</p>
                         </td>
 
                         <td className="px-4 py-3.5 text-xs">
-                          {l1Seat ? (
+                          {authorityInfo.l1Kind === 'DEDICATED' && authorityInfo.l1Seat ? (
                             <div>
                               <p className="font-semibold text-slate-800">
-                                {language === 'hi' ? l1Seat.title_hi : l1Seat.title_en}
+                                {language === 'hi'
+                                  ? authorityInfo.l1Seat.title_hi
+                                  : authorityInfo.l1Seat.title_en}
                               </p>
-                              {l1OfficerDisplay ? (
+                              {authorityInfo.l1OfficerDisplay ? (
                                 <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
                                   <UserCheck className="h-3 w-3" />
-                                  <span>{l1OfficerDisplay}</span>
+                                  <span>{authorityInfo.l1OfficerDisplay}</span>
                                 </p>
                               ) : (
                                 <span className="mt-1 inline-flex items-center rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
@@ -1425,10 +1626,29 @@ export function UnitsManager({
                                 </span>
                               )}
                             </div>
-                          ) : route ? (
-                            <span className="inline-flex items-center rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
-                              {language === 'hi' ? 'L1 छोड़ा गया (Direct L2)' : 'Direct L2 Reporting'}
-                            </span>
+                          ) : authorityInfo.l1Kind === 'DIRECT_SENIOR' ? (
+                            <div className="space-y-1">
+                              <span className="inline-flex items-center rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                                {language === 'hi'
+                                  ? `सीधा ${authorityInfo.directLevelLabel} रिपोर्टिंग`
+                                  : `Direct ${authorityInfo.directLevelLabel} Reporting`}
+                              </span>
+                              {authorityInfo.l1Seat && (
+                                <p className="text-[11px] text-slate-600">
+                                  <span className="font-semibold text-slate-800">
+                                    {language === 'hi'
+                                      ? authorityInfo.l1Seat.title_hi
+                                      : authorityInfo.l1Seat.title_en}
+                                  </span>
+                                  {authorityInfo.l1OfficerDisplay ? (
+                                    <span className="text-emerald-700">
+                                      {' '}
+                                      · {authorityInfo.l1OfficerDisplay}
+                                    </span>
+                                  ) : null}
+                                </p>
+                              )}
+                            </div>
                           ) : (
                             <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
                               <ShieldAlert className="h-3 w-3" />
@@ -1440,9 +1660,9 @@ export function UnitsManager({
                         </td>
 
                         <td className="px-4 py-3.5 text-xs">
-                          {route && chainSeats.length > 0 ? (
+                          {authorityInfo.hasRoute && authorityInfo.chainSeats.length > 0 ? (
                             <div className="flex flex-wrap items-center gap-1">
-                              {chainSeats.map((item, idx) => (
+                              {authorityInfo.chainSeats.map((item, idx) => (
                                 <React.Fragment key={`${item.lvl}-${item.seat.id}`}>
                                   {idx > 0 && (
                                     <ArrowRight className="h-3 w-3 text-slate-400" />
@@ -1465,22 +1685,11 @@ export function UnitsManager({
 
                         <td className="px-4 py-3.5 text-xs">
                           {unit.gd_unit_id ? (
-                            <div className="space-y-1">
-                              <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                                {language === 'hi'
-                                  ? `उपयोग: ${sharedGdUnit?.name_hi ?? 'साझा'} जीडी`
-                                  : `Uses: ${sharedGdUnit?.name_en ?? 'Shared'} GD`}
-                              </span>
-                              <div>
-                                <button
-                                  type="button"
-                                  onClick={() => openGdMunshiModal(unit)}
-                                  className="text-[11px] font-semibold text-[#0F2744] hover:underline"
-                                >
-                                  {language === 'hi' ? 'जीडी बदलें' : 'Change GD'}
-                                </button>
-                              </div>
-                            </div>
+                            <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                              {language === 'hi'
+                                ? `उपयोग: ${sharedGdUnit?.name_hi ?? 'साझा'} जीडी`
+                                : `Uses: ${sharedGdUnit?.name_en ?? 'Shared'} GD`}
+                            </span>
                           ) : (
                             <div className="space-y-1">
                               <div className="flex flex-wrap items-center gap-1">

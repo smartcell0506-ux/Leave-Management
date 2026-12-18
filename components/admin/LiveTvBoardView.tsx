@@ -21,7 +21,11 @@ import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
-import { formatDisplayDate, getTodayIstYmd } from '@/lib/leave-schedule';
+import {
+  addDaysToYmd,
+  formatDisplayDate,
+  getTodayIstYmd,
+} from '@/lib/leave-schedule';
 import {
   resolveUnitCircleInfo,
   type CircleInfo,
@@ -60,7 +64,7 @@ type SeatSnippet = Pick<
 >;
 type RoutingSnippet = Pick<
   RoutingMatrix,
-  'unit_id' | 'level_1_seat_id' | 'level_2_seat_id'
+  'unit_id' | 'level_1_seat_id' | 'level_2_seat_id' | 'level_3_seat_id'
 >;
 type LeaveSnippet = Pick<
   LeaveApplication,
@@ -85,11 +89,18 @@ interface TvBoardSnapshot {
   seatsById: Record<string, SeatSnippet>;
   l1SeatIdByUnitId: Record<string, string>;
   l2SeatIdByUnitId: Record<string, string>;
+  l3SeatIdByUnitId: Record<string, string>;
   leaves: LeaveSnippet[];
   syncedAtIso: string;
 }
 
-type ShoDutyStatus = 'ON_DUTY' | 'ON_LEAVE' | 'OVERSTAY' | 'APPROVED_READY' | 'VACANT';
+type ShoDutyStatus =
+  | 'ON_DUTY'
+  | 'ON_LEAVE'
+  | 'OVERSTAY'
+  | 'APPROVED_READY'
+  | 'VACANT'
+  | 'OFFICE_DIRECT';
 
 interface UnitBoardRow {
   unit: UnitRowSnippet;
@@ -116,6 +127,7 @@ interface UnitBoardRow {
     HC: number;
     SI: number;
     INSP: number;
+    OTHER: number;
   };
 }
 
@@ -206,7 +218,7 @@ async function fetchTvBoardSnapshot(): Promise<TvBoardSnapshot> {
         .range(0, 999),
       supabase
         .from('routing_matrix')
-        .select('unit_id, level_1_seat_id, level_2_seat_id')
+        .select('unit_id, level_1_seat_id, level_2_seat_id, level_3_seat_id')
         .range(0, 999),
       fetchAllRange<ProfileSnippet>((from, to) =>
         supabase
@@ -250,12 +262,16 @@ async function fetchTvBoardSnapshot(): Promise<TvBoardSnapshot> {
 
   const l1SeatIdByUnitId: Record<string, string> = {};
   const l2SeatIdByUnitId: Record<string, string> = {};
+  const l3SeatIdByUnitId: Record<string, string> = {};
   for (const rm of (routingRes.data ?? []) as RoutingSnippet[]) {
     if (rm.level_1_seat_id) {
       l1SeatIdByUnitId[rm.unit_id] = rm.level_1_seat_id;
     }
     if (rm.level_2_seat_id) {
       l2SeatIdByUnitId[rm.unit_id] = rm.level_2_seat_id;
+    }
+    if (rm.level_3_seat_id) {
+      l3SeatIdByUnitId[rm.unit_id] = rm.level_3_seat_id;
     }
   }
 
@@ -267,6 +283,7 @@ async function fetchTvBoardSnapshot(): Promise<TvBoardSnapshot> {
     seatsById,
     l1SeatIdByUnitId,
     l2SeatIdByUnitId,
+    l3SeatIdByUnitId,
     leaves,
     syncedAtIso: new Date().toISOString(),
   };
@@ -560,6 +577,7 @@ export function LiveTvBoardView({
   }
 
   const todayYmd = getTodayIstYmd();
+  const tomorrowYmd = addDaysToYmd(todayYmd, 1);
 
   const circleOptions = useMemo(() => {
     if (!snapshot) return [];
@@ -625,17 +643,26 @@ export function LiveTvBoardView({
         snapshot.profilesById
       );
       const unitStaff = staffByUnit[unit.id] ?? [];
-      const rankStrength = { CONST: 0, HC: 0, SI: 0, INSP: 0 };
+      const rankStrength = { CONST: 0, HC: 0, SI: 0, INSP: 0, OTHER: 0 };
       for (const s of unitStaff) {
         const code = s.rank_id ? snapshot.ranksById[s.rank_id]?.code : null;
         if (code === 'CONST') rankStrength.CONST += 1;
         else if (code === 'HC') rankStrength.HC += 1;
         else if (code === 'SI') rankStrength.SI += 1;
         else if (code === 'INSP') rankStrength.INSP += 1;
+        else rankStrength.OTHER += 1;
       }
 
       const l1SeatId = snapshot.l1SeatIdByUnitId[unit.id];
       const l1Seat = l1SeatId ? snapshot.seatsById[l1SeatId] : undefined;
+      const l2SeatId = snapshot.l2SeatIdByUnitId[unit.id];
+      const l3SeatId = snapshot.l3SeatIdByUnitId[unit.id];
+      const officeHeadSeat =
+        (l2SeatId ? snapshot.seatsById[l2SeatId] : undefined) ??
+        (l3SeatId ? snapshot.seatsById[l3SeatId] : undefined);
+
+      const isOfficeDirect = unit.unit_type !== 'THANA' && !l1Seat;
+
       const shoUserId = l1Seat?.user_id ?? null;
       const actingUserId = l1Seat?.acting_user_id ?? null;
       const shoProfile = shoUserId ? snapshot.profilesById[shoUserId] : undefined;
@@ -643,8 +670,18 @@ export function LiveTvBoardView({
         ? snapshot.profilesById[actingUserId]
         : undefined;
 
-      const shoName =
-        shoProfile?.full_name ?? l1Seat?.current_officer_name ?? null;
+      const officeHeadProfile = officeHeadSeat?.user_id
+        ? snapshot.profilesById[officeHeadSeat.user_id]
+        : undefined;
+      const officeHeadName =
+        officeHeadProfile?.full_name ??
+        officeHeadSeat?.current_officer_name ??
+        officeHeadSeat?.title_en ??
+        null;
+
+      const shoName = isOfficeDirect
+        ? officeHeadName
+        : shoProfile?.full_name ?? l1Seat?.current_officer_name ?? null;
       const shoRankCode =
         shoProfile?.rank_id
           ? snapshot.ranksById[shoProfile.rank_id]?.code ?? null
@@ -656,12 +693,14 @@ export function LiveTvBoardView({
         return !(lv && (lv.status === 'DEPARTED' || lv.status === 'OVERSTAY'));
       });
       const ssiName = ssiMember?.full_name ?? null;
-      const shoLeave = shoUserId ? leaveByApplicant[shoUserId] ?? null : null;
+      const shoLeave = !isOfficeDirect && shoUserId ? leaveByApplicant[shoUserId] ?? null : null;
 
       let shoStatus: ShoDutyStatus = 'ON_DUTY';
       let shoCountedAsOut = false;
 
-      if (!shoUserId && !actingUserId && !l1Seat?.current_officer_name) {
+      if (isOfficeDirect) {
+        shoStatus = 'OFFICE_DIRECT';
+      } else if (!shoUserId && !actingUserId && !l1Seat?.current_officer_name) {
         shoStatus = 'VACANT';
       } else if (shoLeave?.status === 'OVERSTAY') {
         shoStatus = 'OVERSTAY';
@@ -676,7 +715,10 @@ export function LiveTvBoardView({
       ) {
         shoStatus = 'ON_LEAVE';
         shoCountedAsOut = true;
-      } else if (shoLeave?.status === 'APPROVED') {
+      } else if (
+        shoLeave?.status === 'APPROVED' &&
+        shoLeave.start_date <= tomorrowYmd
+      ) {
         shoStatus = 'APPROVED_READY';
       }
 
@@ -690,13 +732,15 @@ export function LiveTvBoardView({
 
       const unitLeaves = leavesByUnit[unit.id] ?? [];
       for (const lv of unitLeaves) {
-        const isShoApplicant = Boolean(shoUserId && lv.applicant_id === shoUserId);
+        const isShoApplicant = Boolean(
+          !isOfficeDirect && shoUserId && lv.applicant_id === shoUserId
+        );
         if (isShoApplicant) {
           // Thana Prabhari status & overstay/ready are tracked separately above
           continue;
         }
 
-        if (lv.status === 'APPROVED') {
+        if (lv.status === 'APPROVED' && lv.start_date <= tomorrowYmd) {
           approvedReadyCount += 1;
         }
 
@@ -765,7 +809,7 @@ export function LiveTvBoardView({
     });
 
     return mapped;
-  }, [snapshot, unitTab, circleFilter, countMode, todayYmd]);
+  }, [snapshot, unitTab, circleFilter, countMode, todayYmd, tomorrowYmd]);
 
   const circleTotalsByKey = useMemo(() => {
     const map: Record<
@@ -1322,7 +1366,7 @@ export function LiveTvBoardView({
                         ? isTvFullscreen
                           ? 'border-rose-500/40 bg-rose-950/50 text-rose-100'
                           : 'border-rose-200 bg-rose-50 text-rose-900'
-                        : row.shoStatus === 'VACANT'
+                        : row.shoStatus === 'VACANT' || row.shoStatus === 'OFFICE_DIRECT'
                           ? isTvFullscreen
                             ? 'border-slate-700 bg-slate-800/60 text-slate-300'
                             : 'border-slate-200 bg-slate-50 text-slate-600'
@@ -1333,7 +1377,13 @@ export function LiveTvBoardView({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[10px] font-bold uppercase tracking-wider">
-                        {language === 'hi' ? 'थाना प्रभारी (SHO)' : 'Thana Prabhari (SHO)'}
+                        {row.shoStatus === 'OFFICE_DIRECT'
+                          ? language === 'hi'
+                            ? 'नियंत्रक अधिकारी'
+                            : 'Reporting Head'
+                          : language === 'hi'
+                            ? 'थाना प्रभारी (SHO)'
+                            : 'Thana Prabhari (SHO)'}
                       </span>
                       <span className="font-bold">
                         {row.shoStatus === 'OVERSTAY'
@@ -1348,13 +1398,17 @@ export function LiveTvBoardView({
                               ? language === 'hi'
                                 ? 'स्वीकृत (रवानगी शेष)'
                                 : 'Approved (Not Out)'
-                              : row.shoStatus === 'VACANT'
+                              : row.shoStatus === 'OFFICE_DIRECT'
                                 ? language === 'hi'
-                                  ? 'पद रिक्त'
-                                  : 'VACANT'
-                                : language === 'hi'
-                                  ? 'ड्यूटी पर मौजूद'
-                                  : 'ON DUTY'}
+                                  ? 'सीधा कार्यालय'
+                                  : 'Office Direct'
+                                : row.shoStatus === 'VACANT'
+                                  ? language === 'hi'
+                                    ? 'पद रिक्त'
+                                    : 'VACANT'
+                                  : language === 'hi'
+                                    ? 'ड्यूटी पर मौजूद'
+                                    : 'ON DUTY'}
                       </span>
                     </div>
                     {row.shoName && <p className="mt-0.5 font-semibold">{row.shoName}</p>}
@@ -1551,7 +1605,19 @@ export function LiveTvBoardView({
                         <td
                           className={`px-3 ${cellPad} text-center font-mono text-sm font-semibold opacity-80`}
                         >
-                          {row.totalStrength}
+                          <p>{row.totalStrength}</p>
+                          {row.rankStrength.OTHER > 0 && (
+                            <p
+                              className="text-[9px] font-normal opacity-75"
+                              title={
+                                language === 'hi'
+                                  ? 'कम्प्यूटर ऑपरेटर / अन्य रैंक (मुख्य 4 रैंक्स के अतिरिक्त)'
+                                  : 'Computer Operator / Other ranks (included in Total Strength)'
+                              }
+                            >
+                              +{row.rankStrength.OTHER} {language === 'hi' ? 'अन्य' : 'CO/Oth'}
+                            </p>
+                          )}
                         </td>
 
                         {/* Separate Thana Prabhari Column */}
@@ -1571,6 +1637,16 @@ export function LiveTvBoardView({
                                 }`}
                               >
                                 {language === 'hi' ? 'अवकाश पर' : 'ON LEAVE'}
+                              </span>
+                            ) : row.shoStatus === 'OFFICE_DIRECT' ? (
+                              <span
+                                className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                                  isTvFullscreen
+                                    ? 'border-slate-700 bg-slate-800 text-slate-300'
+                                    : 'border-slate-200 bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {language === 'hi' ? 'सीधा कार्यालय' : 'OFFICE'}
                               </span>
                             ) : row.shoStatus === 'VACANT' ? (
                               <span

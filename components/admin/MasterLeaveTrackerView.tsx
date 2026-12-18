@@ -65,13 +65,16 @@ import type {
 
 type StatusFilter = 'ALL' | ApplicationStatus;
 type LevelFilter = 'ALL' | AuthorityLevel;
+type SortMode = 'PRIORITY' | 'NEWEST';
 type KpiSlice =
   | 'NONE'
   | 'PENDING'
   | 'PENDING_12H'
   | 'PENDING_24H'
   | 'DEPARTED'
-  | 'OVERSTAY';
+  | 'OVERSTAY'
+  | 'TODAY_MOVEMENTS'
+  | 'APPROVED_READY';
 
 type ApplicantSnippet = Pick<
   Profile,
@@ -298,6 +301,7 @@ function parseStatusFilterParam(val?: string): StatusFilter {
     upper === 'DEPARTED' ||
     upper === 'RETURNED' ||
     upper === 'OVERSTAY' ||
+    upper === 'EXPIRED' ||
     upper === 'REJECTED' ||
     upper === 'CANCELLED'
   ) {
@@ -313,7 +317,9 @@ function parseKpiSliceParam(val?: string): KpiSlice {
     upper === 'PENDING_12H' ||
     upper === 'PENDING_24H' ||
     upper === 'DEPARTED' ||
-    upper === 'OVERSTAY'
+    upper === 'OVERSTAY' ||
+    upper === 'TODAY_MOVEMENTS' ||
+    upper === 'APPROVED_READY'
   ) {
     return upper;
   }
@@ -351,6 +357,7 @@ export function MasterLeaveTrackerView({
   const [kpiSlice, setKpiSlice] = useState<KpiSlice>(() =>
     parseKpiSliceParam(initialSlice)
   );
+  const [sortMode, setSortMode] = useState<SortMode>('PRIORITY');
   const [displayLimit, setDisplayLimit] = useState(100);
   const [profileDrawerTarget, setProfileDrawerTarget] =
     useState<DrawerPersonnelProfile | null>(null);
@@ -489,6 +496,8 @@ export function MasterLeaveTrackerView({
   }, [journeyAppId]);
 
   const activeSla = data?.slaConfig ?? DEFAULT_SLA_CONFIG;
+  const todayYmd = getTodayIstYmd();
+  const tomorrowYmd = addDaysToYmd(todayYmd, 1);
 
   const summary = useMemo(() => {
     const apps = data?.applications ?? [];
@@ -497,6 +506,7 @@ export function MasterLeaveTrackerView({
     let pendingOverdue = 0;
     let departed = 0;
     let overstay = 0;
+    let approvedReady = 0;
 
     for (const app of apps) {
       if (app.status === 'PENDING') {
@@ -517,6 +527,8 @@ export function MasterLeaveTrackerView({
         departed += 1;
       } else if (app.status === 'OVERSTAY') {
         overstay += 1;
+      } else if (app.status === 'APPROVED' && app.start_date <= tomorrowYmd) {
+        approvedReady += 1;
       }
     }
 
@@ -526,14 +538,15 @@ export function MasterLeaveTrackerView({
       pendingOver24h: pendingOverdue,
       departed,
       overstay,
+      approvedReady,
     };
-  }, [data, nowMs, activeSla, language]);
+  }, [data, nowMs, activeSla, language, tomorrowYmd]);
 
   const filteredApplications = useMemo(() => {
     if (!data) return [];
     const q = searchQuery.trim().toLowerCase();
 
-    return data.applications.filter((app) => {
+    const filtered = data.applications.filter((app) => {
       if (kpiSlice === 'PENDING' && app.status !== 'PENDING') return false;
       if (kpiSlice === 'PENDING_12H') {
         if (app.status !== 'PENDING') return false;
@@ -559,6 +572,22 @@ export function MasterLeaveTrackerView({
       }
       if (kpiSlice === 'DEPARTED' && app.status !== 'DEPARTED') return false;
       if (kpiSlice === 'OVERSTAY' && app.status !== 'OVERSTAY') return false;
+      if (
+        kpiSlice === 'APPROVED_READY' &&
+        !(app.status === 'APPROVED' && app.start_date <= tomorrowYmd)
+      ) {
+        return false;
+      }
+      if (kpiSlice === 'TODAY_MOVEMENTS') {
+        const isDepartingToday =
+          app.status === 'APPROVED' &&
+          app.end_date >= todayYmd &&
+          app.start_date <= tomorrowYmd;
+        const isReturningToday =
+          app.status === 'DEPARTED' &&
+          addDaysToYmd(app.end_date, 1) === todayYmd;
+        if (!isDepartingToday && !isReturningToday) return false;
+      }
 
       if (statusFilter !== 'ALL' && app.status !== statusFilter) return false;
       if (levelFilter !== 'ALL' && app.current_stage !== levelFilter) return false;
@@ -588,10 +617,62 @@ export function MasterLeaveTrackerView({
 
       return true;
     });
+
+    if (sortMode === 'NEWEST') {
+      return filtered;
+    }
+
+    const slaCache = new Map<string, ReturnType<typeof evaluatePendingSla>>();
+    const getSla = (app: LeaveApplication) => {
+      let cached = slaCache.get(app.id);
+      if (!cached) {
+        cached = evaluatePendingSla({
+          currentStage: app.current_stage,
+          assignedAtIso: app.current_level_assigned_at || app.stage_received_at,
+          nowMs,
+          sla: data.slaConfig,
+          language,
+        });
+        slaCache.set(app.id, cached);
+      }
+      return cached;
+    };
+
+    const getPriorityRank = (app: LeaveApplication): number => {
+      if (app.status === 'OVERSTAY') return 0;
+      if (app.status === 'PENDING') {
+        const s = getSla(app);
+        if (s.isOverdue) return 1;
+        if (s.isWarning) return 2;
+        return 3;
+      }
+      if (app.status === 'APPROVED') return 4;
+      if (app.status === 'DEPARTED') return 5;
+      return 6;
+    };
+
+    return [...filtered].sort((a, b) => {
+      const pa = getPriorityRank(a);
+      const pb = getPriorityRank(b);
+      if (pa !== pb) return pa - pb;
+      if (pa >= 1 && pa <= 3) {
+        return getSla(b).exactHours - getSla(a).exactHours;
+      }
+      if (pa === 4) {
+        return a.start_date.localeCompare(b.start_date);
+      }
+      if (pa === 5) {
+        return a.end_date.localeCompare(b.end_date);
+      }
+      return b.created_at.localeCompare(a.created_at);
+    });
   }, [
     data,
     kpiSlice,
+    sortMode,
     nowMs,
+    todayYmd,
+    tomorrowYmd,
     language,
     statusFilter,
     levelFilter,
@@ -648,6 +729,9 @@ export function MasterLeaveTrackerView({
 
     const whatsappUrl = `https://wa.me/91${phone10}?text=${encodeURIComponent(message)}`;
 
+    // Open WhatsApp synchronously during the click gesture so mobile/desktop browsers never block it as an async popup
+    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+
     actionLockRef.current = true;
     setRemindingAppId(app.id);
     try {
@@ -669,8 +753,6 @@ export function MasterLeaveTrackerView({
         .single();
 
       if (logError) throw logError;
-
-      window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
 
       if (insertedLog) {
         const savedLog = insertedLog as ApprovalLog;
@@ -1124,27 +1206,82 @@ export function MasterLeaveTrackerView({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-          <span>
-            Showing{' '}
-            <strong className="text-slate-800">
-              {Math.min(displayLimit, filteredApplications.length)}
-            </strong>{' '}
-            of{' '}
-            <strong className="text-slate-800">
-              {filteredApplications.length}
-            </strong>{' '}
-            matching applications (Total: {data?.applications.length ?? 0})
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>
+              Showing{' '}
+              <strong className="text-slate-800">
+                {Math.min(displayLimit, filteredApplications.length)}
+              </strong>{' '}
+              of{' '}
+              <strong className="text-slate-800">
+                {filteredApplications.length}
+              </strong>{' '}
+              matching applications (Total: {data?.applications.length ?? 0})
+            </span>
+            {kpiSlice === 'TODAY_MOVEMENTS' && (
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                {language === 'hi'
+                  ? 'फ़िल्टर: आज रवानगी / आमद'
+                  : 'Slice: Departing / Returning Today'}
+              </span>
+            )}
+            {summary.approvedReady > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setKpiSlice((prev) =>
+                    prev === 'APPROVED_READY' ? 'NONE' : 'APPROVED_READY'
+                  )
+                }
+                className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                  kpiSlice === 'APPROVED_READY'
+                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                }`}
+              >
+                {language === 'hi'
+                  ? `स्वीकृत / रवानगी शेष (${summary.approvedReady})`
+                  : `Approved Ready (${summary.approvedReady})`}
+              </button>
+            )}
+          </div>
 
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={handleResetFilters}
-              className="inline-flex min-h-[34px] items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 sm:h-8 sm:min-h-0"
-            >
-              {language === 'hi' ? 'फ़िल्टर रीसेट करें' : 'Reset Filters'}
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setSortMode('PRIORITY')}
+                className={`rounded-md px-2 py-1 font-semibold transition-colors ${
+                  sortMode === 'PRIORITY'
+                    ? 'bg-white text-[#0F2744] shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {language === 'hi' ? 'SLA प्राथमिकता' : 'Urgency First'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSortMode('NEWEST')}
+                className={`rounded-md px-2 py-1 font-semibold transition-colors ${
+                  sortMode === 'NEWEST'
+                    ? 'bg-white text-[#0F2744] shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {language === 'hi' ? 'नवीनतम पहले' : 'Newest First'}
+              </button>
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="inline-flex min-h-[34px] items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 sm:h-8 sm:min-h-0"
+              >
+                {language === 'hi' ? 'फ़िल्टर रीसेट करें' : 'Reset Filters'}
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

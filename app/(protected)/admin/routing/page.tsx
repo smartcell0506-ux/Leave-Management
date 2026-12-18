@@ -5,6 +5,7 @@ import { pickSearchParam } from '@/lib/url-params';
 interface AdminRoutingPageProps {
   searchParams: Promise<{
     search?: string | string[];
+    filter?: string | string[];
   }>;
 }
 
@@ -13,5 +14,10 @@ export default async function AdminRoutingPage({
 }: AdminRoutingPageProps) {
   await enforceSuperAdminPage();
   const resolved = await searchParams;
-  return <RoutingMatrixManager initialSearch={pickSearchParam(resolved.search)} />;
+  return (
+    <RoutingMatrixManager
+      initialSearch={pickSearchParam(resolved.search)}
+      initialFilter={pickSearchParam(resolved.filter)}
+    />
+  );
 }

@@ -17,6 +17,13 @@ import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import type { RoutingMatrix, Seat, Unit } from '@/types/database';
 
 type RoutingUnitFilter = 'ALL' | 'THANA' | 'OFFICE' | 'SSP_OFFICE';
+type RoutingStatusFilter = 'ALL' | 'UNCONFIGURED';
+
+function parseRoutingStatusFilter(val?: string): RoutingStatusFilter {
+  const upper = (val ?? '').trim().toUpperCase();
+  if (upper === 'UNCONFIGURED' || upper === 'MISSING') return 'UNCONFIGURED';
+  return 'ALL';
+}
 
 interface RoutingDraft {
   level_1_seat_id: string;
@@ -75,10 +82,12 @@ async function fetchRoutingData(): Promise<{
 
 export interface RoutingMatrixManagerProps {
   initialSearch?: string;
+  initialFilter?: string;
 }
 
 export function RoutingMatrixManager({
   initialSearch = '',
+  initialFilter,
 }: RoutingMatrixManagerProps = {}) {
   const { language } = useLanguage();
   const toast = useToast();
@@ -88,6 +97,9 @@ export function RoutingMatrixManager({
   const [drafts, setDrafts] = useState<Record<string, RoutingDraft>>({});
   const [isLoading, setIsLoading] = useState(true);
   const [unitFilter, setUnitFilter] = useState<RoutingUnitFilter>('ALL');
+  const [statusFilter, setStatusFilter] = useState<RoutingStatusFilter>(() =>
+    parseRoutingStatusFilter(initialFilter)
+  );
   const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [savingUnitId, setSavingUnitId] = useState<string | null>(null);
   const [isBulkSaving, setIsBulkSaving] = useState(false);
@@ -95,8 +107,11 @@ export function RoutingMatrixManager({
   useEffect(() => {
     queueMicrotask(() => {
       if (initialSearch !== undefined) setSearchQuery(initialSearch);
+      if (initialFilter !== undefined) {
+        setStatusFilter(parseRoutingStatusFilter(initialFilter));
+      }
     });
-  }, [initialSearch]);
+  }, [initialSearch, initialFilter]);
 
   useEffect(() => {
     let cancelled = false;
@@ -171,13 +186,16 @@ export function RoutingMatrixManager({
       if (unitFilter !== 'ALL' && unit.unit_type !== unitFilter) {
         return false;
       }
+      if (statusFilter === 'UNCONFIGURED' && savedMatrix[unit.id]?.level_4_seat_id) {
+        return false;
+      }
       if (!q) return true;
       return (
         unit.name_en.toLowerCase().includes(q) ||
         unit.name_hi.toLowerCase().includes(q)
       );
     });
-  }, [units, unitFilter, searchQuery]);
+  }, [units, unitFilter, statusFilter, savedMatrix, searchQuery]);
 
   function isRowDirty(unitId: string): boolean {
     const saved = savedMatrix[unitId];
@@ -531,6 +549,32 @@ export function RoutingMatrixManager({
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() =>
+              setStatusFilter((prev) =>
+                prev === 'UNCONFIGURED' ? 'ALL' : 'UNCONFIGURED'
+              )
+            }
+            className={`inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
+              statusFilter === 'UNCONFIGURED'
+                ? 'border-amber-500 bg-amber-500 text-white'
+                : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+            }`}
+          >
+            <span>
+              {language === 'hi' ? 'केवल अपूर्ण रूटिंग' : 'Missing Routing Only'}
+            </span>
+            <span
+              className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
+                statusFilter === 'UNCONFIGURED'
+                  ? 'bg-white/25 text-white'
+                  : 'bg-white text-amber-800'
+              }`}
+            >
+              {unconfiguredUnits.length}
+            </span>
+          </button>
         </div>
 
         <div className="relative w-full lg:w-72">

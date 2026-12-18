@@ -439,7 +439,10 @@ export function AdminDashboardView() {
   const kpis = useMemo(() => {
     const apps = data?.applications ?? [];
     const sla = data?.slaConfig ?? DEFAULT_SLA_CONFIG;
-    const onLeave = apps.filter((a) => a.status === 'DEPARTED').length;
+    const onLeave = apps.filter(
+      (a) => a.status === 'DEPARTED' || a.status === 'OVERSTAY'
+    ).length;
+    const departedOnly = apps.filter((a) => a.status === 'DEPARTED').length;
     const overstay = apps.filter((a) => a.status === 'OVERSTAY').length;
     const pendingApps = apps.filter((a) => a.status === 'PENDING');
     const overduePending = pendingApps.filter(
@@ -464,6 +467,7 @@ export function AdminDashboardView() {
 
     return {
       onLeave,
+      departedOnly,
       overstay,
       pending: pendingApps.length,
       overduePendingCount: overduePending.length,
@@ -685,6 +689,12 @@ export function AdminDashboardView() {
       countsByUnit[dep.unit_id].outDuty += 1;
     }
 
+    const unitTypeOrder: Record<string, number> = {
+      THANA: 0,
+      OFFICE: 1,
+      SSP_OFFICE: 2,
+    };
+
     return units
       .filter((u) => {
         if (unitFilter === 'THANA' && u.unit_type !== 'THANA') return false;
@@ -711,6 +721,21 @@ export function AdminDashboardView() {
           pending: counts?.pending ?? 0,
           overstay: counts?.overstay ?? 0,
         };
+      })
+      .sort((a, b) => {
+        const loadA = a.onLeave + a.overstay + a.outDuty + a.pending;
+        const loadB = b.onLeave + b.overstay + b.outDuty + b.pending;
+        if ((loadB > 0) !== (loadA > 0)) {
+          return loadB > 0 ? 1 : -1;
+        }
+        const typeA = unitTypeOrder[a.unit.unit_type] ?? 9;
+        const typeB = unitTypeOrder[b.unit.unit_type] ?? 9;
+        if (typeA !== typeB) return typeA - typeB;
+        if (loadB !== loadA) return loadB - loadA;
+        if (b.totalPersonnel !== a.totalPersonnel) {
+          return b.totalPersonnel - a.totalPersonnel;
+        }
+        return a.unit.name_en.localeCompare(b.unit.name_en);
       });
   }, [data, unitFilter, unitSearch]);
 
@@ -835,115 +860,121 @@ export function AdminDashboardView() {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          <button
-            type="button"
-            onClick={() => {
-              setIsLoading(true);
-              setIncludeAllHistory((prev) => !prev);
-            }}
-            disabled={isLoading}
-            className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap shadow-2xs transition-colors disabled:opacity-60 sm:h-9 sm:min-h-0 ${
-              includeAllHistory
-                ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <span>
-              {includeAllHistory
-                ? language === 'hi'
-                  ? 'पूर्ण इतिहास सक्रिय'
-                  : 'Archive: All'
-                : language === 'hi'
-                  ? 'अंतिम 180 दिन + सक्रिय'
-                  : 'Scope: 180d + Active'}
-            </span>
-          </button>
+        <div className="flex flex-col gap-2 sm:items-end">
+          {/* Primary Executive Actions */}
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+            <button
+              type="button"
+              onClick={() => {
+                setIsLoading(true);
+                setIncludeAllHistory((prev) => !prev);
+              }}
+              disabled={isLoading}
+              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap shadow-2xs transition-colors disabled:opacity-60 sm:h-9 sm:min-h-0 ${
+                includeAllHistory
+                  ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <span>
+                {includeAllHistory
+                  ? language === 'hi'
+                    ? 'पूर्ण इतिहास सक्रिय'
+                    : 'Archive: All'
+                  : language === 'hi'
+                    ? 'अंतिम 180 दिन + सक्रिय'
+                    : 'Scope: 180d + Active'}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={handleRunSync}
-            disabled={isSyncing}
-            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#0F2744]/20 bg-white px-3 text-xs font-semibold whitespace-nowrap text-[#0F2744] shadow-2xs transition-colors hover:bg-[#0F2744]/5 disabled:opacity-60 sm:h-9 sm:min-h-0"
-          >
-            {isSyncing ? (
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-            ) : (
-              <RefreshCw className="h-4 w-4 shrink-0" />
+            <button
+              type="button"
+              onClick={handleRunSync}
+              disabled={isSyncing}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#0F2744]/20 bg-white px-3 text-xs font-semibold whitespace-nowrap text-[#0F2744] shadow-2xs transition-colors hover:bg-[#0F2744]/5 disabled:opacity-60 sm:h-9 sm:min-h-0"
+            >
+              {isSyncing ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+              ) : (
+                <RefreshCw className="h-4 w-4 shrink-0" />
+              )}
+              <span className="hidden sm:inline">
+                {language === 'hi'
+                  ? 'SLA एस्केलेशन व ओवरस्टे सिंक'
+                  : 'Run SLA & Overstay Sync'}
+              </span>
+              <span className="sm:hidden">
+                {language === 'hi' ? 'SLA सिंक' : 'SLA Sync'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              disabled={isLoading}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold whitespace-nowrap text-slate-800 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
+            >
+              <Printer className="h-4 w-4 shrink-0 text-[#0F2744]" />
+              <span className="hidden sm:inline">
+                {language === 'hi' ? 'जनशक्ति रिपोर्ट प्रिंट' : 'Print Strength Report'}
+              </span>
+              <span className="sm:hidden">
+                {language === 'hi' ? 'प्रिंट' : 'Print'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsExportOpen(true)}
+              disabled={isLoading}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 text-xs font-semibold whitespace-nowrap text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-60 sm:h-9 sm:min-h-0"
+            >
+              <Download className="h-4 w-4 shrink-0" />
+              <span>
+                {language === 'hi' ? 'रिपोर्ट निर्यात (CSV)' : 'Export CSV'}
+              </span>
+            </button>
+          </div>
+
+          {/* Quick Command Links */}
+          <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
+            <Link
+              href="/admin/tv-board"
+              className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-[#0F2744]/20 bg-[#0F2744]/5 px-2.5 text-[11px] font-semibold whitespace-nowrap text-[#0F2744] transition-colors hover:bg-[#0F2744]/10 sm:h-7 sm:min-h-0"
+            >
+              <Tv className="h-3.5 w-3.5 shrink-0" />
+              <span>{language === 'hi' ? 'लाइव टीवी बोर्ड' : 'Live TV Board'}</span>
+            </Link>
+
+            <Link
+              href="/admin/force-strength"
+              className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 text-[11px] font-semibold whitespace-nowrap text-emerald-900 transition-colors hover:bg-emerald-100 sm:h-7 sm:min-h-0"
+            >
+              <Users className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {language === 'hi' ? 'बल एवं ड्यूटी बोर्ड' : 'Force & Out-Duty'}
+              </span>
+            </Link>
+
+            {isSuperAdmin && (
+              <>
+                <Link
+                  href="/admin/master-leaves"
+                  className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-[11px] font-semibold whitespace-nowrap text-indigo-900 transition-colors hover:bg-indigo-100 sm:h-7 sm:min-h-0"
+                >
+                  <ListChecks className="h-3.5 w-3.5 shrink-0" />
+                  <span>{language === 'hi' ? 'मास्टर ट्रैकर' : 'Master Tracker'}</span>
+                </Link>
+                <Link
+                  href="/admin/transfer-requests"
+                  className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 text-[11px] font-semibold whitespace-nowrap text-amber-900 transition-colors hover:bg-amber-100 sm:h-7 sm:min-h-0"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
+                  <span>{language === 'hi' ? 'अनुरोध / रीसेट' : 'Requests / Resets'}</span>
+                </Link>
+              </>
             )}
-            <span className="hidden sm:inline">
-              {language === 'hi'
-                ? 'SLA एस्केलेशन व ओवरस्टे सिंक'
-                : 'Run SLA & Overstay Sync'}
-            </span>
-            <span className="sm:hidden">
-              {language === 'hi' ? 'SLA सिंक' : 'SLA Sync'}
-            </span>
-          </button>
-
-          <Link
-            href="/admin/tv-board"
-            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#0F2744]/25 bg-[#0F2744]/5 px-3 text-xs font-semibold whitespace-nowrap text-[#0F2744] shadow-2xs transition-colors hover:bg-[#0F2744]/10 sm:h-9 sm:min-h-0"
-          >
-            <Tv className="h-4 w-4 shrink-0" />
-            <span>{language === 'hi' ? 'लाइव टीवी बोर्ड' : 'Live TV Board'}</span>
-          </Link>
-
-          <Link
-            href="/admin/force-strength"
-            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-semibold whitespace-nowrap text-emerald-900 shadow-2xs transition-colors hover:bg-emerald-100 sm:h-9 sm:min-h-0"
-          >
-            <Users className="h-4 w-4 shrink-0" />
-            <span>
-              {language === 'hi' ? 'बल एवं ड्यूटी बोर्ड' : 'Force & Out-Duty'}
-            </span>
-          </Link>
-
-          {isSuperAdmin && (
-            <>
-              <Link
-                href="/admin/master-leaves"
-                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold whitespace-nowrap text-indigo-900 shadow-2xs transition-colors hover:bg-indigo-100 sm:h-9 sm:min-h-0"
-              >
-                <ListChecks className="h-4 w-4 shrink-0" />
-                <span>{language === 'hi' ? 'मास्टर ट्रैकर' : 'Master Tracker'}</span>
-              </Link>
-              <Link
-                href="/admin/transfer-requests"
-                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 text-xs font-semibold whitespace-nowrap text-amber-900 shadow-2xs transition-colors hover:bg-amber-100 sm:h-9 sm:min-h-0"
-              >
-                <ArrowLeftRight className="h-4 w-4 shrink-0" />
-                <span>{language === 'hi' ? 'अनुरोध / रीसेट' : 'Requests / Resets'}</span>
-              </Link>
-            </>
-          )}
-
-          <button
-            type="button"
-            onClick={() => window.print()}
-            disabled={isLoading}
-            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold whitespace-nowrap text-slate-800 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
-          >
-            <Printer className="h-4 w-4 shrink-0 text-[#0F2744]" />
-            <span className="hidden sm:inline">
-              {language === 'hi' ? 'जनशक्ति रिपोर्ट प्रिंट' : 'Print Strength Report'}
-            </span>
-            <span className="sm:hidden">
-              {language === 'hi' ? 'प्रिंट' : 'Print'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsExportOpen(true)}
-            disabled={isLoading}
-            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 text-xs font-semibold whitespace-nowrap text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-60 sm:h-9 sm:min-h-0"
-          >
-            <Download className="h-4 w-4 shrink-0" />
-            <span>
-              {language === 'hi' ? 'रिपोर्ट निर्यात (CSV)' : 'Export CSV'}
-            </span>
-          </button>
+          </div>
         </div>
       </div>
 
@@ -977,24 +1008,37 @@ export function AdminDashboardView() {
                 {readinessStats.unitsMissingRouting}
               </p>
             </Link>
-            <Link
-              href={
-                readinessStats.vacantSeats > 0
-                  ? '/admin/seats?filter=vacant'
-                  : '/admin/seats?filter=missing_phone'
-              }
-              className="rounded-xl border border-amber-200/80 bg-white px-3 py-2 text-xs transition-colors hover:border-[#0F2744]/40"
-            >
-              <p className="text-[11px] text-slate-500">
-                {language === 'hi' ? 'रिक्त अधिकारी सीटें' : 'Vacant / No-CUG Seats'}
-              </p>
-              <p className="mt-0.5 text-base font-bold text-amber-700">
-                {readinessStats.vacantSeats}{' '}
-                <span className="text-[11px] font-normal text-slate-500">
-                  ({readinessStats.seatsMissingPhone} no phone)
-                </span>
-              </p>
-            </Link>
+            <div className="rounded-xl border border-amber-200/80 bg-white px-3 py-2 text-xs transition-colors hover:border-[#0F2744]/40">
+              <Link
+                href={
+                  readinessStats.vacantSeats > 0
+                    ? '/admin/seats?filter=vacant'
+                    : '/admin/seats?filter=missing_phone'
+                }
+                className="block"
+              >
+                <p className="text-[11px] text-slate-500">
+                  {language === 'hi' ? 'रिक्त अधिकारी सीटें' : 'Vacant / No-CUG Seats'}
+                </p>
+              </Link>
+              <div className="mt-0.5 flex flex-wrap items-baseline gap-1.5">
+                <Link
+                  href="/admin/seats?filter=vacant"
+                  className="text-base font-bold text-amber-700 hover:underline"
+                >
+                  {readinessStats.vacantSeats}
+                </Link>
+                {readinessStats.seatsMissingPhone > 0 && (
+                  <Link
+                    href="/admin/seats?filter=missing_phone"
+                    className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-900 underline-offset-2 hover:bg-amber-100 hover:underline"
+                  >
+                    ({readinessStats.seatsMissingPhone}{' '}
+                    {language === 'hi' ? 'बिना फोन' : 'no phone'})
+                  </Link>
+                )}
+              </div>
+            </div>
             <Link
               href="/admin/units?filter=missing_munshi"
               className="rounded-xl border border-amber-200/80 bg-white px-3 py-2 text-xs transition-colors hover:border-[#0F2744]/40"
@@ -1065,7 +1109,13 @@ export function AdminDashboardView() {
             {isLoading ? '—' : kpis.onLeave}
           </p>
           <p className="mt-1 text-[11px] text-slate-500">
-            {language === 'hi' ? 'जीडी रवानगी (DEPARTED)' : 'Active DEPARTED personnel'}
+            {language === 'hi'
+              ? kpis.overstay > 0
+                ? `जीडी रवानगी: ${kpis.departedOnly} + ओवरस्टे: ${kpis.overstay}`
+                : 'जीडी रवानगी (DEPARTED)'
+              : kpis.overstay > 0
+                ? `Departed: ${kpis.departedOnly} + Overstay: ${kpis.overstay}`
+                : 'Active DEPARTED personnel'}
           </p>
         </Link>
 
@@ -1289,7 +1339,17 @@ export function AdminDashboardView() {
                           </Link>
                         )}
                         <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                          {row.unit.unit_type}
+                          {row.unit.unit_type === 'THANA'
+                            ? language === 'hi'
+                              ? 'थाना'
+                              : 'Thana'
+                            : row.unit.unit_type === 'SSP_OFFICE'
+                              ? language === 'hi'
+                                ? 'एसएसपी शाखा'
+                                : 'SSP Cell'
+                              : language === 'hi'
+                                ? 'कार्यालय'
+                                : 'Office'}
                         </span>
                       </div>
                     </div>
@@ -1394,7 +1454,17 @@ export function AdminDashboardView() {
                         </td>
                         <td className="px-4 py-3 text-xs text-slate-600">
                           <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-semibold">
-                            {row.unit.unit_type}
+                            {row.unit.unit_type === 'THANA'
+                              ? language === 'hi'
+                                ? 'थाना'
+                                : 'Thana'
+                              : row.unit.unit_type === 'SSP_OFFICE'
+                                ? language === 'hi'
+                                  ? 'एसएसपी शाखा'
+                                  : 'SSP Cell'
+                                : language === 'hi'
+                                  ? 'कार्यालय'
+                                  : 'Office'}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-xs font-semibold text-slate-800">

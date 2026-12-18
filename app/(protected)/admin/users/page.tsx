@@ -12,6 +12,7 @@ interface AdminUsersPageProps {
   searchParams: Promise<{
     search?: string | string[];
     unit?: string | string[];
+    filter?: string | string[];
     resetUser?: string | string[];
   }>;
 }
@@ -25,6 +26,7 @@ export default async function AdminUsersPage({
 
   const initialSearch = pickSingleParam(resolved.search);
   const initialUnit = pickSingleParam(resolved.unit);
+  const initialFilter = pickSingleParam(resolved.filter);
   const initialResetUserId = pickSingleParam(resolved.resetUser);
 
   return (
@@ -32,6 +34,7 @@ export default async function AdminUsersPage({
       canCreateAuthUsers={canCreateAuthUsers}
       initialSearch={initialSearch}
       initialUnit={initialUnit}
+      initialFilter={initialFilter}
       initialResetUserId={initialResetUserId}
     />
   );

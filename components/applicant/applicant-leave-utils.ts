@@ -228,8 +228,17 @@ export interface AnnualQuotaMetrics {
   clAnnualQuota: number | null;
   clRemaining: number | null;
   elTaken: number;
+  elPending: number;
+  elAnnualQuota: number | null;
+  elRemaining: number | null;
   cclTaken: number;
+  cclPending: number;
+  cclAnnualQuota: number | null;
+  cclRemaining: number | null;
   medicalTaken: number;
+  medicalPending: number;
+  medicalAnnualQuota: number | null;
+  medicalRemaining: number | null;
 }
 
 export function computeAnnualQuotaMetrics(
@@ -241,31 +250,43 @@ export function computeAnnualQuotaMetrics(
   const yearApps = applications.filter((a) => a.start_date.startsWith(yearPrefix));
   const takenStatuses = new Set(['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY']);
 
-  const sumTaken = (leaveType: LeaveApplication['leave_type']) =>
-    yearApps
+  const computeForType = (leaveType: LeaveApplication['leave_type']) => {
+    const taken = yearApps
       .filter((a) => a.leave_type === leaveType && takenStatuses.has(a.status))
       .reduce((sum, a) => sum + a.current_recommended_days, 0);
+    const pending = yearApps
+      .filter((a) => a.leave_type === leaveType && a.status === 'PENDING')
+      .reduce((sum, a) => sum + a.current_recommended_days, 0);
+    const rule = rules.find((r) => r.leave_type === leaveType) ?? null;
+    const annualQuota = rule?.annual_quota_days ?? null;
+    const remaining =
+      annualQuota !== null ? Math.max(0, annualQuota - taken - pending) : null;
+    return { taken, pending, annualQuota, remaining };
+  };
 
-  const clTaken = sumTaken('CL');
-  const clPending = yearApps
-    .filter((a) => a.leave_type === 'CL' && a.status === 'PENDING')
-    .reduce((sum, a) => sum + a.current_recommended_days, 0);
-  const clRule = rules.find((r) => r.leave_type === 'CL') ?? null;
-  const clAnnualQuota = clRule?.annual_quota_days ?? null;
-  const clRemaining =
-    clAnnualQuota !== null
-      ? Math.max(0, clAnnualQuota - clTaken - clPending)
-      : null;
+  const cl = computeForType('CL');
+  const el = computeForType('EL');
+  const ccl = computeForType('CCL');
+  const medical = computeForType('MEDICAL');
 
   return {
     year,
-    clTaken,
-    clPending,
-    clAnnualQuota,
-    clRemaining,
-    elTaken: sumTaken('EL'),
-    cclTaken: sumTaken('CCL'),
-    medicalTaken: sumTaken('MEDICAL'),
+    clTaken: cl.taken,
+    clPending: cl.pending,
+    clAnnualQuota: cl.annualQuota,
+    clRemaining: cl.remaining,
+    elTaken: el.taken,
+    elPending: el.pending,
+    elAnnualQuota: el.annualQuota,
+    elRemaining: el.remaining,
+    cclTaken: ccl.taken,
+    cclPending: ccl.pending,
+    cclAnnualQuota: ccl.annualQuota,
+    cclRemaining: ccl.remaining,
+    medicalTaken: medical.taken,
+    medicalPending: medical.pending,
+    medicalAnnualQuota: medical.annualQuota,
+    medicalRemaining: medical.remaining,
   };
 }
 

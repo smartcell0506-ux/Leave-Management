@@ -1,20 +1,26 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   BellRing,
+  Building2,
   Clock,
   Download,
+  ExternalLink,
   Eye,
   ListChecks,
   Loader2,
   MessageCircle,
+  Phone,
   PlaneTakeoff,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   UserCheck,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
@@ -22,6 +28,10 @@ import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import {
+  PersonnelLeaveProfileDrawer,
+  type DrawerPersonnelProfile,
+} from '@/components/admin/PersonnelLeaveProfileDrawer';
 import { LeaveMotionCard } from '@/components/LeaveMotionCard';
 import { AttachmentViewButton } from '@/components/ui/AttachmentViewButton';
 import { Modal } from '@/components/ui/Modal';
@@ -272,10 +282,55 @@ async function fetchMasterLeaveData(
   };
 }
 
-export function MasterLeaveTrackerView() {
+export interface MasterLeaveTrackerViewProps {
+  initialStatus?: string;
+  initialSlice?: string;
+  initialUnit?: string;
+  initialSeat?: string;
+  initialSearch?: string;
+}
+
+function parseStatusFilterParam(val?: string): StatusFilter {
+  const upper = (val ?? '').trim().toUpperCase();
+  if (
+    upper === 'PENDING' ||
+    upper === 'APPROVED' ||
+    upper === 'DEPARTED' ||
+    upper === 'RETURNED' ||
+    upper === 'OVERSTAY' ||
+    upper === 'REJECTED' ||
+    upper === 'CANCELLED'
+  ) {
+    return upper;
+  }
+  return 'ALL';
+}
+
+function parseKpiSliceParam(val?: string): KpiSlice {
+  const upper = (val ?? '').trim().toUpperCase();
+  if (
+    upper === 'PENDING' ||
+    upper === 'PENDING_12H' ||
+    upper === 'PENDING_24H' ||
+    upper === 'DEPARTED' ||
+    upper === 'OVERSTAY'
+  ) {
+    return upper;
+  }
+  return 'NONE';
+}
+
+export function MasterLeaveTrackerView({
+  initialStatus,
+  initialSlice,
+  initialUnit,
+  initialSeat,
+  initialSearch,
+}: MasterLeaveTrackerViewProps = {}) {
   const { profile } = useAuth();
   const { language } = useLanguage();
   const toast = useToast();
+  const router = useRouter();
 
   const [data, setData] = useState<MasterLeaveData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -286,13 +341,39 @@ export function MasterLeaveTrackerView() {
   const actionLockRef = useRef(false);
 
   // Filters
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [searchQuery, setSearchQuery] = useState(initialSearch ?? '');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(() =>
+    parseStatusFilterParam(initialStatus)
+  );
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('ALL');
-  const [seatFilter, setSeatFilter] = useState<string>('ALL');
-  const [unitFilter, setUnitFilter] = useState<string>('ALL');
-  const [kpiSlice, setKpiSlice] = useState<KpiSlice>('NONE');
+  const [seatFilter, setSeatFilter] = useState<string>(initialSeat || 'ALL');
+  const [unitFilter, setUnitFilter] = useState<string>(initialUnit || 'ALL');
+  const [kpiSlice, setKpiSlice] = useState<KpiSlice>(() =>
+    parseKpiSliceParam(initialSlice)
+  );
   const [displayLimit, setDisplayLimit] = useState(100);
+  const [profileDrawerTarget, setProfileDrawerTarget] =
+    useState<DrawerPersonnelProfile | null>(null);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      if (initialStatus !== undefined) {
+        setStatusFilter(parseStatusFilterParam(initialStatus));
+      }
+      if (initialSlice !== undefined) {
+        setKpiSlice(parseKpiSliceParam(initialSlice));
+      }
+      if (initialUnit !== undefined) {
+        setUnitFilter(initialUnit || 'ALL');
+      }
+      if (initialSeat !== undefined) {
+        setSeatFilter(initialSeat || 'ALL');
+      }
+      if (initialSearch !== undefined) {
+        setSearchQuery(initialSearch);
+      }
+    });
+  }, [initialStatus, initialSlice, initialUnit, initialSeat, initialSearch]);
 
   // Journey Modal, Reminder & Duty Recall state
   const [journeyApp, setJourneyApp] = useState<LeaveApplication | null>(null);
@@ -679,6 +760,7 @@ export function MasterLeaveTrackerView() {
     setUnitFilter('ALL');
     setKpiSlice('NONE');
     setDisplayLimit(100);
+    router.replace('/admin/master-leaves', { scroll: false });
   }
 
   const hasActiveFilters =
@@ -1140,9 +1222,29 @@ export function MasterLeaveTrackerView() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-slate-900">
-                        {applicant?.full_name || 'Unknown Personnel'}
-                      </p>
+                      {applicant ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setProfileDrawerTarget({
+                              id: applicant.id,
+                              full_name: applicant.full_name,
+                              pno_number: applicant.pno_number,
+                              mobile: applicant.mobile,
+                              cug_number: applicant.cug_number,
+                              rank,
+                              unit,
+                            })
+                          }
+                          className="block max-w-full truncate text-left text-sm font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                        >
+                          {applicant.full_name}
+                        </button>
+                      ) : (
+                        <p className="truncate text-sm font-semibold text-slate-900">
+                          Unknown Personnel
+                        </p>
+                      )}
                       <p className="font-mono text-[11px] text-slate-500">
                         {applicant
                           ? `PNO: ${applicant.pno_number || 'Gazetted'}`
@@ -1291,9 +1393,29 @@ export function MasterLeaveTrackerView() {
                     >
                       {/* Applicant */}
                       <td className="sticky left-0 z-10 bg-white px-4 py-3.5 md:static md:bg-transparent">
-                        <p className="text-sm font-semibold text-slate-900">
-                          {applicant?.full_name || 'Unknown Personnel'}
-                        </p>
+                        {applicant ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProfileDrawerTarget({
+                                id: applicant.id,
+                                full_name: applicant.full_name,
+                                pno_number: applicant.pno_number,
+                                mobile: applicant.mobile,
+                                cug_number: applicant.cug_number,
+                                rank,
+                                unit,
+                              })
+                            }
+                            className="text-left text-sm font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                          >
+                            {applicant.full_name}
+                          </button>
+                        ) : (
+                          <p className="text-sm font-semibold text-slate-900">
+                            Unknown Personnel
+                          </p>
+                        )}
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
                             {applicant
@@ -1306,9 +1428,18 @@ export function MasterLeaveTrackerView() {
                             </span>
                           )}
                         </div>
-                        <p className="mt-1 text-[11px] font-medium text-slate-600">
-                          {unit ? unit.name_en : '—'}
-                        </p>
+                        {unit ? (
+                          <Link
+                            href={`/admin/units?search=${encodeURIComponent(unit.name_en)}`}
+                            className="mt-1 inline-block text-[11px] font-medium text-slate-600 underline-offset-2 hover:text-[#0F2744] hover:underline"
+                          >
+                            {unit.name_en}
+                          </Link>
+                        ) : (
+                          <p className="mt-1 text-[11px] font-medium text-slate-600">
+                            —
+                          </p>
+                        )}
                       </td>
 
                       {/* Leave Details */}
@@ -1359,15 +1490,21 @@ export function MasterLeaveTrackerView() {
 
                             {seat ? (
                               <div>
-                                <p className="font-semibold text-slate-900">
+                                <Link
+                                  href={`/admin/seats?search=${encodeURIComponent(seat.seat_code)}`}
+                                  className="font-semibold text-slate-900 underline-offset-2 hover:text-[#0F2744] hover:underline"
+                                >
                                   {seat.title_en}
-                                </p>
+                                </Link>
                                 <p className="text-[11px] text-slate-600">
                                   {seat.current_officer_name || 'Officer Vacant / Unassigned'}
                                   {seatPhone && (
-                                    <span className="ml-1.5 font-mono text-slate-500">
+                                    <a
+                                      href={`tel:${seatPhone.replace(/[^\d+]/g, '')}`}
+                                      className="ml-1.5 inline-flex items-center gap-0.5 font-mono text-[#0F2744] hover:underline"
+                                    >
                                       · {seatPhone}
-                                    </span>
+                                    </a>
                                   )}
                                 </p>
                               </div>
@@ -1606,12 +1743,84 @@ export function MasterLeaveTrackerView() {
                       </ol>
                     )}
                   </div>
+
+                  {/* Quick Actions Footer */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {applicant && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setJourneyApp(null);
+                            setProfileDrawerTarget({
+                              id: applicant.id,
+                              full_name: applicant.full_name,
+                              pno_number: applicant.pno_number,
+                              mobile: applicant.mobile,
+                              cug_number: applicant.cug_number,
+                              rank,
+                              unit,
+                            });
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-semibold text-indigo-800 hover:bg-indigo-100"
+                        >
+                          <UserCheck className="h-3.5 w-3.5" />
+                          <span>Leave Profile</span>
+                        </button>
+                      )}
+                      {applicant?.mobile && (
+                        <a
+                          href={`tel:${applicant.mobile.replace(/[^\d+]/g, '')}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-semibold text-emerald-800 hover:bg-emerald-100"
+                        >
+                          <Phone className="h-3.5 w-3.5" />
+                          <span>Call Applicant ({applicant.mobile})</span>
+                        </a>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {unit && (
+                        <Link
+                          href={`/admin/units?search=${encodeURIComponent(unit.name_en)}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          <Building2 className="h-3.5 w-3.5" />
+                          <span>{unit.name_en}</span>
+                          <ExternalLink className="h-3 w-3 opacity-60" />
+                        </Link>
+                      )}
+                      {journeyApp.current_seat_id &&
+                        data.seatsById[journeyApp.current_seat_id] && (
+                          <Link
+                            href={`/admin/seats?search=${encodeURIComponent(
+                              data.seatsById[journeyApp.current_seat_id].seat_code
+                            )}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            <span>
+                              {data.seatsById[journeyApp.current_seat_id].title_en}
+                            </span>
+                            <ExternalLink className="h-3 w-3 opacity-60" />
+                          </Link>
+                        )}
+                    </div>
+                  </div>
                 </>
               );
             })()}
           </div>
         )}
       </Modal>
+
+      {profileDrawerTarget && (
+        <PersonnelLeaveProfileDrawer
+          profile={profileDrawerTarget}
+          seats={data?.seats}
+          showAdminUserMgmtLink
+          onClose={() => setProfileDrawerTarget(null)}
+        />
+      )}
 
       {/* Emergency Duty Recall Modal */}
       <Modal

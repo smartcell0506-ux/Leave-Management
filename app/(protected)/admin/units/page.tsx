@@ -1,7 +1,23 @@
 import { UnitsManager } from '@/components/admin/UnitsManager';
 import { enforceSuperAdminPage } from '@/lib/supabase/profile';
+import { pickSearchParam } from '@/lib/url-params';
 
-export default async function AdminUnitsPage() {
+interface AdminUnitsPageProps {
+  searchParams: Promise<{
+    filter?: string | string[];
+    search?: string | string[];
+  }>;
+}
+
+export default async function AdminUnitsPage({
+  searchParams,
+}: AdminUnitsPageProps) {
   await enforceSuperAdminPage();
-  return <UnitsManager />;
+  const resolved = await searchParams;
+  return (
+    <UnitsManager
+      initialFilter={pickSearchParam(resolved.filter)}
+      initialSearch={pickSearchParam(resolved.search)}
+    />
+  );
 }

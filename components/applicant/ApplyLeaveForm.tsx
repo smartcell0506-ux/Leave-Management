@@ -72,6 +72,20 @@ type RoutingOverrideInfo = {
   unitNameHi: string;
 } | null;
 
+const QUICK_REASON_CHIPS = [
+  { labelHi: 'पारिवारिक कार्य', labelEn: 'Family Work', text: 'अति आवश्यक पारिवारिक कार्य हेतु' },
+  { labelHi: 'घरेलू आवश्यक कार्य', labelEn: 'Urgent Personal', text: 'आवश्यक घरेलू कार्य हेतु' },
+  { labelHi: 'चिकित्सा / स्वास्थ्य', labelEn: 'Medical / Health', text: 'स्वास्थ्य एवं चिकित्सा उपचार हेतु' },
+  { labelHi: 'विवाह / समारोह', labelEn: 'Family Function', text: 'पारिवारिक मांगलिक / विवाह समारोह हेतु' },
+];
+
+function diffDaysInclusive(startYmd: string, endYmd: string): number {
+  const s = new Date(`${startYmd}T00:00:00Z`).getTime();
+  const e = new Date(`${endYmd}T00:00:00Z`).getTime();
+  if (Number.isNaN(s) || Number.isNaN(e) || e < s) return 0;
+  return Math.round((e - s) / 86400000) + 1;
+}
+
 async function fetchApplicantFormContext(
   applicantId: string,
   rankId: string | null,
@@ -85,6 +99,7 @@ async function fetchApplicantFormContext(
   existingApps: ExistingAppSummary[];
   ytdByYear: Record<number, YearlyTakenSummary>;
   blackoutPeriods: BlackoutPeriod[];
+  lastLeaveAddress: string;
 }> {
   const supabase = createClient();
 
@@ -113,10 +128,11 @@ async function fetchApplicantFormContext(
 
   const ytdAppsPromise = supabase
     .from('leave_applications')
-    .select('leave_type, current_recommended_days, start_date')
+    .select('leave_type, current_recommended_days, start_date, leave_address')
     .eq('applicant_id', applicantId)
     .in('status', ['PENDING', 'APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'])
-    .gte('start_date', `${currentIstYear - 1}-01-01`);
+    .gte('start_date', `${currentIstYear - 1}-01-01`)
+    .order('created_at', { ascending: false });
 
   const blackoutPromise = supabase
     .from('blackout_periods')
@@ -211,11 +227,16 @@ async function fetchApplicantFormContext(
   );
 
   const ytdByYear: Record<number, YearlyTakenSummary> = {};
+  let lastLeaveAddress = '';
   for (const row of (ytdRes.data ?? []) as Array<{
     leave_type: LeaveType;
     current_recommended_days: number;
     start_date: string;
+    leave_address?: string | null;
   }>) {
+    if (!lastLeaveAddress && row.leave_address && row.leave_address.trim()) {
+      lastLeaveAddress = row.leave_address.trim();
+    }
     const yr = Number(String(row.start_date).slice(0, 4)) || currentIstYear;
     if (!ytdByYear[yr]) {
       ytdByYear[yr] = { clDays: 0, elDays: 0, cclDays: 0, medicalDays: 0 };
@@ -250,10 +271,23 @@ async function fetchApplicantFormContext(
     existingApps: (appsRes.data ?? []) as ExistingAppSummary[],
     ytdByYear,
     blackoutPeriods,
+    lastLeaveAddress,
   };
 }
 
-export function ApplyLeaveForm() {
+export interface ApplyLeaveFormProps {
+  initialLeaveType?: string;
+  initialDays?: string;
+  initialReason?: string;
+  initialAddress?: string;
+}
+
+export function ApplyLeaveForm({
+  initialLeaveType = '',
+  initialDays = '',
+  initialReason = '',
+  initialAddress = '',
+}: ApplyLeaveFormProps = {}) {
   const router = useRouter();
   const { profile } = useAuth();
   const { language } = useLanguage();
@@ -272,15 +306,35 @@ export function ApplyLeaveForm() {
     overlapping_on_leave: number;
   } | null>(null);
   const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const [attachmentPreviewUrl, setAttachmentPreviewUrl] = useState<string | null>(null);
+  const attachmentPreviewRef = useRef<string | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
+
+  function updateAttachmentSelection(nextFile: File | null) {
+    if (attachmentPreviewRef.current) {
+      URL.revokeObjectURL(attachmentPreviewRef.current);
+      attachmentPreviewRef.current = null;
+    }
+    setAttachmentFile(nextFile);
+    if (nextFile && nextFile.type.startsWith('image/')) {
+      const nextUrl = URL.createObjectURL(nextFile);
+      attachmentPreviewRef.current = nextUrl;
+      setAttachmentPreviewUrl(nextUrl);
+    } else {
+      setAttachmentPreviewUrl(null);
+    }
+  }
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [selectedLeaveType, setSelectedLeaveType] = useState<LeaveType | ''>('');
   const [startDate, setStartDate] = useState<string>(() => getTomorrowIstYmd());
-  const [appliedDaysInput, setAppliedDaysInput] = useState<string>('1');
-  const [reason, setReason] = useState('');
-  const [leaveAddress, setLeaveAddress] = useState('');
+  const [appliedDaysInput, setAppliedDaysInput] = useState<string>(() => {
+    const parsed = Number(initialDays);
+    return Number.isInteger(parsed) && parsed >= 1 ? String(parsed) : '1';
+  });
+  const [reason, setReason] = useState(initialReason);
+  const [leaveAddress, setLeaveAddress] = useState(initialAddress);
   const [contactMobileOverride, setContactMobileOverride] = useState<string | null>(null);
   const contactMobile = contactMobileOverride ?? profile?.mobile ?? '';
   const setContactMobile = (val: string) => setContactMobileOverride(val);
@@ -320,6 +374,15 @@ export function ApplyLeaveForm() {
   }, []);
 
   useEffect(() => {
+    return () => {
+      if (attachmentPreviewRef.current) {
+        URL.revokeObjectURL(attachmentPreviewRef.current);
+        attachmentPreviewRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!profileId) return;
     let cancelled = false;
 
@@ -339,11 +402,17 @@ export function ApplyLeaveForm() {
         setExistingApps(res.existingApps);
         setYtdByYear(res.ytdByYear);
         setBlackoutPeriods(res.blackoutPeriods);
+        if (!initialAddress && res.lastLeaveAddress) {
+          setLeaveAddress((prev) => prev || res.lastLeaveAddress);
+        }
         if (res.rules.length > 0) {
+          const preferred = (initialLeaveType ?? '').toUpperCase() as LeaveType;
           setSelectedLeaveType((prev) =>
             prev && res.rules.some((r) => r.leave_type === prev)
               ? prev
-              : res.rules[0].leave_type
+              : preferred && res.rules.some((r) => r.leave_type === preferred)
+                ? preferred
+                : res.rules[0].leave_type
           );
         }
       })
@@ -366,7 +435,16 @@ export function ApplyLeaveForm() {
     return () => {
       cancelled = true;
     };
-  }, [profileId, profileRankId, profileUnitId, profileRole, heldSeatIds, toast]);
+  }, [
+    profileId,
+    profileRankId,
+    profileUnitId,
+    profileRole,
+    heldSeatIds,
+    toast,
+    initialLeaveType,
+    initialAddress,
+  ]);
 
   const activeRule = useMemo(() => {
     if (!selectedLeaveType) return null;
@@ -769,42 +847,38 @@ export function ApplyLeaveForm() {
       {/* Calendar Year Leave Balance Summary */}
       {ytdSummary && (
         <section className="grid grid-cols-2 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:grid-cols-4">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {language === 'hi'
-                ? `${ytdSummary.year} CL उपयोग / लंबित`
-                : `${ytdSummary.year} CL Used / Pending`}
-            </p>
-            <p className="mt-0.5 text-lg font-bold text-[#0F2744]">
-              {ytdSummary.clDays} {language === 'hi' ? 'दिन' : 'days'}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {language === 'hi'
-                ? `${ytdSummary.year} EL उपयोग / लंबित`
-                : `${ytdSummary.year} EL Used / Pending`}
-            </p>
-            <p className="mt-0.5 text-lg font-bold text-indigo-700">
-              {ytdSummary.elDays} {language === 'hi' ? 'दिन' : 'days'}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {language === 'hi' ? 'CCL उपयोग / लंबित' : 'CCL Used / Pending'}
-            </p>
-            <p className="mt-0.5 text-lg font-bold text-slate-800">
-              {ytdSummary.cclDays} {language === 'hi' ? 'दिन' : 'days'}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {language === 'hi' ? 'चिकित्सा उपयोग / लंबित' : 'Medical Used / Pending'}
-            </p>
-            <p className="mt-0.5 text-lg font-bold text-slate-800">
-              {ytdSummary.medicalDays} {language === 'hi' ? 'दिन' : 'days'}
-            </p>
-          </div>
+          {(
+            [
+              { key: 'CL' as LeaveType, used: ytdSummary.clDays, labelEn: 'CL', tone: 'text-[#0F2744]' },
+              { key: 'EL' as LeaveType, used: ytdSummary.elDays, labelEn: 'EL', tone: 'text-indigo-700' },
+              { key: 'CCL' as LeaveType, used: ytdSummary.cclDays, labelEn: 'CCL', tone: 'text-sky-800' },
+              { key: 'MEDICAL' as LeaveType, used: ytdSummary.medicalDays, labelEn: 'Medical', tone: 'text-emerald-800' },
+            ] as const
+          ).map((item) => {
+            const rule = rules.find((r) => r.leave_type === item.key);
+            const cap = rule?.annual_quota_days ?? null;
+            const left = cap !== null ? Math.max(0, cap - item.used) : null;
+            return (
+              <div key={item.key}>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  {language === 'hi'
+                    ? `${ytdSummary.year} ${item.labelEn} उपयोग / शेष`
+                    : `${ytdSummary.year} ${item.labelEn} Used / Left`}
+                </p>
+                <div className="mt-0.5 flex items-baseline gap-1.5">
+                  <span className={`text-lg font-bold ${item.tone}`}>{item.used}d</span>
+                  <span className="text-xs text-slate-500">
+                    /{' '}
+                    {left !== null
+                      ? `${left}d ${language === 'hi' ? 'शेष' : 'left'}`
+                      : language === 'hi'
+                        ? 'असीमित'
+                        : 'No cap'}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
         </section>
       )}
 
@@ -964,12 +1038,20 @@ export function ApplyLeaveForm() {
                     : `You already have a ${activeBlockingLeave.status} ${activeBlockingLeave.leave_type} application (${formatDisplayDate(activeBlockingLeave.start_date, 'en')} – ${formatDisplayDate(activeBlockingLeave.end_date, 'en')}).`}
                 </p>
               </div>
-              <Link
-                href="/applicant/history"
-                className="shrink-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
-              >
-                {language === 'hi' ? 'इतिहास देखें' : 'View History'}
-              </Link>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <Link
+                  href={`/applicant/history?app=${encodeURIComponent(activeBlockingLeave.id)}`}
+                  className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  {language === 'hi' ? 'आवेदन ट्रैक करें' : 'Track Leave'}
+                </Link>
+                <Link
+                  href="/applicant/dashboard"
+                  className="rounded-lg bg-amber-800 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-900"
+                >
+                  {language === 'hi' ? 'डैशबोर्ड' : 'Dashboard'}
+                </Link>
+              </div>
             </div>
           )}
 
@@ -993,39 +1075,55 @@ export function ApplyLeaveForm() {
             className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs"
             noValidate
           >
+            <fieldset
+              disabled={Boolean(activeBlockingLeave) || isSubmitting}
+              className={`space-y-6 ${activeBlockingLeave ? 'opacity-60' : ''}`}
+            >
             <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {/* Leave Type */}
+              {/* Leave Type (1-Tap Pills) */}
               <div className="lg:col-span-2">
-                <label
-                  htmlFor="leave_type"
-                  className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
-                >
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
                   {language === 'hi' ? 'अवकाश का प्रकार / Leave Type' : 'Leave Type'}{' '}
                   <span className="text-red-500">*</span>
                 </label>
-                <select
-                  id="leave_type"
-                  value={selectedLeaveType}
-                  onChange={(e) => setSelectedLeaveType(e.target.value as LeaveType)}
-                  disabled={rules.length === 0 || isSubmitting}
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none focus:ring-2 focus:ring-[#0F2744]/15 disabled:bg-slate-50"
-                >
-                  {rules.length === 0 ? (
-                    <option value="">
-                      {language === 'hi' ? 'कोई सक्रिय नियम नहीं' : 'No active leave rules'}
-                    </option>
-                  ) : (
-                    rules.map((r) => (
-                      <option key={r.id} value={r.leave_type}>
-                        {LEAVE_TYPE_NAMES[r.leave_type][language]} (Max:{' '}
-                        {r.leave_type === 'CL'
+                {rules.length === 0 ? (
+                  <p className="mt-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-500">
+                    {language === 'hi' ? 'कोई सक्रिय नियम नहीं' : 'No active leave rules'}
+                  </p>
+                ) : (
+                  <div className="mt-1.5 grid grid-cols-2 gap-2">
+                    {rules.map((r) => {
+                      const active = selectedLeaveType === r.leave_type;
+                      const maxDays =
+                        r.leave_type === 'CL'
                           ? Math.min(14, r.max_days_per_application)
-                          : r.max_days_per_application}{' '}
-                        {language === 'hi' ? 'दिन' : 'days'})
-                      </option>
-                    ))
-                  )}
-                </select>
+                          : r.max_days_per_application;
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => setSelectedLeaveType(r.leave_type)}
+                          className={`rounded-xl border px-3 py-2 text-left transition-all ${
+                            active
+                              ? 'border-[#0F2744] bg-[#0F2744] text-white shadow-xs'
+                              : 'border-slate-200 bg-slate-50/70 text-slate-800 hover:border-slate-300 hover:bg-white'
+                          }`}
+                        >
+                          <p className="text-xs font-bold">{r.leave_type}</p>
+                          <p
+                            className={`text-[10px] ${
+                              active ? 'text-white/80' : 'text-slate-500'
+                            }`}
+                          >
+                            {language === 'hi'
+                              ? `${LEAVE_TYPE_NAMES[r.leave_type].hi.split('(')[0].trim()} · Max ${maxDays}d`
+                              : `Max ${maxDays}d`}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Start Date */}
@@ -1047,6 +1145,26 @@ export function ApplyLeaveForm() {
                   disabled={isSubmitting}
                   className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none focus:ring-2 focus:ring-[#0F2744]/15"
                 />
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {[
+                    { label: language === 'hi' ? 'आज' : 'Today', ymd: getTodayIstYmd() },
+                    { label: language === 'hi' ? 'कल' : 'Tomorrow', ymd: getTomorrowIstYmd() },
+                    { label: '+2d', ymd: addDaysToYmd(getTodayIstYmd(), 2) },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setStartDate(preset.ymd)}
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                        startDate === preset.ymd
+                          ? 'border-[#0F2744] bg-[#0F2744]/10 text-[#0F2744]'
+                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
                 {startDateError && (
                   <p className="mt-1 text-[11px] font-medium text-red-600">
                     {startDateError}
@@ -1054,7 +1172,7 @@ export function ApplyLeaveForm() {
                 )}
               </div>
 
-              {/* Applied Days */}
+              {/* Applied Days + Optional End Date */}
               <div>
                 <label
                   htmlFor="applied_days"
@@ -1082,6 +1200,47 @@ export function ApplyLeaveForm() {
                       : 'border-slate-300 bg-white text-slate-900 focus:border-[#0F2744] focus:ring-[#0F2744]/15'
                   }`}
                 />
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {[1, 2, 3, 5, 7].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setAppliedDaysInput(String(d))}
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                        appliedDays === d
+                          ? 'border-[#0F2744] bg-[#0F2744] text-white'
+                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {d}d
+                    </button>
+                  ))}
+                </div>
+                {startDate && (
+                  <div className="mt-2">
+                    <label
+                      htmlFor="end_date_picker"
+                      className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400"
+                    >
+                      {language === 'hi' ? 'या अंतिम तिथि चुनें' : 'Or pick End Date'}
+                    </label>
+                    <input
+                      id="end_date_picker"
+                      type="date"
+                      min={startDate}
+                      value={endDate}
+                      onChange={(e) => {
+                        const chosenEnd = e.target.value;
+                        if (!chosenEnd) return;
+                        const diff = diffDaysInclusive(startDate, chosenEnd);
+                        if (diff >= 1) {
+                          setAppliedDaysInput(String(diff));
+                        }
+                      }}
+                      className="mt-0.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1210,6 +1369,18 @@ export function ApplyLeaveForm() {
                 {language === 'hi' ? 'अवकाश का कारण / Reason' : 'Reason / Remarks'}{' '}
                 <span className="text-red-500">*</span>
               </label>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {QUICK_REASON_CHIPS.map((chip) => (
+                  <button
+                    key={chip.labelEn}
+                    type="button"
+                    onClick={() => setReason(chip.text)}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    {language === 'hi' ? chip.labelHi : chip.labelEn}
+                  </button>
+                ))}
+              </div>
               <textarea
                 id="reason"
                 rows={3}
@@ -1306,7 +1477,7 @@ export function ApplyLeaveForm() {
                   onChange={async (e) => {
                     const rawFile = e.target.files?.[0] ?? null;
                     if (!rawFile) {
-                      setAttachmentFile(null);
+                      updateAttachmentSelection(null);
                       return;
                     }
                     const allowedMimeTypes = new Set([
@@ -1324,7 +1495,7 @@ export function ApplyLeaveForm() {
                           : 'Please upload a PDF, JPG, PNG, or WEBP file only.'
                       );
                       e.target.value = '';
-                      setAttachmentFile(null);
+                      updateAttachmentSelection(null);
                       return;
                     }
                     if (rawFile.type === 'application/pdf') {
@@ -1336,10 +1507,10 @@ export function ApplyLeaveForm() {
                             : 'Please select a PDF smaller than 3 MB.'
                         );
                         e.target.value = '';
-                        setAttachmentFile(null);
+                        updateAttachmentSelection(null);
                         return;
                       }
-                      setAttachmentFile(rawFile);
+                      updateAttachmentSelection(rawFile);
                       return;
                     }
                     if (rawFile.size > 5 * 1024 * 1024) {
@@ -1350,7 +1521,7 @@ export function ApplyLeaveForm() {
                           : 'Please select an image smaller than 5 MB (auto-compressed before upload).'
                       );
                       e.target.value = '';
-                      setAttachmentFile(null);
+                      updateAttachmentSelection(null);
                       return;
                     }
                     const prepared = await compressImageForUpload(rawFile);
@@ -1362,36 +1533,48 @@ export function ApplyLeaveForm() {
                           : 'Image exceeds 3 MB even after compression. Please select a smaller image.'
                       );
                       e.target.value = '';
-                      setAttachmentFile(null);
+                      updateAttachmentSelection(null);
                       return;
                     }
-                    setAttachmentFile(prepared);
+                    updateAttachmentSelection(prepared);
                   }}
                   className="block w-full max-w-md cursor-pointer rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-[#0F2744] file:px-3 file:py-1 file:text-xs file:font-semibold file:text-white hover:file:bg-[#16365C]"
                 />
                 {attachmentFile && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAttachmentFile(null);
-                      if (attachmentInputRef.current) {
-                        attachmentInputRef.current.value = '';
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    <span>
-                      {attachmentFile.name} (
-                      {attachmentFile.size >= 1024 * 1024
-                        ? `${(attachmentFile.size / (1024 * 1024)).toFixed(1)} MB`
-                        : `${Math.max(1, Math.round(attachmentFile.size / 1024))} KB`}
-                      )
-                    </span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {attachmentPreviewUrl && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={attachmentPreviewUrl}
+                        alt="Attachment preview"
+                        className="h-12 w-12 rounded-lg border border-slate-200 object-cover"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateAttachmentSelection(null);
+                        if (attachmentInputRef.current) {
+                          attachmentInputRef.current.value = '';
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span>
+                        {attachmentFile.name} (
+                        {attachmentFile.size >= 1024 * 1024
+                          ? `${(attachmentFile.size / (1024 * 1024)).toFixed(1)} MB`
+                          : `${Math.max(1, Math.round(attachmentFile.size / 1024))} KB`}
+                        )
+                      </span>
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
+
+            </fieldset>
 
             {/* First Routing Destination Strip + Submit */}
             <div className="flex flex-col gap-4 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
@@ -1421,26 +1604,55 @@ export function ApplyLeaveForm() {
                 )}
               </div>
 
-              <button
-                type="submit"
-                disabled={!canSubmit}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {isSubmitting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Send className="h-4 w-4" />
+              <div className="flex flex-col items-stretch sm:items-end gap-1.5">
+                {!canSubmit && !isSubmitting && (
+                  <p className="text-[11px] font-medium text-amber-700">
+                    {activeBlockingLeave
+                      ? language === 'hi'
+                        ? 'पहले से सक्रिय आवेदन पूर्ण होने के बाद ही नया आवेदन होगा'
+                        : 'Cannot submit while an active application exists'
+                      : overlappingLeave
+                        ? language === 'hi'
+                          ? 'तिथियां पिछले आवेदन से ओवरलैप हो रही हैं'
+                          : 'Dates overlap an existing leave'
+                        : blockingBlackout
+                          ? language === 'hi'
+                            ? 'प्रतिबंध अवधि में केवल MEDICAL अवकाश अनुमन्य है'
+                            : 'Only MEDICAL leave allowed in restricted dates'
+                          : daysValidationError ||
+                            startDateError ||
+                            (!reason.trim()
+                              ? language === 'hi'
+                                ? 'आवेदन भेजने हेतु कारण लिखें'
+                                : 'Enter a leave reason to submit'
+                              : !firstRoutingTarget
+                                ? language === 'hi'
+                                  ? 'यूनिट रूटिंग कॉन्फ़िगर नहीं है'
+                                  : 'Unit routing is not configured'
+                                : '')}
+                  </p>
                 )}
-                <span>
-                  {isSubmitting
-                    ? language === 'hi'
-                      ? 'जमा हो रहा है...'
-                      : 'Submitting...'
-                    : language === 'hi'
-                      ? 'अवकाश आवेदन जमा करें'
-                      : 'Submit Leave Application'}
-                </span>
-              </button>
+                <button
+                  type="submit"
+                  disabled={!canSubmit}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isSubmitting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="h-4 w-4" />
+                  )}
+                  <span>
+                    {isSubmitting
+                      ? language === 'hi'
+                        ? 'जमा हो रहा है...'
+                        : 'Submitting...'
+                      : language === 'hi'
+                        ? 'अवकाश आवेदन जमा करें'
+                        : 'Submit Leave Application'}
+                  </span>
+                </button>
+              </div>
             </div>
           </form>
 

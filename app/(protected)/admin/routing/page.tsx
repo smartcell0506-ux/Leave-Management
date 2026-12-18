@@ -1,7 +1,17 @@
 import { RoutingMatrixManager } from '@/components/admin/RoutingMatrixManager';
 import { enforceSuperAdminPage } from '@/lib/supabase/profile';
+import { pickSearchParam } from '@/lib/url-params';
 
-export default async function AdminRoutingPage() {
+interface AdminRoutingPageProps {
+  searchParams: Promise<{
+    search?: string | string[];
+  }>;
+}
+
+export default async function AdminRoutingPage({
+  searchParams,
+}: AdminRoutingPageProps) {
   await enforceSuperAdminPage();
-  return <RoutingMatrixManager />;
+  const resolved = await searchParams;
+  return <RoutingMatrixManager initialSearch={pickSearchParam(resolved.search)} />;
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
@@ -65,6 +66,7 @@ interface UsersManagerProps {
   canCreateAuthUsers: boolean;
   initialSearch?: string;
   initialUnit?: string;
+  initialFilter?: string;
   initialResetUserId?: string;
 }
 
@@ -249,6 +251,7 @@ export function UsersManager({
   canCreateAuthUsers,
   initialSearch = '',
   initialUnit = '',
+  initialFilter = '',
   initialResetUserId = '',
 }: UsersManagerProps) {
   const { language } = useLanguage();
@@ -263,6 +266,9 @@ export function UsersManager({
   const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [unitFilter, setUnitFilter] = useState(initialUnit || 'ALL');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL');
+  const [missingMobileOnly, setMissingMobileOnly] = useState(
+    initialFilter.toLowerCase() === 'missing_mobile'
+  );
   const [displayLimit, setDisplayLimit] = useState(100);
   const autoOpenedResetRef = useRef<string | null>(null);
 
@@ -391,9 +397,10 @@ export function UsersManager({
     queueMicrotask(() => {
       setSearchQuery(initialSearch);
       setUnitFilter(initialUnit || 'ALL');
+      setMissingMobileOnly(initialFilter.toLowerCase() === 'missing_mobile');
       setDisplayLimit(100);
     });
-  }, [initialSearch, initialUnit]);
+  }, [initialSearch, initialUnit, initialFilter]);
 
   // Auto-open Reset Password modal if deep-linked with ?resetUser=<id>
   useEffect(() => {
@@ -410,14 +417,18 @@ export function UsersManager({
   }, [isLoading, initialResetUserId, profiles]);
 
   const hasActiveFilters =
-    searchQuery.trim() !== '' || unitFilter !== 'ALL' || roleFilter !== 'ALL';
+    searchQuery.trim() !== '' ||
+    unitFilter !== 'ALL' ||
+    roleFilter !== 'ALL' ||
+    missingMobileOnly;
 
   function handleClearAllFilters() {
     setSearchQuery('');
     setUnitFilter('ALL');
     setRoleFilter('ALL');
+    setMissingMobileOnly(false);
     setDisplayLimit(100);
-    if (initialSearch || initialUnit || initialResetUserId) {
+    if (initialSearch || initialUnit || initialFilter || initialResetUserId) {
       router.replace('/admin/users', { scroll: false });
     }
   }
@@ -435,6 +446,9 @@ export function UsersManager({
     return profiles.filter((p) => {
       if (roleFilter !== 'ALL' && p.role !== roleFilter) return false;
       if (unitFilter !== 'ALL' && p.unit_id !== unitFilter) return false;
+      if (missingMobileOnly && (Boolean(p.mobile?.trim()) || Boolean(p.cug_number?.trim()))) {
+        return false;
+      }
       if (!q) return true;
       return (
         (p.pno_number ?? '').toLowerCase().includes(q) ||
@@ -444,7 +458,7 @@ export function UsersManager({
         (p.seat?.seat_code ?? '').toLowerCase().includes(q)
       );
     });
-  }, [profiles, searchQuery, unitFilter, roleFilter]);
+  }, [profiles, searchQuery, unitFilter, roleFilter, missingMobileOnly]);
 
   function openAddModal() {
     setEditingProfile(null);
@@ -1361,7 +1375,11 @@ export function UsersManager({
         {hasActiveFilters && !isLoading && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/60 px-3 py-2 text-xs text-indigo-950">
             <span>
-              {language === 'hi' ? (
+              {missingMobileOnly
+                ? language === 'hi'
+                  ? `मोबाइल/सीयूजी रिक्त फ़िल्टर: ${filteredProfiles.length} कार्मिक`
+                  : `Missing Mobile / CUG filter active: ${filteredProfiles.length} personnel`
+                : language === 'hi' ? (
                 <>
                   फ़िल्टर सक्रिय: <strong>{filteredProfiles.length}</strong> /{' '}
                   {profiles.length} कार्मिक दिख रहे हैं
@@ -1601,7 +1619,16 @@ export function UsersManager({
                         {p.rank ? `${p.rank.name_en} (${p.rank.code})` : '—'}
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-700">
-                        {p.unit ? p.unit.name_en : '—'}
+                        {p.unit ? (
+                          <Link
+                            href={`/admin/units?search=${encodeURIComponent(p.unit.name_en)}`}
+                            className="underline-offset-2 hover:text-[#0F2744] hover:underline"
+                          >
+                            {p.unit.name_en}
+                          </Link>
+                        ) : (
+                          '—'
+                        )}
                       </td>
                       <td className="px-4 py-3.5">
                         <div className="flex flex-col items-start gap-1">
@@ -1619,9 +1646,12 @@ export function UsersManager({
                             </span>
                           )}
                           {p.role === 'AUTHORITY' && p.seat && (
-                            <span className="font-mono text-[11px] text-slate-500">
+                            <Link
+                              href={`/admin/seats?search=${encodeURIComponent(p.seat.seat_code)}`}
+                              className="font-mono text-[11px] text-[#0F2744] underline-offset-2 hover:underline"
+                            >
                               {p.seat.seat_code}
-                            </span>
+                            </Link>
                           )}
                         </div>
                       </td>
@@ -2221,6 +2251,14 @@ export function UsersManager({
               ? 'Each seat will receive a designation-based AUTHORITY profile linked to its official CUG number (no personal names).'
               : 'All seats with CUG numbers already have linked user accounts (or run supabase/seed_cug_numbers.sql first).'}
           </p>
+          <div className="mt-2">
+            <Link
+              href="/admin/seats?filter=missing_phone"
+              className="text-[11px] font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+            >
+              Inspect seats missing CUG / mobile in Authority Seats →
+            </Link>
+          </div>
         </div>
 
         <form onSubmit={handleBulkProvisionCug} className="space-y-4">

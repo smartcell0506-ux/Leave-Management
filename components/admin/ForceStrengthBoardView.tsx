@@ -1,13 +1,17 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
+  Building2,
   ChevronRight,
   Download,
+  ExternalLink,
   Maximize2,
   Minimize2,
   Pause,
+  Phone,
   Play,
   RefreshCw,
   Search,
@@ -19,8 +23,13 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { fetchAllRange } from '@/lib/supabase/pagination';
+import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import {
+  PersonnelLeaveProfileDrawer,
+  type DrawerPersonnelProfile,
+} from '@/components/admin/PersonnelLeaveProfileDrawer';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
@@ -66,6 +75,8 @@ type ProfileSnippet = Pick<
   | 'is_active'
   | 'duty_post_code'
   | 'duty_post_note'
+  | 'mobile'
+  | 'cug_number'
 >;
 type SeatSnippet = Pick<
   Seat,
@@ -260,7 +271,7 @@ async function fetchTvBoardSnapshot(): Promise<TvBoardSnapshot> {
       supabase
         .from('profiles')
         .select(
-          'id, full_name, pno_number, rank_id, unit_id, role, is_active, duty_post_code, duty_post_note'
+          'id, full_name, pno_number, rank_id, unit_id, role, is_active, duty_post_code, duty_post_note, mobile, cug_number'
         )
         .eq('is_active', true)
         .order('id', { ascending: true })
@@ -345,18 +356,40 @@ async function fetchTvBoardSnapshot(): Promise<TvBoardSnapshot> {
   };
 }
 
-export function ForceStrengthBoardView() {
+export interface ForceStrengthBoardViewProps {
+  initialTab?: string;
+  initialCircle?: string;
+  initialSearch?: string;
+}
+
+function parseUnitScopeTab(val?: string): UnitScopeTab {
+  const upper = (val ?? '').trim().toUpperCase();
+  if (upper === 'THANA' || upper === 'OFFICES' || upper === 'ALL') {
+    return upper;
+  }
+  return 'ALL';
+}
+
+export function ForceStrengthBoardView({
+  initialTab,
+  initialCircle,
+  initialSearch,
+}: ForceStrengthBoardViewProps = {}) {
+  const { profile } = useAuth();
   const { language } = useLanguage();
   const toast = useToast();
+  const isSuperAdmin = profile?.role === 'SUPER_ADMIN';
 
   const [snapshot, setSnapshot] = useState<TvBoardSnapshot | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [unitTab, setUnitTab] = useState<UnitScopeTab>('ALL');
-  const [circleFilter, setCircleFilter] = useState<string>('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [unitTab, setUnitTab] = useState<UnitScopeTab>(() =>
+    parseUnitScopeTab(initialTab)
+  );
+  const [circleFilter, setCircleFilter] = useState<string>(initialCircle || 'ALL');
+  const [searchQuery, setSearchQuery] = useState(initialSearch ?? '');
   const [countMode, setCountMode] = useState<LeaveCountMode>('OUT');
   const [isTvFullscreen, setIsTvFullscreen] = useState(false);
   const [autoCycle, setAutoCycle] = useState(false);
@@ -365,6 +398,16 @@ export function ForceStrengthBoardView() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [changedUnitIds, setChangedUnitIds] = useState<Record<string, boolean>>({});
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
+  const [profileDrawerTarget, setProfileDrawerTarget] =
+    useState<DrawerPersonnelProfile | null>(null);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      if (initialTab !== undefined) setUnitTab(parseUnitScopeTab(initialTab));
+      if (initialCircle !== undefined) setCircleFilter(initialCircle || 'ALL');
+      if (initialSearch !== undefined) setSearchQuery(initialSearch);
+    });
+  }, [initialTab, initialCircle, initialSearch]);
 
   const inFlightRef = useRef(false);
   const pendingRef = useRef(false);
@@ -2615,9 +2658,29 @@ export function ForceStrengthBoardView() {
                       >
                         <div>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-bold text-slate-900">
-                              {person?.full_name ?? '—'}
-                            </span>
+                            {person ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setProfileDrawerTarget({
+                                    id: person.id,
+                                    full_name: person.full_name,
+                                    pno_number: person.pno_number,
+                                    mobile: person.mobile,
+                                    cug_number: person.cug_number,
+                                    rank: person.rank_id
+                                      ? snapshot?.ranksById[person.rank_id] ?? null
+                                      : null,
+                                    unit: selectedUnitDetails.row.unit,
+                                  })
+                                }
+                                className="text-left font-bold text-[#0F2744] underline-offset-2 hover:underline"
+                              >
+                                {person.full_name}
+                              </button>
+                            ) : (
+                              <span className="font-bold text-slate-900">—</span>
+                            )}
                             <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
                               {rankCode}
                             </span>
@@ -2625,6 +2688,15 @@ export function ForceStrengthBoardView() {
                               <span className="font-mono text-[11px] text-slate-500">
                                 PNO {person.pno_number}
                               </span>
+                            )}
+                            {(person?.mobile || person?.cug_number) && (
+                              <a
+                                href={`tel:${(person.mobile || person.cug_number || '').replace(/[^\d+]/g, '')}`}
+                                className="inline-flex items-center gap-0.5 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                              >
+                                <Phone className="h-2.5 w-2.5" />
+                                <span>{person.mobile || person.cug_number}</span>
+                              </a>
                             )}
                             {onLeaveAlso && (
                               <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
@@ -2684,9 +2756,29 @@ export function ForceStrengthBoardView() {
                       >
                         <div>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-bold text-slate-900">
-                              {person?.full_name ?? '—'}
-                            </span>
+                            {person ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setProfileDrawerTarget({
+                                    id: person.id,
+                                    full_name: person.full_name,
+                                    pno_number: person.pno_number,
+                                    mobile: person.mobile,
+                                    cug_number: person.cug_number,
+                                    rank: person.rank_id
+                                      ? snapshot?.ranksById[person.rank_id] ?? null
+                                      : null,
+                                    unit: selectedUnitDetails.row.unit,
+                                  })
+                                }
+                                className="text-left font-bold text-[#0F2744] underline-offset-2 hover:underline"
+                              >
+                                {person.full_name}
+                              </button>
+                            ) : (
+                              <span className="font-bold text-slate-900">—</span>
+                            )}
                             <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
                               {rankCode}
                             </span>
@@ -2699,6 +2791,15 @@ export function ForceStrengthBoardView() {
                               <span className="font-mono text-[11px] text-slate-500">
                                 PNO {person.pno_number}
                               </span>
+                            )}
+                            {(person?.mobile || person?.cug_number) && (
+                              <a
+                                href={`tel:${(person.mobile || person.cug_number || '').replace(/[^\d+]/g, '')}`}
+                                className="inline-flex items-center gap-0.5 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                              >
+                                <Phone className="h-2.5 w-2.5" />
+                                <span>{person.mobile || person.cug_number}</span>
+                              </a>
                             )}
                           </div>
                           <p className="mt-0.5 text-[11px] text-slate-500">
@@ -2762,9 +2863,25 @@ export function ForceStrengthBoardView() {
                       >
                         <div>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-bold text-slate-900">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setProfileDrawerTarget({
+                                  id: person.id,
+                                  full_name: person.full_name,
+                                  pno_number: person.pno_number,
+                                  mobile: person.mobile,
+                                  cug_number: person.cug_number,
+                                  rank: person.rank_id
+                                    ? snapshot?.ranksById[person.rank_id] ?? null
+                                    : null,
+                                  unit: selectedUnitDetails.row.unit,
+                                })
+                              }
+                              className="text-left font-bold text-[#0F2744] underline-offset-2 hover:underline"
+                            >
                               {person.full_name}
-                            </span>
+                            </button>
                             <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
                               {rankCode}
                             </span>
@@ -2772,6 +2889,15 @@ export function ForceStrengthBoardView() {
                               <span className="font-mono text-[11px] text-slate-500">
                                 PNO {person.pno_number}
                               </span>
+                            )}
+                            {(person.mobile || person.cug_number) && (
+                              <a
+                                href={`tel:${(person.mobile || person.cug_number || '').replace(/[^\d+]/g, '')}`}
+                                className="inline-flex items-center gap-0.5 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                              >
+                                <Phone className="h-2.5 w-2.5" />
+                                <span>{person.mobile || person.cug_number}</span>
+                              </a>
                             )}
                           </div>
                           {person.duty_post_note && (
@@ -2793,9 +2919,45 @@ export function ForceStrengthBoardView() {
                 </div>
               )}
             </section>
+
+            {isSuperAdmin && (
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-3 text-xs">
+                <Link
+                  href={`/admin/users?unit=${selectedUnitDetails.row.unit.id}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  <span>Manage Unit Personnel</span>
+                  <ExternalLink className="h-3 w-3 opacity-60" />
+                </Link>
+                <Link
+                  href={`/admin/master-leaves?unit=${selectedUnitDetails.row.unit.id}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 font-semibold text-indigo-800 hover:bg-indigo-100"
+                >
+                  <span>Unit Leave Tracker</span>
+                  <ExternalLink className="h-3 w-3 opacity-60" />
+                </Link>
+                <Link
+                  href={`/admin/units?search=${encodeURIComponent(selectedUnitDetails.row.unit.name_en)}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <Building2 className="h-3.5 w-3.5" />
+                  <span>Unit Setup</span>
+                  <ExternalLink className="h-3 w-3 opacity-60" />
+                </Link>
+              </div>
+            )}
           </div>
         )}
       </Modal>
+
+      {profileDrawerTarget && (
+        <PersonnelLeaveProfileDrawer
+          profile={profileDrawerTarget}
+          showAdminUserMgmtLink={isSuperAdmin}
+          onClose={() => setProfileDrawerTarget(null)}
+        />
+      )}
     </div>
   );
 }

@@ -17,6 +17,7 @@ import {
   Search,
   ShieldAlert,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
@@ -24,6 +25,10 @@ import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import {
+  PersonnelLeaveProfileDrawer,
+  type DrawerPersonnelProfile,
+} from '@/components/admin/PersonnelLeaveProfileDrawer';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
@@ -44,7 +49,7 @@ type ActiveTab = 'TRANSFERS' | 'DISCREPANCIES' | 'PASSWORD_RESETS';
 
 type PersonSnippet = Pick<
   Profile,
-  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'seat_id'
+  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'seat_id' | 'mobile' | 'cug_number'
 >;
 type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
 type UnitSnippet = Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'>;
@@ -183,7 +188,7 @@ async function fetchTransferAndDiscrepancyData(): Promise<{
     for (let i = 0; i < profileIds.length; i += 150) {
       const { data: profilesData, error: profilesError } = await supabase
         .from('profiles')
-        .select('id, pno_number, full_name, rank_id, seat_id')
+        .select('id, pno_number, full_name, rank_id, seat_id, mobile, cug_number')
         .in('id', profileIds.slice(i, i + 150));
 
       if (profilesError) throw profilesError;
@@ -203,7 +208,22 @@ async function fetchTransferAndDiscrepancyData(): Promise<{
   };
 }
 
-export function TransferForceRequestsView() {
+export interface TransferForceRequestsViewProps {
+  initialTab?: string;
+  initialSearch?: string;
+}
+
+function parseRequestsTab(val?: string): ActiveTab {
+  const upper = (val ?? '').trim().toUpperCase();
+  if (upper === 'DISCREPANCIES') return 'DISCREPANCIES';
+  if (upper === 'PASSWORD_RESETS') return 'PASSWORD_RESETS';
+  return 'TRANSFERS';
+}
+
+export function TransferForceRequestsView({
+  initialTab,
+  initialSearch,
+}: TransferForceRequestsViewProps = {}) {
   const { profile } = useAuth();
   const { language } = useLanguage();
   const toast = useToast();
@@ -216,8 +236,19 @@ export function TransferForceRequestsView() {
   const [unitsById, setUnitsById] = useState<Record<string, UnitSnippet>>({});
 
   const [isLoading, setIsLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('TRANSFERS');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
+    parseRequestsTab(initialTab)
+  );
+  const [searchQuery, setSearchQuery] = useState(initialSearch ?? '');
+  const [profileDrawerTarget, setProfileDrawerTarget] =
+    useState<DrawerPersonnelProfile | null>(null);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      if (initialTab !== undefined) setActiveTab(parseRequestsTab(initialTab));
+      if (initialSearch !== undefined) setSearchQuery(initialSearch);
+    });
+  }, [initialTab, initialSearch]);
   const [transferStatusFilter, setTransferStatusFilter] = useState<
     'ALL' | TransferRequestStatus
   >('PENDING');
@@ -898,8 +929,18 @@ export function TransferForceRequestsView() {
                     ? 'पीएनओ, नाम, यूनिट या आदेश खोजें...'
                     : 'Search PNO, Name, Unit, Order...'
                 }
-                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
 
             {activeTab === 'TRANSFERS' ? (
@@ -1004,9 +1045,27 @@ export function TransferForceRequestsView() {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-900">
-                          {person?.full_name ?? '—'}
-                        </p>
+                        {person ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProfileDrawerTarget({
+                                id: person.id,
+                                full_name: person.full_name,
+                                pno_number: person.pno_number,
+                                mobile: person.mobile,
+                                cug_number: person.cug_number,
+                                rank,
+                                unit: fromUnit ?? null,
+                              })
+                            }
+                            className="text-left text-sm font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                          >
+                            {person.full_name}
+                          </button>
+                        ) : (
+                          <p className="text-sm font-semibold text-slate-900">—</p>
+                        )}
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
                             {person?.pno_number ?? '—'}
@@ -1183,9 +1242,27 @@ export function TransferForceRequestsView() {
                     return (
                       <tr key={req.id} className="align-top hover:bg-slate-50/70">
                         <td className="px-4 py-3.5">
-                          <p className="text-sm font-semibold text-slate-900">
-                            {person?.full_name ?? '—'}
-                          </p>
+                          {person ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setProfileDrawerTarget({
+                                  id: person.id,
+                                  full_name: person.full_name,
+                                  pno_number: person.pno_number,
+                                  mobile: person.mobile,
+                                  cug_number: person.cug_number,
+                                  rank,
+                                  unit: fromUnit ?? null,
+                                })
+                              }
+                              className="text-left text-sm font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                            >
+                              {person.full_name}
+                            </button>
+                          ) : (
+                            <p className="text-sm font-semibold text-slate-900">—</p>
+                          )}
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
                               {person?.pno_number ?? '—'}
@@ -1607,13 +1684,16 @@ export function TransferForceRequestsView() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900">
-                        {unit
-                          ? language === 'hi'
-                            ? unit.name_hi
-                            : unit.name_en
-                          : '—'}
-                      </p>
+                      {unit ? (
+                        <Link
+                          href={`/admin/force-strength?search=${encodeURIComponent(unit.name_en)}`}
+                          className="text-sm font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                        >
+                          {language === 'hi' ? unit.name_hi : unit.name_en}
+                        </Link>
+                      ) : (
+                        <p className="text-sm font-semibold text-slate-900">—</p>
+                      )}
                       <p className="mt-0.5 text-[11px] text-slate-600">
                         {reporter?.full_name ?? '—'}{' '}
                         {reporter?.pno_number ? `(${reporter.pno_number})` : ''}
@@ -1725,13 +1805,16 @@ export function TransferForceRequestsView() {
                   return (
                     <tr key={rep.id} className="align-top hover:bg-slate-50/70">
                       <td className="px-4 py-3.5">
-                        <p className="text-sm font-semibold text-slate-900">
-                          {unit
-                            ? language === 'hi'
-                              ? unit.name_hi
-                              : unit.name_en
-                            : '—'}
-                        </p>
+                        {unit ? (
+                          <Link
+                            href={`/admin/force-strength?search=${encodeURIComponent(unit.name_en)}`}
+                            className="text-sm font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                          >
+                            {language === 'hi' ? unit.name_hi : unit.name_en}
+                          </Link>
+                        ) : (
+                          <p className="text-sm font-semibold text-slate-900">—</p>
+                        )}
                         <p className="mt-0.5 text-[11px] text-slate-600">
                           {reporter?.full_name ?? '—'}{' '}
                           {reporter?.pno_number ? `(${reporter.pno_number})` : ''}
@@ -1970,6 +2053,14 @@ export function TransferForceRequestsView() {
           </div>
         </form>
       </Modal>
+
+      {profileDrawerTarget && (
+        <PersonnelLeaveProfileDrawer
+          profile={profileDrawerTarget}
+          showAdminUserMgmtLink
+          onClose={() => setProfileDrawerTarget(null)}
+        />
+      )}
     </div>
   );
 }

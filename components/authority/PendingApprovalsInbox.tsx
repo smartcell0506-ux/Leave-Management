@@ -16,6 +16,7 @@ import {
   Loader2,
   MapPin,
   Phone,
+  Printer,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -23,6 +24,7 @@ import {
   Square,
   ThumbsUp,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
@@ -30,6 +32,7 @@ import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import { AttachmentViewButton } from '@/components/ui/AttachmentViewButton';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
@@ -131,6 +134,38 @@ const ACTION_BADGE_STYLES: Record<ApprovalAction, string> = {
   RECALL: 'border-rose-200 bg-rose-50 text-rose-700',
 };
 
+const QUICK_REMARK_CHIPS: ReadonlyArray<{
+  en: string;
+  hi: string;
+  forActions?: Array<'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMENDED' | 'REJECT'>;
+}> = [
+  {
+    en: 'Recommended as per rules',
+    hi: 'नियमानुसार संस्तुत',
+    forActions: ['APPROVE', 'RECOMMEND'],
+  },
+  {
+    en: 'Approved; maintain unit relief order',
+    hi: 'स्वीकृत; कार्यभार सौंपकर रवाना हों',
+    forActions: ['APPROVE'],
+  },
+  {
+    en: 'Staff shortage / law & order duty',
+    hi: 'थाने पर बल कमी / कानून-व्यवस्था ड्यूटी',
+    forActions: ['NOT_RECOMMENDED', 'REJECT'],
+  },
+  {
+    en: 'Apply with fewer days',
+    hi: 'कम दिनों हेतु पुनः आवेदन करें',
+    forActions: ['NOT_RECOMMENDED', 'REJECT'],
+  },
+  {
+    en: 'High unit leave percentage',
+    hi: 'इकाई में अत्यधिक कार्मिक पहले से अवकाश पर',
+    forActions: ['NOT_RECOMMENDED', 'REJECT'],
+  },
+];
+
 async function fetchApplicantPastLeaves(
   applicantId: string,
   excludeAppId: string,
@@ -139,6 +174,8 @@ async function fetchApplicantPastLeaves(
   items: ApplicantPastLeaveRow[];
   totalClYear: number;
   totalElYear: number;
+  totalCclYear: number;
+  totalMedicalYear: number;
   lastLeave: ApplicantPastLeaveRow | null;
 }> {
   const supabase = createClient();
@@ -178,6 +215,8 @@ async function fetchApplicantPastLeaves(
 
   let totalClYear = 0;
   let totalElYear = 0;
+  let totalCclYear = 0;
+  let totalMedicalYear = 0;
 
   const items: ApplicantPastLeaveRow[] = pastApps.map((app) => {
     if (
@@ -186,6 +225,8 @@ async function fetchApplicantPastLeaves(
     ) {
       if (app.leave_type === 'CL') totalClYear += app.current_recommended_days;
       if (app.leave_type === 'EL') totalElYear += app.current_recommended_days;
+      if (app.leave_type === 'CCL') totalCclYear += app.current_recommended_days;
+      if (app.leave_type === 'MEDICAL') totalMedicalYear += app.current_recommended_days;
     }
 
     const log = approveLogMap[app.id];
@@ -213,9 +254,11 @@ async function fetchApplicantPastLeaves(
     items.find((row) => sanctionedStatuses.has(row.application.status)) ?? null;
 
   return {
-    items: items.slice(0, 10),
+    items,
     totalClYear,
     totalElYear,
+    totalCclYear,
+    totalMedicalYear,
     lastLeave,
   };
 }
@@ -508,7 +551,13 @@ async function fetchPendingInboxData(
   };
 }
 
-export function PendingApprovalsInbox() {
+interface PendingApprovalsInboxProps {
+  initialSla?: string;
+}
+
+export function PendingApprovalsInbox({
+  initialSla = '',
+}: PendingApprovalsInboxProps = {}) {
   const { profile } = useAuth();
   const { language } = useLanguage();
   const toast = useToast();
@@ -524,7 +573,10 @@ export function PendingApprovalsInbox() {
   const [searchQuery, setSearchQuery] = useState('');
   const [chargeFilter, setChargeFilter] = useState<string>('ALL');
   const [unitFilter, setUnitFilter] = useState('ALL');
-  const [slaFilter, setSlaFilter] = useState<'ALL' | 'OVER_12H' | 'OVER_24H'>('ALL');
+  const [leaveTypeFilter, setLeaveTypeFilter] = useState<'ALL' | LeaveApplication['leave_type']>('ALL');
+  const [slaFilter, setSlaFilter] = useState<'ALL' | 'OVER_12H' | 'OVER_24H'>(
+    initialSla === 'OVER_12H' || initialSla === 'OVER_24H' ? initialSla : 'ALL'
+  );
   const [selectedAppIds, setSelectedAppIds] = useState<string[]>([]);
   const [bulkRemark, setBulkRemark] = useState('');
   const [isBulkProcessing, setIsBulkProcessing] = useState(false);
@@ -538,6 +590,13 @@ export function PendingApprovalsInbox() {
   const [actingAction, setActingAction] = useState<
     'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMEND' | 'NOT_RECOMMENDED' | 'REJECT' | null
   >(null);
+  const [autoAdvanceNext, setAutoAdvanceNext] = useState(true);
+  const [showAllPastHistory, setShowAllPastHistory] = useState(false);
+  const [lastApprovedPass, setLastApprovedPass] = useState<{
+    id: string;
+    applicantName: string;
+  } | null>(null);
+  const [passAppId, setPassAppId] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState(false);
 
@@ -555,6 +614,8 @@ export function PendingApprovalsInbox() {
     items: ApplicantPastLeaveRow[];
     totalClYear: number;
     totalElYear: number;
+    totalCclYear: number;
+    totalMedicalYear: number;
     lastLeave: ApplicantPastLeaveRow | null;
     error: string | null;
   } | null>(null);
@@ -579,6 +640,8 @@ export function PendingApprovalsInbox() {
             items: [],
             totalClYear: 0,
             totalElYear: 0,
+            totalCclYear: 0,
+            totalMedicalYear: 0,
             lastLeave: null,
             error: err instanceof Error ? err.message : 'Unable to load history.',
           });
@@ -680,6 +743,7 @@ export function PendingApprovalsInbox() {
     setDaysInput(String(app.current_recommended_days));
     setRemarks('');
     setRemarksError(null);
+    setShowAllPastHistory(false);
   }
 
   const parsedDays = useMemo(() => {
@@ -794,6 +858,7 @@ export function PendingApprovalsInbox() {
         return false;
       }
       if (unitFilter !== 'ALL' && app.unit_id !== unitFilter) return false;
+      if (leaveTypeFilter !== 'ALL' && app.leave_type !== leaveTypeFilter) return false;
       if (slaFilter !== 'ALL') {
         const evaluated = evaluatePendingSla({
           currentStage: app.current_stage,
@@ -817,12 +882,17 @@ export function PendingApprovalsInbox() {
         return (
           (applicant?.full_name ?? '').toLowerCase().includes(q) ||
           (applicant?.pno_number ?? '').toLowerCase().includes(q) ||
-          (unit?.name_en ?? '').toLowerCase().includes(q)
+          (applicant?.mobile ?? '').toLowerCase().includes(q) ||
+          (app.contact_mobile ?? '').toLowerCase().includes(q) ||
+          (unit?.name_en ?? '').toLowerCase().includes(q) ||
+          (unit?.name_hi ?? '').toLowerCase().includes(q) ||
+          app.reason.toLowerCase().includes(q) ||
+          app.leave_type.toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [data, searchQuery, activeChargeFilter, unitFilter, slaFilter, nowMs, language]);
+  }, [data, searchQuery, activeChargeFilter, unitFilter, leaveTypeFilter, slaFilter, nowMs, language]);
 
   const inboxUnitOptions = useMemo(() => {
     if (!data) return [];
@@ -929,13 +999,23 @@ export function PendingApprovalsInbox() {
                 ? 'असंस्तुति कर अग्रेषित'
                 : 'Not Recommended & Forwarded';
 
-      toast.success(
-        actionLabel,
-        `${data?.applicantsById[reviewApp.applicant_id]?.full_name ?? 'Application'} (${parsedDays}d)`
-      );
+      const actedApplicantName =
+        data?.applicantsById[reviewApp.applicant_id]?.full_name ?? 'Application';
+      toast.success(actionLabel, `${actedApplicantName} (${parsedDays}d)`);
 
       const actedId = reviewApp.id;
-      setReviewApp(null);
+      if (action === 'APPROVE') {
+        setLastApprovedPass({ id: actedId, applicantName: actedApplicantName });
+      }
+      const nextApp = autoAdvanceNext
+        ? filteredInboxApps.find((a) => a.id !== actedId) ?? null
+        : null;
+
+      if (nextApp) {
+        openReviewModal(nextApp);
+      } else {
+        setReviewApp(null);
+      }
       setData((prev) =>
         prev
           ? {
@@ -1097,10 +1177,15 @@ export function PendingApprovalsInbox() {
                 ? 'असंस्तुति कर अग्रेषित'
                 : 'Not Recommended & Forwarded';
 
+      const quickApplicantName =
+        data?.applicantsById[app.applicant_id]?.full_name ?? 'Application';
       toast.success(
         actionLabel,
-        `${data?.applicantsById[app.applicant_id]?.full_name ?? 'Application'} (${app.current_recommended_days}d)`
+        `${quickApplicantName} (${app.current_recommended_days}d)`
       );
+      if (action === 'APPROVE') {
+        setLastApprovedPass({ id: app.id, applicantName: quickApplicantName });
+      }
 
       setQuickConfirm(null);
       setQuickRemarks('');
@@ -1274,10 +1359,41 @@ export function PendingApprovalsInbox() {
   const activeFilterCount =
     (searchQuery.trim() ? 1 : 0) +
     (unitFilter !== 'ALL' ? 1 : 0) +
+    (leaveTypeFilter !== 'ALL' ? 1 : 0) +
     (slaFilter !== 'ALL' ? 1 : 0);
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 pb-8 md:pb-0 sm:space-y-6">
+      {lastApprovedPass && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs text-emerald-950 shadow-2xs">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+            <span>
+              {language === 'hi'
+                ? `${lastApprovedPass.applicantName} का अवकाश स्वीकृत हो गया है।`
+                : `Leave approved for ${lastApprovedPass.applicantName}.`}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPassAppId(lastApprovedPass.id)}
+              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span>{language === 'hi' ? 'अवकाश पास देखें' : 'View / Print Pass'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLastApprovedPass(null)}
+              aria-label="Dismiss"
+              className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
@@ -1404,6 +1520,7 @@ export function PendingApprovalsInbox() {
                 onClick={() => {
                   setSearchQuery('');
                   setUnitFilter('ALL');
+                  setLeaveTypeFilter('ALL');
                   setSlaFilter('ALL');
                 }}
                 className="text-xs font-semibold text-[#0F2744] underline underline-offset-2"
@@ -1416,7 +1533,7 @@ export function PendingApprovalsInbox() {
           <div
             className={`${
               isMobileFiltersOpen ? 'grid' : 'hidden'
-            } gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs md:grid md:grid-cols-3`}
+            } gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs md:grid md:grid-cols-4`}
           >
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -1426,8 +1543,8 @@ export function PendingApprovalsInbox() {
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={
                     language === 'hi'
-                      ? 'नाम या पीएनओ खोजें...'
-                      : 'Search applicant name or PNO...'
+                      ? 'नाम, पीएनओ, कारण या मोबाइल खोजें...'
+                      : 'Search name, PNO, mobile, reason...'
                   }
                   className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
                 />
@@ -1447,6 +1564,25 @@ export function PendingApprovalsInbox() {
                     {language === 'hi' ? u.name_hi : u.name_en}
                   </option>
                 ))}
+              </select>
+
+              <select
+                aria-label="Filter by Leave Type"
+                value={leaveTypeFilter}
+                onChange={(e) =>
+                  setLeaveTypeFilter(
+                    e.target.value as 'ALL' | LeaveApplication['leave_type']
+                  )
+                }
+                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+              >
+                <option value="ALL">
+                  {language === 'hi' ? 'सभी अवकाश प्रकार' : 'All Leave Types'}
+                </option>
+                <option value="CL">CL</option>
+                <option value="EL">EL</option>
+                <option value="CCL">CCL</option>
+                <option value="MEDICAL">Medical</option>
               </select>
 
               <select
@@ -1751,6 +1887,18 @@ export function PendingApprovalsInbox() {
                       <span>
                         {unit ? (language === 'hi' ? unit.name_hi : unit.name_en) : '—'}
                       </span>
+                      {(app.contact_mobile || applicant?.mobile) && (
+                        <>
+                          <span>·</span>
+                          <a
+                            href={`tel:${app.contact_mobile || applicant?.mobile}`}
+                            className="inline-flex items-center gap-1 font-mono font-semibold text-[#0F2744] hover:underline"
+                          >
+                            <Phone className="h-3 w-3 text-emerald-600" />
+                            <span>{app.contact_mobile || applicant?.mobile}</span>
+                          </a>
+                        </>
+                      )}
                       {app.routing_unit_id && app.routing_unit_id !== app.unit_id && (
                         <>
                           <span>·</span>
@@ -1764,7 +1912,7 @@ export function PendingApprovalsInbox() {
                           </span>
                         </>
                       )}
-                      {overlap && overlap.totalStaff > 0 && (overlap.overlapCount > 0 || overlap.projectedPct >= 15) && (
+                      {overlap && overlap.totalStaff > 0 && (
                         <>
                           <span>·</span>
                           <span
@@ -1773,7 +1921,9 @@ export function PendingApprovalsInbox() {
                                 ? 'border-red-300 bg-red-50 text-red-800'
                                 : overlap.projectedPct >= 15 || overlap.pct >= 15
                                   ? 'border-amber-300 bg-amber-50 text-amber-900'
-                                  : 'border-sky-200 bg-sky-50 text-sky-800'
+                                  : overlap.overlapCount > 0
+                                    ? 'border-sky-200 bg-sky-50 text-sky-800'
+                                    : 'border-emerald-200 bg-emerald-50 text-emerald-800'
                             }`}
                           >
                             <Users className="h-3 w-3" />
@@ -1827,8 +1977,8 @@ export function PendingApprovalsInbox() {
                     {app.reason}
                   </p>
 
-                  {/* Prior Not Recommended Alert inside Card (if forwarded with NOT_RECOMMENDED) */}
-                  {lastWasNotRec && lastLog && (
+                  {/* Prior Officer Remark inside Card */}
+                  {lastWasNotRec && lastLog ? (
                     <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
                       <span className="line-clamp-2">
@@ -1840,7 +1990,14 @@ export function PendingApprovalsInbox() {
                         {lastLog.remarks || lastLog.actor_name}
                       </span>
                     </div>
-                  )}
+                  ) : lastLog?.remarks ? (
+                    <div className="flex items-start gap-2 rounded-lg border border-sky-200/80 bg-sky-50/70 px-3 py-1.5 text-xs text-sky-900">
+                      <ThumbsUp className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-700" />
+                      <span className="line-clamp-1">
+                        <strong>{lastLog.actor_name}:</strong> {lastLog.remarks}
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
 
                 {/* Section 3: Well-Arranged Action Footer */}
@@ -1946,15 +2103,54 @@ export function PendingApprovalsInbox() {
           <div className="space-y-4">
             {(() => {
               const perms = getCardPermissions(quickConfirm.app);
+              const qApplicant = data?.applicantsById[quickConfirm.app.applicant_id];
+              const qPhone = quickConfirm.app.contact_mobile || qApplicant?.mobile;
+              const qOverlap = getOverlapInfo(quickConfirm.app);
+              const qLogs = data?.logsByApp[quickConfirm.app.id] ?? [];
+              const qLastLog = qLogs.length > 0 ? qLogs[qLogs.length - 1] : null;
               const isForwarding =
                 quickConfirm.action === 'RECOMMEND' ||
                 quickConfirm.action === 'NOT_RECOMMENDED';
               const requiresRemarks =
                 quickConfirm.action === 'NOT_RECOMMENDED' ||
                 quickConfirm.action === 'REJECT';
+              const matchingChips = QUICK_REMARK_CHIPS.filter(
+                (c) => !c.forActions || c.forActions.includes(quickConfirm.action)
+              );
 
               return (
                 <>
+                  <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+                    <p className="font-medium text-slate-800">{quickConfirm.app.reason}</p>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+                      {qPhone && (
+                        <a
+                          href={`tel:${qPhone}`}
+                          className="inline-flex items-center gap-1 font-mono font-semibold text-[#0F2744] hover:underline"
+                        >
+                          <Phone className="h-3 w-3 text-emerald-600" />
+                          <span>{qPhone}</span>
+                        </a>
+                      )}
+                      {qOverlap && qOverlap.totalStaff > 0 && (
+                        <span
+                          className={
+                            qOverlap.projectedPct >= 15 ? 'font-semibold text-amber-800' : ''
+                          }
+                        >
+                          {language === 'hi'
+                            ? `इकाई बल: ${qOverlap.overlapCount}/${qOverlap.totalStaff} (${qOverlap.pct}%) अवकाश पर`
+                            : `Unit leave: ${qOverlap.overlapCount}/${qOverlap.totalStaff} (${qOverlap.pct}%)`}
+                        </span>
+                      )}
+                    </div>
+                    {qLastLog?.remarks && (
+                      <p className="border-t border-slate-200/70 pt-1 text-[11px] text-amber-900">
+                        <strong>{qLastLog.actor_name}:</strong> {qLastLog.remarks}
+                      </p>
+                    )}
+                  </div>
+
                   {isForwarding && perms.nextTargetSeat && (
                     <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs text-sky-900">
                       <ArrowRight className="h-3.5 w-3.5 shrink-0 text-sky-700" />
@@ -1984,6 +2180,24 @@ export function PendingApprovalsInbox() {
                           ? 'टिप्पणी / निर्देश (वैकल्पिक)'
                           : 'Remarks / Instructions (Optional)'}
                     </label>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {matchingChips.map((chip) => {
+                        const text = language === 'hi' ? chip.hi : chip.en;
+                        return (
+                          <button
+                            key={chip.en}
+                            type="button"
+                            onClick={() => {
+                              setQuickRemarks(text);
+                              if (quickRemarksError) setQuickRemarksError(null);
+                            }}
+                            className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-[#0F2744]/40 hover:bg-slate-100"
+                          >
+                            + {text}
+                          </button>
+                        );
+                      })}
+                    </div>
                     <textarea
                       id="quick_action_remarks"
                       rows={3}
@@ -2168,7 +2382,7 @@ export function PendingApprovalsInbox() {
                 )}
               </div>
               <p className="leading-relaxed text-slate-800">{reviewApp.reason}</p>
-              {(reviewApp.leave_address || reviewApp.contact_mobile) && (
+              {(reviewApp.leave_address || reviewApp.contact_mobile || reviewApplicant?.mobile) && (
                 <div className="flex flex-wrap gap-4 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
                   {reviewApp.leave_address && (
                     <span className="inline-flex items-center gap-1">
@@ -2176,11 +2390,14 @@ export function PendingApprovalsInbox() {
                       {reviewApp.leave_address}
                     </span>
                   )}
-                  {reviewApp.contact_mobile && (
-                    <span className="inline-flex items-center gap-1 font-mono">
-                      <Phone className="h-3.5 w-3.5 text-slate-400" />
-                      {reviewApp.contact_mobile}
-                    </span>
+                  {(reviewApp.contact_mobile || reviewApplicant?.mobile) && (
+                    <a
+                      href={`tel:${reviewApp.contact_mobile || reviewApplicant?.mobile}`}
+                      className="inline-flex items-center gap-1 font-mono font-semibold text-[#0F2744] hover:underline"
+                    >
+                      <Phone className="h-3.5 w-3.5 text-emerald-600" />
+                      {reviewApp.contact_mobile || reviewApplicant?.mobile}
+                    </a>
                   )}
                 </div>
               )}
@@ -2253,6 +2470,40 @@ export function PendingApprovalsInbox() {
                       : 'border-slate-300 bg-white text-slate-900 focus:border-[#0F2744]'
                   }`}
                 />
+                {reviewApp.applied_days > 1 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setDaysInput(String(reviewApp.applied_days))}
+                      className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      {language === 'hi' ? `आवेदित (${reviewApp.applied_days}d)` : `Applied (${reviewApp.applied_days}d)`}
+                    </button>
+                    {!authorityLimitInfo.isSsp &&
+                      authorityLimitInfo.hasRule &&
+                      authorityLimitInfo.maxApprovalDays > 0 &&
+                      authorityLimitInfo.maxApprovalDays < reviewApp.applied_days && (
+                        <button
+                          type="button"
+                          onClick={() => setDaysInput(String(authorityLimitInfo.maxApprovalDays))}
+                          className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                        >
+                          {language === 'hi'
+                            ? `मेरी सीमा (${authorityLimitInfo.maxApprovalDays}d)`
+                            : `My Limit (${authorityLimitInfo.maxApprovalDays}d)`}
+                        </button>
+                      )}
+                    {parsedDays > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setDaysInput(String(parsedDays - 1))}
+                        className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        -1d
+                      </button>
+                    )}
+                  </div>
+                )}
                 <p className="mt-1 text-[11px] text-slate-500">
                   {language === 'hi'
                     ? `न्यूनतम 1, अधिकतम ${reviewApp.applied_days} दिन (आवेदित सीमा)`
@@ -2318,64 +2569,94 @@ export function PendingApprovalsInbox() {
                 <p className="text-xs text-rose-600">{activePastHistory.error}</p>
               ) : (
                 <>
-                  {/* Quick Summary Pills (Current Year) */}
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-800">
-                      CL ({getTodayIstYmd().slice(0, 4)}):{' '}
-                      {activePastHistory?.totalClYear ?? 0}{' '}
-                      {language === 'hi' ? 'दिन' : 'days'}
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 font-semibold text-emerald-800">
-                      EL ({getTodayIstYmd().slice(0, 4)}):{' '}
-                      {activePastHistory?.totalElYear ?? 0}{' '}
-                      {language === 'hi' ? 'दिन' : 'days'}
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 font-medium text-slate-700">
-                      {activePastHistory?.lastLeave
-                        ? `${language === 'hi' ? 'पिछली छुट्टी:' : 'Last Leave:'} ${formatShortDate(
-                            activePastHistory.lastLeave.application.start_date,
-                            language
-                          )} – ${formatShortDate(
-                            activePastHistory.lastLeave.application.end_date,
-                            language
-                          )} (${activePastHistory.lastLeave.application.current_recommended_days}${
-                            language === 'hi' ? ' दिन' : 'd'
-                          }, ${activePastHistory.lastLeave.application.leave_type})`
-                        : language === 'hi'
-                          ? 'कोई पिछला रिकॉर्ड नहीं'
-                          : 'No prior leave history'}
-                    </span>
-                  </div>
+                  {/* Quick Summary Pills (Current Year with Quota Balance) */}
+                  {(() => {
+                    const clQuota = data?.rules.find(
+                      (r) =>
+                        r.rank_id === reviewApplicant?.rank_id &&
+                        r.leave_type === 'CL' &&
+                        r.is_active
+                    )?.annual_quota_days;
+                    const elQuota = data?.rules.find(
+                      (r) =>
+                        r.rank_id === reviewApplicant?.rank_id &&
+                        r.leave_type === 'EL' &&
+                        r.is_active
+                    )?.annual_quota_days;
+                    const clTaken = activePastHistory?.totalClYear ?? 0;
+                    const elTaken = activePastHistory?.totalElYear ?? 0;
+                    const cclTaken = activePastHistory?.totalCclYear ?? 0;
+                    const medTaken = activePastHistory?.totalMedicalYear ?? 0;
+                    const clAvail = clQuota != null ? Math.max(0, clQuota - clTaken) : null;
+                    const elAvail = elQuota != null ? Math.max(0, elQuota - elTaken) : null;
 
-                  {/* Recent Leave History Table (Last 5-10 leaves) */}
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-800">
+                          CL ({getTodayIstYmd().slice(0, 4)}): {clTaken}
+                          {clQuota != null ? ` / ${clQuota} (${language === 'hi' ? 'शेष' : 'Left'}: ${clAvail}d)` : ` ${language === 'hi' ? 'दिन' : 'd'}`}
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 font-semibold text-emerald-800">
+                          EL ({getTodayIstYmd().slice(0, 4)}): {elTaken}
+                          {elQuota != null ? ` / ${elQuota} (${language === 'hi' ? 'शेष' : 'Left'}: ${elAvail}d)` : ` ${language === 'hi' ? 'दिन' : 'd'}`}
+                        </span>
+                        {(cclTaken > 0 || medTaken > 0) && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 font-medium text-slate-700">
+                            CCL: {cclTaken}d · Med: {medTaken}d
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 font-medium text-slate-700">
+                          {activePastHistory?.lastLeave
+                            ? `${language === 'hi' ? 'पिछली छुट्टी:' : 'Last Leave:'} ${formatShortDate(
+                                activePastHistory.lastLeave.application.start_date,
+                                language
+                              )} – ${formatShortDate(
+                                activePastHistory.lastLeave.application.end_date,
+                                language
+                              )} (${activePastHistory.lastLeave.application.current_recommended_days}${
+                                language === 'hi' ? ' दिन' : 'd'
+                              }, ${activePastHistory.lastLeave.application.leave_type})`
+                            : language === 'hi'
+                              ? 'कोई पिछला रिकॉर्ड नहीं'
+                              : 'No prior leave history'}
+                        </span>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Recent Leave History Table */}
                   {activePastHistory && activePastHistory.items.length > 0 && (
-                    <div className="max-h-52 overflow-auto rounded-lg border border-slate-200 bg-white">
-                      <table className="min-w-full divide-y divide-slate-200 text-left text-[11px]">
-                        <thead className="sticky top-0 bg-slate-50 font-semibold uppercase text-slate-500">
-                          <tr>
-                            <th className="px-2.5 py-2">
-                              {language === 'hi' ? 'प्रकार' : 'Type'}
-                            </th>
-                            <th className="px-2.5 py-2">
-                              {language === 'hi' ? 'तिथि' : 'Dates'}
-                            </th>
-                            <th className="px-2.5 py-2">
-                              {language === 'hi' ? 'दिन' : 'Days'}
-                            </th>
-                            <th className="px-2.5 py-2">
-                              {language === 'hi' ? 'कारण' : 'Reason'}
-                            </th>
-                            <th className="px-2.5 py-2">
-                              {language === 'hi' ? 'स्थिति' : 'Status'}
-                            </th>
-                            <th className="px-2.5 py-2">
-                              {language === 'hi' ? 'निर्णयकर्ता' : 'Approved By'}
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {activePastHistory.items.map(
-                            ({ application: pastApp, approvedByLabel }) => {
+                    <div className="space-y-1.5">
+                      <div className="max-h-52 overflow-auto rounded-lg border border-slate-200 bg-white">
+                        <table className="min-w-full divide-y divide-slate-200 text-left text-[11px]">
+                          <thead className="sticky top-0 bg-slate-50 font-semibold uppercase text-slate-500">
+                            <tr>
+                              <th className="px-2.5 py-2">
+                                {language === 'hi' ? 'प्रकार' : 'Type'}
+                              </th>
+                              <th className="px-2.5 py-2">
+                                {language === 'hi' ? 'तिथि' : 'Dates'}
+                              </th>
+                              <th className="px-2.5 py-2">
+                                {language === 'hi' ? 'दिन' : 'Days'}
+                              </th>
+                              <th className="px-2.5 py-2">
+                                {language === 'hi' ? 'कारण' : 'Reason'}
+                              </th>
+                              <th className="px-2.5 py-2">
+                                {language === 'hi' ? 'स्थिति' : 'Status'}
+                              </th>
+                              <th className="px-2.5 py-2">
+                                {language === 'hi' ? 'निर्णयकर्ता' : 'Approved By'}
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {(showAllPastHistory
+                              ? activePastHistory.items
+                              : activePastHistory.items.slice(0, 10)
+                            ).map(
+                              ({ application: pastApp, approvedByLabel }) => {
                               const isOverstayRow = pastApp.status === 'OVERSTAY';
                               return (
                                 <tr
@@ -2419,6 +2700,22 @@ export function PendingApprovalsInbox() {
                           )}
                         </tbody>
                       </table>
+                    </div>
+                      {activePastHistory.items.length > 10 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllPastHistory((prev) => !prev)}
+                          className="text-[11px] font-semibold text-[#0F2744] hover:underline"
+                        >
+                          {showAllPastHistory
+                            ? language === 'hi'
+                              ? 'केवल हालिया 10 दिखाएँ'
+                              : 'Show recent 10 only'
+                            : language === 'hi'
+                              ? `सभी ${activePastHistory.items.length} रिकॉर्ड देखें`
+                              : `Show all ${activePastHistory.items.length} records`}
+                        </button>
+                      )}
                     </div>
                   )}
                 </>
@@ -2496,6 +2793,24 @@ export function PendingApprovalsInbox() {
                   ? 'अभ्युक्ति / टिप्पणी (असंस्तुति व अस्वीकृति हेतु अनिवार्य)'
                   : 'Remarks (Mandatory for Not Recommend / Reject)'}
               </label>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {QUICK_REMARK_CHIPS.map((chip) => {
+                  const text = language === 'hi' ? chip.hi : chip.en;
+                  return (
+                    <button
+                      key={chip.en}
+                      type="button"
+                      onClick={() => {
+                        setRemarks(text);
+                        if (remarksError) setRemarksError(null);
+                      }}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-[#0F2744]/40 hover:bg-slate-100"
+                    >
+                      + {text}
+                    </button>
+                  );
+                })}
+              </div>
               <textarea
                 id="action_remarks"
                 rows={2}
@@ -2546,6 +2861,22 @@ export function PendingApprovalsInbox() {
                 </span>
               </div>
             )}
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={autoAdvanceNext}
+                  onChange={(e) => setAutoAdvanceNext(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-[#0F2744]"
+                />
+                <span>
+                  {language === 'hi'
+                    ? 'निर्णय के बाद अगली लंबित फ़ाइल अपने-आप खोलें'
+                    : 'Auto-open next pending file after acting'}
+                </span>
+              </label>
+            </div>
 
             {/* Rule-Based Color-Coded Action Buttons */}
             <div className="grid grid-cols-1 gap-2.5 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:flex lg:flex-wrap">
@@ -2639,11 +2970,22 @@ export function PendingApprovalsInbox() {
           let approveCount = 0;
           let forwardCount = 0;
           let unroutableCount = 0;
+          let cautionCount = 0;
+          let notRecCount = 0;
           for (const a of targets) {
             const p = getCardPermissions(a);
             if (p.canApprove) approveCount += 1;
             else if (p.hasNextLevel) forwardCount += 1;
             else unroutableCount += 1;
+            const ov = getOverlapInfo(a);
+            if (ov && ov.totalStaff > 0 && (ov.projectedPct >= 15 || ov.pct >= 15)) {
+              cautionCount += 1;
+            }
+            const logs = data?.logsByApp[a.id] ?? [];
+            const last = logs.length > 0 ? logs[logs.length - 1] : null;
+            if (last?.action === 'NOT_RECOMMEND' || last?.action === 'NOT_RECOMMENDED') {
+              notRecCount += 1;
+            }
           }
           return (
             <div className="space-y-4">
@@ -2656,6 +2998,22 @@ export function PendingApprovalsInbox() {
                   • {language === 'hi' ? 'संस्तुति कर अग्रेषित (Forward):' : 'Will Recommend & Forward:'}{' '}
                   <strong className="text-blue-700">{forwardCount}</strong>
                 </p>
+                {cautionCount > 0 && (
+                  <p className="font-semibold text-amber-800">
+                    •{' '}
+                    {language === 'hi'
+                      ? `⚠️ ${cautionCount} आवेदन पर ≥15% इकाई बल चेतावनी है`
+                      : `⚠️ ${cautionCount} file(s) have ≥15% unit strength caution`}
+                  </p>
+                )}
+                {notRecCount > 0 && (
+                  <p className="font-semibold text-rose-700">
+                    •{' '}
+                    {language === 'hi'
+                      ? `⚠️ ${notRecCount} आवेदन पूर्व अधिकारी द्वारा "असंस्तुत" थे`
+                      : `⚠️ ${notRecCount} file(s) were previously marked Not Recommended`}
+                  </p>
+                )}
                 {unroutableCount > 0 && (
                   <p className="text-amber-700">
                     • {language === 'hi' ? 'अगली सीट अनुपलब्ध (छोड़े जाएँगे):' : 'No next level configured (will skip):'}{' '}
@@ -2689,6 +3047,13 @@ export function PendingApprovalsInbox() {
           );
         })()}
       </Modal>
+
+      {passAppId && (
+        <LeavePassModal
+          applicationId={passAppId}
+          onClose={() => setPassAppId(null)}
+        />
+      )}
     </div>
   );
 }

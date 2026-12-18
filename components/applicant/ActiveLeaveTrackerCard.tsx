@@ -3,10 +3,14 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
+  MapPin,
+  Phone,
   PlaneTakeoff,
   Printer,
   RefreshCw,
@@ -99,6 +103,16 @@ export function ActiveLeaveTrackerCard({
   isRefreshing = false,
 }: ActiveLeaveTrackerCardProps) {
   const [isTimelineExpanded, setIsTimelineExpanded] = useState(false);
+  const [copiedRef, setCopiedRef] = useState(false);
+  const refCode = `#${application.id.slice(0, 8).toUpperCase()}`;
+
+  function handleCopyRef() {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(refCode);
+      setCopiedRef(true);
+      window.setTimeout(() => setCopiedRef(false), 1800);
+    }
+  }
 
   const steps = useMemo(
     () =>
@@ -167,9 +181,19 @@ export function ActiveLeaveTrackerCard({
             {formatDisplayDate(application.end_date, language)}
           </span>
 
-          <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
-            #{application.id.slice(0, 8).toUpperCase()}
-          </span>
+          <button
+            type="button"
+            onClick={handleCopyRef}
+            title={language === 'hi' ? 'रेफ आईडी कॉपी करें' : 'Copy Ref ID'}
+            className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600 transition-colors hover:bg-slate-200 hover:text-slate-900"
+          >
+            <span>{refCode}</span>
+            {copiedRef ? (
+              <Check className="h-3 w-3 text-emerald-600" />
+            ) : (
+              <Copy className="h-3 w-3 opacity-60" />
+            )}
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -331,21 +355,21 @@ export function ActiveLeaveTrackerCard({
                 </span>
               </button>
             ) : (
-              <span
-                title={
-                  language === 'hi'
-                    ? 'अधिकारी द्वारा कार्यवाही दर्ज होने के बाद लंबित आवेदन वापस नहीं लिया जा सकता।'
-                    : 'Cannot withdraw once an authority has logged an action.'
-                }
-                className="inline-flex min-h-[40px] w-full cursor-not-allowed items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-3 text-[11px] font-medium text-slate-400 sm:h-9 sm:min-h-0 sm:w-auto"
-              >
-                <XCircle className="h-3.5 w-3.5" />
-                <span>
-                  {language === 'hi'
-                    ? 'समीक्षा में (निरस्त लॉक)'
-                    : 'Cancel Locked (In Review)'}
+              <div className="flex flex-col items-start sm:items-end gap-1">
+                <span className="inline-flex min-h-[40px] w-full cursor-not-allowed items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-3 text-[11px] font-medium text-slate-500 sm:h-9 sm:min-h-0 sm:w-auto">
+                  <XCircle className="h-3.5 w-3.5" />
+                  <span>
+                    {language === 'hi'
+                      ? 'समीक्षा में (निरस्त लॉक)'
+                      : 'Withdraw Locked (In Review)'}
+                  </span>
                 </span>
-              </span>
+                <p className="text-[10px] text-slate-500">
+                  {language === 'hi'
+                    ? 'अधिकारी द्वारा कार्यवाही दर्ज होने के बाद वापस नहीं लिया जा सकता'
+                    : 'Locked because an officer has already acted on this leave'}
+                </p>
+              </div>
             )}
           </div>
         )}
@@ -354,6 +378,36 @@ export function ActiveLeaveTrackerCard({
       {/* Expandable Full Timeline Panel */}
       {isTimelineExpanded && (
         <div className="mt-5 space-y-4 border-t border-slate-100 pt-4">
+          {(application.gd_departure_no ||
+            application.gd_return_no ||
+            application.leave_address ||
+            application.contact_mobile) && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-700">
+              {application.gd_departure_no && (
+                <span className="font-mono font-semibold text-slate-800">
+                  Dep GD: {application.gd_departure_no}
+                </span>
+              )}
+              {application.gd_return_no && (
+                <span className="font-mono font-semibold text-emerald-800">
+                  Ret GD: {application.gd_return_no}
+                </span>
+              )}
+              {application.leave_address && (
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                  <span>{application.leave_address}</span>
+                </span>
+              )}
+              {application.contact_mobile && (
+                <span className="inline-flex items-center gap-1 font-mono">
+                  <Phone className="h-3.5 w-3.5 text-slate-400" />
+                  <span>{application.contact_mobile}</span>
+                </span>
+              )}
+            </div>
+          )}
+
           {(application.departure_eligible_at ||
             application.return_deadline_at ||
             application.attachment_path) && (

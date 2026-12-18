@@ -1,15 +1,23 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Download,
   FileSpreadsheet,
+  Phone,
   Printer,
   RefreshCw,
+  RotateCcw,
   Search,
 } from 'lucide-react';
+import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import {
+  PersonnelLeaveProfileDrawer,
+  type DrawerPersonnelProfile,
+} from '@/components/admin/PersonnelLeaveProfileDrawer';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { formatDisplayDate, formatTimestampIst, getTodayIstYmd } from '@/lib/leave-schedule';
@@ -78,17 +86,37 @@ async function fetchHobRegisterData(): Promise<HobRegisterData> {
   };
 }
 
-export function HobRegisterView() {
+export interface HobRegisterViewProps {
+  initialUnit?: string;
+  initialSearch?: string;
+}
+
+export function HobRegisterView({
+  initialUnit,
+  initialSearch,
+}: HobRegisterViewProps = {}) {
+  const { profile } = useAuth();
   const { language } = useLanguage();
   const toast = useToast();
+  const router = useRouter();
+  const isSuperAdmin = profile?.role === 'SUPER_ADMIN';
 
   const [data, setData] = useState<HobRegisterData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [unitFilter, setUnitFilter] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState(initialSearch ?? '');
+  const [unitFilter, setUnitFilter] = useState(initialUnit || 'ALL');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [profileDrawerTarget, setProfileDrawerTarget] =
+    useState<DrawerPersonnelProfile | null>(null);
   const languageRef = useRef(language);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      if (initialUnit !== undefined) setUnitFilter(initialUnit || 'ALL');
+      if (initialSearch !== undefined) setSearchQuery(initialSearch);
+    });
+  }, [initialUnit, initialSearch]);
 
   useEffect(() => {
     languageRef.current = language;
@@ -379,6 +407,28 @@ export function HobRegisterView() {
             className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none"
           />
         </div>
+
+        {(searchQuery.trim() !== '' ||
+          unitFilter !== 'ALL' ||
+          fromDate !== '' ||
+          toDate !== '') && (
+          <div className="sm:col-span-2 lg:col-span-5 flex items-center justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setUnitFilter('ALL');
+                setFromDate('');
+                setToDate('');
+                router.replace('/admin/hob-register', { scroll: false });
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>{language === 'hi' ? 'फ़िल्टर रीसेट करें' : 'Reset Filters'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Register Table (Printable Root) */}
@@ -432,9 +482,29 @@ export function HobRegisterView() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="text-sm font-semibold text-slate-900">
-                        {index + 1}. {applicant?.full_name ?? '—'}
-                      </p>
+                      {applicant ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setProfileDrawerTarget({
+                              id: applicant.id,
+                              full_name: applicant.full_name,
+                              pno_number: applicant.pno_number,
+                              mobile: applicant.mobile ?? app.contact_mobile ?? null,
+                              cug_number: null,
+                              rank,
+                              unit,
+                            })
+                          }
+                          className="text-left text-sm font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                        >
+                          {index + 1}. {applicant.full_name}
+                        </button>
+                      ) : (
+                        <p className="text-sm font-semibold text-slate-900">
+                          {index + 1}. —
+                        </p>
+                      )}
                       <p className="font-mono text-[11px] text-slate-500">
                         {applicant?.pno_number || 'Gazetted'}
                         {rank ? ` · ${rank.code}` : ''}
@@ -494,7 +564,27 @@ export function HobRegisterView() {
                         {index + 1}
                       </td>
                       <td className="px-3 py-3 font-semibold text-slate-900">
-                        {applicant?.full_name ?? '—'}
+                        {applicant ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProfileDrawerTarget({
+                                id: applicant.id,
+                                full_name: applicant.full_name,
+                                pno_number: applicant.pno_number,
+                                mobile: applicant.mobile ?? app.contact_mobile ?? null,
+                                cug_number: null,
+                                rank,
+                                unit,
+                              })
+                            }
+                            className="text-left font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                          >
+                            {applicant.full_name}
+                          </button>
+                        ) : (
+                          '—'
+                        )}
                       </td>
                       <td className="px-3 py-3 font-mono text-slate-800">
                         {applicant?.pno_number ?? '—'}
@@ -503,7 +593,17 @@ export function HobRegisterView() {
                         {rank ? `${rank.name_en} (${rank.code})` : '—'}
                       </td>
                       <td className="px-3 py-3 font-mono text-slate-700">
-                        {applicant?.mobile ?? app.contact_mobile ?? '—'}
+                        {applicant?.mobile || app.contact_mobile ? (
+                          <a
+                            href={`tel:${(applicant?.mobile ?? app.contact_mobile ?? '').replace(/[^\d+]/g, '')}`}
+                            className="inline-flex items-center gap-1 text-[#0F2744] hover:underline"
+                          >
+                            <Phone className="h-3 w-3 print:hidden" />
+                            <span>{applicant?.mobile ?? app.contact_mobile}</span>
+                          </a>
+                        ) : (
+                          '—'
+                        )}
                       </td>
                       <td className="px-3 py-3 text-slate-700">
                         {unit
@@ -540,6 +640,14 @@ export function HobRegisterView() {
             </table>
           </div>
         </div>
+      )}
+
+      {profileDrawerTarget && (
+        <PersonnelLeaveProfileDrawer
+          profile={profileDrawerTarget}
+          showAdminUserMgmtLink={isSuperAdmin}
+          onClose={() => setProfileDrawerTarget(null)}
+        />
       )}
     </div>
   );

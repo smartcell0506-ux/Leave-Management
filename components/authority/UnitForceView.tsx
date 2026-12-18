@@ -4,23 +4,32 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
+  ClipboardList,
   Clock,
   Download,
+  Flag,
   Loader2,
   MapPin,
   Phone,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   ShieldAlert,
   UserCheck,
   Users,
   UsersRound,
+  X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import {
+  PersonnelLeaveProfileDrawer,
+  type DrawerPersonnelProfile,
+} from '@/components/admin/PersonnelLeaveProfileDrawer';
+import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { UnitDutiesWorkspace } from '@/components/duties/UnitDutiesWorkspace';
@@ -182,7 +191,13 @@ export function UnitForceView() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [rankFilter, setRankFilter] = useState('ALL');
+  const [rankBucketFilter, setRankBucketFilter] = useState<'ALL' | RankBucketKey>('ALL');
+  const [dutyPostFilter, setDutyPostFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | DutyStatus>('ALL');
+  const [incomingSearch, setIncomingSearch] = useState('');
+  const [leaveProfileTarget, setLeaveProfileTarget] =
+    useState<DrawerPersonnelProfile | null>(null);
+  const [passAppId, setPassAppId] = useState<string | null>(null);
 
   // Discrepancy Report Modal
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
@@ -448,18 +463,74 @@ export function UnitForceView() {
 
   const filteredStaff = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return staffWithStatus.filter(({ member, dutyStatus }) => {
+    return staffWithStatus.filter(({ member, rank, dutyStatus }) => {
       if (rankFilter !== 'ALL' && member.rank_id !== rankFilter) return false;
+      if (rankBucketFilter !== 'ALL' && getRankBucket(rank) !== rankBucketFilter) {
+        return false;
+      }
+      if (dutyPostFilter === 'UNASSIGNED' && member.duty_post_code) return false;
+      if (
+        dutyPostFilter !== 'ALL' &&
+        dutyPostFilter !== 'UNASSIGNED' &&
+        member.duty_post_code !== dutyPostFilter
+      ) {
+        return false;
+      }
       if (statusFilter !== 'ALL' && dutyStatus !== statusFilter) return false;
       if (!q) return true;
       return (
         member.full_name.toLowerCase().includes(q) ||
         (member.pno_number ?? '').toLowerCase().includes(q) ||
         (member.mobile ?? '').toLowerCase().includes(q) ||
-        (member.cug_number ?? '').toLowerCase().includes(q)
+        (member.cug_number ?? '').toLowerCase().includes(q) ||
+        (member.duty_post_code ?? '').toLowerCase().includes(q) ||
+        (member.duty_post_note ?? '').toLowerCase().includes(q)
       );
     });
-  }, [staffWithStatus, rankFilter, statusFilter, searchQuery]);
+  }, [staffWithStatus, rankFilter, rankBucketFilter, dutyPostFilter, statusFilter, searchQuery]);
+
+  const filteredIncomingDeployments = useMemo(() => {
+    const q = incomingSearch.trim().toLowerCase();
+    if (!q) return incomingDeployments;
+    return incomingDeployments.filter(({ deployment, person, homeUnit }) => {
+      return (
+        (person?.full_name ?? '').toLowerCase().includes(q) ||
+        (person?.pno_number ?? '').toLowerCase().includes(q) ||
+        (person?.mobile ?? '').toLowerCase().includes(q) ||
+        deployment.ravanagi_gd_no.toLowerCase().includes(q) ||
+        (deployment.duty_location ?? '').toLowerCase().includes(q) ||
+        (homeUnit?.name_en ?? '').toLowerCase().includes(q) ||
+        (homeUnit?.name_hi ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [incomingDeployments, incomingSearch]);
+
+  function openLeaveDrawerForMember(
+    member: Pick<Profile, 'id' | 'full_name' | 'pno_number' | 'mobile' | 'cug_number'>,
+    rank?: RankSnippet | null,
+    unitOverride?: Pick<Unit, 'id' | 'name_en' | 'name_hi'> | null
+  ) {
+    setLeaveProfileTarget({
+      id: member.id,
+      full_name: member.full_name,
+      pno_number: member.pno_number,
+      mobile: member.mobile,
+      cug_number: member.cug_number,
+      rank: rank ?? null,
+      unit: unitOverride ?? selectedUnit ?? null,
+    });
+  }
+
+  function openPrefilledDiscrepancy(member: StaffSnippet) {
+    setIssueType('EXTRA_STAFF');
+    setPnoOrName(
+      member.pno_number
+        ? `${member.pno_number} (${member.full_name})`
+        : member.full_name
+    );
+    setDetails('');
+    setIsReportModalOpen(true);
+  }
 
   async function handleSubmitDiscrepancy(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -727,20 +798,46 @@ export function UnitForceView() {
 
           {viewMode === 'INCOMING' ? (
             <section className="rounded-2xl border border-indigo-200 bg-white p-4 shadow-2xs space-y-3">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900">
-                  {language === 'hi'
-                    ? `अन्य थानों से वर्तमान ड्यूटी पर तैनात कार्मिक (${incomingDeployments.length})`
-                    : `Personnel Temporarily Deployed Here from Other Thanas (${incomingDeployments.length})`}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {language === 'hi'
-                    ? 'इन कार्मिकों की मूल पोस्टिंग व स्ट्रेंथ उनके मूल थाने पर रहेगी, परंतु ड्यूटी अवधि में अवकाश आवेदन एवं GD रवानगी/आमद इसी कार्यालय से होगी।'
-                    : 'These personnel remain counted in their home Thana strength, while their leave approvals and GD departure/return route through this office.'}
-                </p>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    {language === 'hi'
+                      ? `अन्य थानों से वर्तमान ड्यूटी पर तैनात कार्मिक (${incomingDeployments.length})`
+                      : `Personnel Temporarily Deployed Here from Other Thanas (${incomingDeployments.length})`}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {language === 'hi'
+                      ? 'इन कार्मिकों की मूल पोस्टिंग व स्ट्रेंथ उनके मूल थाने पर रहेगी, परंतु ड्यूटी अवधि में अवकाश आवेदन एवं GD रवानगी/आमद इसी कार्यालय से होगी।'
+                      : 'These personnel remain counted in their home Thana strength, while their leave approvals and GD departure/return route through this office.'}
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={incomingSearch}
+                    onChange={(e) => setIncomingSearch(e.target.value)}
+                    placeholder={
+                      language === 'hi'
+                        ? 'नाम, पीएनओ या मूल थाना खोजें...'
+                        : 'Search name, PNO, home unit...'
+                    }
+                    className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-9 text-xs text-slate-900 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+                  />
+                  {incomingSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setIncomingSearch('')}
+                      aria-label="Clear search"
+                      className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-                {incomingDeployments.map(({ deployment, person, homeUnit }) => {
+                {filteredIncomingDeployments.map(({ deployment, person, homeUnit }) => {
                   const rank = person?.rank_id ? ranksById[person.rank_id] : null;
                   const dtype = dutyTypesByCode[deployment.duty_type_code];
                   return (
@@ -750,9 +847,17 @@ export function UnitForceView() {
                     >
                       <div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-bold text-slate-900">
-                            {person?.full_name ?? '—'}
-                          </span>
+                          {person ? (
+                            <button
+                              type="button"
+                              onClick={() => openLeaveDrawerForMember(person, rank, homeUnit)}
+                              className="font-bold text-[#0F2744] underline-offset-2 hover:underline"
+                            >
+                              {person.full_name}
+                            </button>
+                          ) : (
+                            <span className="font-bold text-slate-900">—</span>
+                          )}
                           {rank && (
                             <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
                               {rank.code}
@@ -769,11 +874,21 @@ export function UnitForceView() {
                             </span>
                           )}
                         </div>
-                        <p className="mt-0.5 text-[11px] text-slate-500">
-                          GD: <span className="font-mono">{deployment.ravanagi_gd_no}</span> ·{' '}
-                          {formatTimestampIst(deployment.started_at, language)}
-                          {deployment.duty_location ? ` · ${deployment.duty_location}` : ''}
-                          {person?.mobile ? ` · ${person.mobile}` : ''}
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500">
+                          <span>
+                            GD: <span className="font-mono">{deployment.ravanagi_gd_no}</span> ·{' '}
+                            {formatTimestampIst(deployment.started_at, language)}
+                            {deployment.duty_location ? ` · ${deployment.duty_location}` : ''}
+                          </span>
+                          {person?.mobile && (
+                            <a
+                              href={`tel:${person.mobile}`}
+                              className="inline-flex items-center gap-1 font-mono font-semibold text-[#0F2744] hover:underline"
+                            >
+                              <Phone className="h-3 w-3 text-emerald-600" />
+                              <span>{person.mobile}</span>
+                            </a>
+                          )}
                         </p>
                       </div>
                       <span
@@ -829,7 +944,17 @@ export function UnitForceView() {
             </div>
 
             {/* External / Out-Duty Breakdown */}
-            <div className="rounded-2xl border border-amber-200/80 bg-white p-4 shadow-2xs">
+            <button
+              type="button"
+              onClick={() =>
+                setStatusFilter((prev) => (prev === 'OUT_DUTY' ? 'ALL' : 'OUT_DUTY'))
+              }
+              className={`rounded-2xl border bg-white p-4 text-left shadow-2xs transition-all ${
+                statusFilter === 'OUT_DUTY'
+                  ? 'border-amber-500 ring-2 ring-amber-500/20'
+                  : 'border-amber-200/80 hover:border-amber-300'
+              }`}
+            >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-800">
                   {language === 'hi'
@@ -849,7 +974,7 @@ export function UnitForceView() {
                   {Math.max(0, summary.outDutyCount - summary.rjbCount - summary.yellowCount)}
                 </span>
               </p>
-            </div>
+            </button>
 
             {/* Rank-wise Breakdown */}
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
@@ -886,17 +1011,38 @@ export function UnitForceView() {
                     label: language === 'hi' ? 'कं.ऑ.' : 'Comp Op',
                     count: summary.buckets.CO,
                   },
-                ].map((b) => (
-                  <div
-                    key={b.key}
-                    className="rounded-xl border border-slate-100 bg-slate-50 px-2 py-1.5 text-center"
-                  >
-                    <p className="text-[10px] font-semibold uppercase text-slate-500">
-                      {b.label}
-                    </p>
-                    <p className="text-base font-bold text-slate-900">{b.count}</p>
-                  </div>
-                ))}
+                ].map((b) => {
+                  const isActiveBucket = rankBucketFilter === b.key;
+                  return (
+                    <button
+                      key={b.key}
+                      type="button"
+                      onClick={() =>
+                        setRankBucketFilter((prev) => (prev === b.key ? 'ALL' : b.key))
+                      }
+                      className={`rounded-xl border px-2 py-1.5 text-center transition-colors ${
+                        isActiveBucket
+                          ? 'border-[#0F2744] bg-[#0F2744] text-white'
+                          : 'border-slate-100 bg-slate-50 hover:border-slate-300'
+                      }`}
+                    >
+                      <p
+                        className={`text-[10px] font-semibold uppercase ${
+                          isActiveBucket ? 'text-white/80' : 'text-slate-500'
+                        }`}
+                      >
+                        {b.label}
+                      </p>
+                      <p
+                        className={`text-base font-bold ${
+                          isActiveBucket ? 'text-white' : 'text-slate-900'
+                        }`}
+                      >
+                        {b.count}
+                      </p>
+                    </button>
+                  );
+                })}
               </div>
               {summary.buckets.OTHER > 0 && (
                 <p className="mt-2 text-[11px] text-slate-500">
@@ -908,7 +1054,17 @@ export function UnitForceView() {
             </div>
 
             {/* Currently On Leave */}
-            <div className="rounded-2xl border border-sky-200/80 bg-white p-4 shadow-2xs">
+            <button
+              type="button"
+              onClick={() =>
+                setStatusFilter((prev) => (prev === 'ON_LEAVE' ? 'ALL' : 'ON_LEAVE'))
+              }
+              className={`rounded-2xl border bg-white p-4 text-left shadow-2xs transition-all ${
+                statusFilter === 'ON_LEAVE'
+                  ? 'border-sky-500 ring-2 ring-sky-500/20'
+                  : 'border-sky-200/80 hover:border-sky-300'
+              }`}
+            >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-700">
                   {language === 'hi' ? 'वर्तमान में अवकाश पर' : 'Currently On Leave'}
@@ -931,11 +1087,11 @@ export function UnitForceView() {
                   'Departed via GD Desk'
                 )}
               </p>
-            </div>
+            </button>
           </div>
 
           {/* Search & Filters */}
-          <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-3">
+          <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
@@ -944,18 +1100,21 @@ export function UnitForceView() {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={
                   language === 'hi'
-                    ? 'पीएनओ, नाम या मोबाइल खोजें...'
-                    : 'Search by PNO, Name, or Mobile...'
+                    ? 'पीएनओ, नाम, कार्य-पद या मोबाइल खोजें...'
+                    : 'Search PNO, Name, Post, Mobile...'
                 }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
               />
             </div>
 
             <select
               aria-label="Filter by Rank"
               value={rankFilter}
-              onChange={(e) => setRankFilter(e.target.value)}
-              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+              onChange={(e) => {
+                setRankFilter(e.target.value);
+                setRankBucketFilter('ALL');
+              }}
+              className="min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-800 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
             >
               <option value="ALL">
                 {language === 'hi' ? 'सभी रैंक' : 'All Ranks'}
@@ -968,10 +1127,29 @@ export function UnitForceView() {
             </select>
 
             <select
+              aria-label="Filter by Duty Post"
+              value={dutyPostFilter}
+              onChange={(e) => setDutyPostFilter(e.target.value)}
+              className="min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-800 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+            >
+              <option value="ALL">
+                {language === 'hi' ? 'सभी कार्य-पद' : 'All Duty Posts'}
+              </option>
+              <option value="UNASSIGNED">
+                {language === 'hi' ? 'अचिह्नित (सामान्य)' : 'Unassigned'}
+              </option>
+              {dutyPosts.map((p) => (
+                <option key={p.code} value={p.code}>
+                  {language === 'hi' ? p.name_hi : p.name_en}
+                </option>
+              ))}
+            </select>
+
+            <select
               aria-label="Filter by Duty Status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'ALL' | DutyStatus)}
-              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 focus:border-[#0F2744] focus:bg-white focus:outline-none"
+              className="min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-800 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
             >
               <option value="ALL">
                 {language === 'hi' ? 'सभी ड्यूटी स्थिति' : 'All Statuses'}
@@ -1106,6 +1284,57 @@ export function UnitForceView() {
                         {formatDisplayDate(activeLeave.end_date, language)}
                       </p>
                     )}
+
+                    <div className="mt-2.5 grid grid-cols-2 gap-1.5 border-t border-slate-100 pt-2.5">
+                      <select
+                        aria-label={`Duty post for ${member.full_name}`}
+                        value={member.duty_post_code ?? ''}
+                        disabled={savingPostMemberId === member.id}
+                        onChange={(e) =>
+                          void handleQuickPostChange(member.id, e.target.value || null)
+                        }
+                        className="col-span-2 min-h-[36px] rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-[#0F2744] outline-none focus:border-[#0F2744]"
+                      >
+                        <option value="">
+                          {language === 'hi' ? 'कार्य-पद: — सामान्य —' : 'Post: — Unassigned —'}
+                        </option>
+                        {dutyPosts.map((p) => (
+                          <option key={p.code} value={p.code}>
+                            {language === 'hi' ? p.name_hi : p.name_en}
+                          </option>
+                        ))}
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={() => openLeaveDrawerForMember(member, rank)}
+                        className="inline-flex min-h-[36px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-800"
+                      >
+                        <ClipboardList className="h-3.5 w-3.5" />
+                        <span>{language === 'hi' ? 'अवकाश इतिहास' : 'Leave Profile'}</span>
+                      </button>
+
+                      {activeLeave &&
+                      ['APPROVED', 'DEPARTED', 'OVERSTAY'].includes(activeLeave.status) ? (
+                        <button
+                          type="button"
+                          onClick={() => setPassAppId(activeLeave.id)}
+                          className="inline-flex min-h-[36px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800"
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          <span>{language === 'hi' ? 'पास देखें' : 'Leave Pass'}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openPrefilledDiscrepancy(member)}
+                          className="inline-flex min-h-[36px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700"
+                        >
+                          <Flag className="h-3.5 w-3.5 text-amber-600" />
+                          <span>{language === 'hi' ? 'विसंगति रिपोर्ट' : 'Report Issue'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1134,6 +1363,9 @@ export function UnitForceView() {
                       <th className="px-4 py-3.5">
                         {language === 'hi' ? 'वर्तमान स्थिति' : 'Current Status'}
                       </th>
+                      <th className="px-4 py-3.5 text-right">
+                        {language === 'hi' ? 'कार्यवाही' : 'Quick Actions'}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1144,15 +1376,24 @@ export function UnitForceView() {
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium text-slate-900">
+                            <button
+                              type="button"
+                              onClick={() => openLeaveDrawerForMember(member, rank)}
+                              className="text-left text-sm font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                            >
                               {member.full_name}
-                            </span>
+                            </button>
                             {member.role !== 'APPLICANT' && (
                               <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
                                 {member.role}
                               </span>
                             )}
                           </div>
+                          {member.duty_post_note && (
+                            <p className="mt-0.5 text-[11px] text-slate-500">
+                              {member.duty_post_note}
+                            </p>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-slate-700">
                           {rank ? (
@@ -1175,7 +1416,7 @@ export function UnitForceView() {
                                   e.target.value || null
                                 )
                               }
-                              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-[#0F2744] outline-none focus:border-[#0F2744] disabled:opacity-60"
+                              className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2 text-[11px] font-semibold text-[#0F2744] outline-none focus:border-[#0F2744] disabled:opacity-60"
                             >
                               <option value="">
                                 {language === 'hi' ? '— सामान्य —' : '— Unassigned —'}
@@ -1193,10 +1434,13 @@ export function UnitForceView() {
                         </td>
                         <td className="px-4 py-3 font-mono text-slate-700">
                           {member.mobile || member.cug_number ? (
-                            <span className="inline-flex items-center gap-1">
-                              <Phone className="h-3 w-3 text-slate-400" />
+                            <a
+                              href={`tel:${member.mobile || member.cug_number}`}
+                              className="inline-flex items-center gap-1 font-semibold text-[#0F2744] hover:underline"
+                            >
+                              <Phone className="h-3 w-3 text-emerald-600" />
                               {member.mobile || member.cug_number}
-                            </span>
+                            </a>
                           ) : (
                             <span className="text-slate-400">—</span>
                           )}
@@ -1277,6 +1521,37 @@ export function UnitForceView() {
                               )}
                             </div>
                           )}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => openLeaveDrawerForMember(member, rank)}
+                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                            >
+                              <ClipboardList className="h-3.5 w-3.5" />
+                              <span>{language === 'hi' ? 'अवकाश इतिहास' : 'Leave Profile'}</span>
+                            </button>
+                            {activeLeave &&
+                              ['APPROVED', 'DEPARTED', 'OVERSTAY'].includes(activeLeave.status) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPassAppId(activeLeave.id)}
+                                  className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                                >
+                                  <Printer className="h-3.5 w-3.5" />
+                                  <span>{language === 'hi' ? 'पास' : 'Pass'}</span>
+                                </button>
+                              )}
+                            <button
+                              type="button"
+                              onClick={() => openPrefilledDiscrepancy(member)}
+                              title={language === 'hi' ? 'विसंगति रिपोर्ट करें' : 'Report Force Discrepancy'}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-amber-600 hover:bg-amber-50"
+                            >
+                              <Flag className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1471,6 +1746,20 @@ export function UnitForceView() {
           </div>
         </form>
       </Modal>
+
+      {leaveProfileTarget && (
+        <PersonnelLeaveProfileDrawer
+          profile={leaveProfileTarget}
+          onClose={() => setLeaveProfileTarget(null)}
+        />
+      )}
+
+      {passAppId && (
+        <LeavePassModal
+          applicationId={passAppId}
+          onClose={() => setPassAppId(null)}
+        />
+      )}
     </div>
   );
 }

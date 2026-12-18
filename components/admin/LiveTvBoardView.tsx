@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   Maximize2,
@@ -271,7 +272,23 @@ async function fetchTvBoardSnapshot(): Promise<TvBoardSnapshot> {
   };
 }
 
-export function LiveTvBoardView() {
+export interface LiveTvBoardViewProps {
+  initialTab?: string;
+  initialCircle?: string;
+}
+
+function parseTvUnitTab(val?: string): UnitScopeTab {
+  const upper = (val ?? '').trim().toUpperCase();
+  if (upper === 'THANA' || upper === 'OFFICES' || upper === 'ALL') {
+    return upper;
+  }
+  return 'THANA';
+}
+
+export function LiveTvBoardView({
+  initialTab,
+  initialCircle,
+}: LiveTvBoardViewProps = {}) {
   const { language } = useLanguage();
   const toast = useToast();
 
@@ -280,8 +297,17 @@ export function LiveTvBoardView() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [unitTab, setUnitTab] = useState<UnitScopeTab>('THANA');
-  const [circleFilter, setCircleFilter] = useState<string>('ALL');
+  const [unitTab, setUnitTab] = useState<UnitScopeTab>(() =>
+    parseTvUnitTab(initialTab)
+  );
+  const [circleFilter, setCircleFilter] = useState<string>(initialCircle || 'ALL');
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      if (initialTab !== undefined) setUnitTab(parseTvUnitTab(initialTab));
+      if (initialCircle !== undefined) setCircleFilter(initialCircle || 'ALL');
+    });
+  }, [initialTab, initialCircle]);
   const [countMode, setCountMode] = useState<LeaveCountMode>('OUT');
   const [isTvFullscreen, setIsTvFullscreen] = useState(false);
   const [autoCycle, setAutoCycle] = useState(false);
@@ -1255,9 +1281,18 @@ export function LiveTvBoardView() {
                   >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="text-sm font-bold">
-                        {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
-                      </p>
+                      {isTvFullscreen ? (
+                        <p className="text-sm font-bold">
+                          {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
+                        </p>
+                      ) : (
+                        <Link
+                          href={`/admin/force-strength?search=${encodeURIComponent(row.unit.name_en)}`}
+                          className="text-sm font-bold text-[#0F2744] underline-offset-2 hover:underline"
+                        >
+                          {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
+                        </Link>
+                      )}
                       <p className="text-[11px] opacity-70">
                         {language === 'hi' ? 'कुल बल:' : 'Strength:'} {row.totalStrength} ·{' '}
                         <span
@@ -1489,13 +1524,18 @@ export function LiveTvBoardView() {
                           {rowNumber}
                         </td>
                         <td className={`px-3.5 ${cellPad}`}>
-                          <p
-                            className={`font-bold ${
-                              isTvFullscreen ? 'text-sm text-white' : 'text-sm text-slate-900'
-                            }`}
-                          >
-                            {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
-                          </p>
+                          {isTvFullscreen ? (
+                            <p className="text-sm font-bold text-white">
+                              {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
+                            </p>
+                          ) : (
+                            <Link
+                              href={`/admin/force-strength?search=${encodeURIComponent(row.unit.name_en)}`}
+                              className="text-sm font-bold text-slate-900 underline-offset-2 hover:text-[#0F2744] hover:underline"
+                            >
+                              {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
+                            </Link>
+                          )}
                           {row.approvedReadyCount > 0 && countMode === 'OUT' && (
                             <p
                               className={`text-[10px] ${

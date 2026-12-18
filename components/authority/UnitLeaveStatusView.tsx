@@ -5,8 +5,11 @@ import {
   Activity,
   CalendarDays,
   CheckCircle2,
+  Download,
   Eye,
   List,
+  MapPin,
+  Phone,
   Printer,
   RefreshCw,
   Search,
@@ -17,6 +20,11 @@ import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import {
+  PersonnelLeaveProfileDrawer,
+  type DrawerPersonnelProfile,
+} from '@/components/admin/PersonnelLeaveProfileDrawer';
+import { AttachmentViewButton } from '@/components/ui/AttachmentViewButton';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { UnitLeaveCalendar } from '@/components/ui/UnitLeaveCalendar';
@@ -24,6 +32,7 @@ import { LeaveMotionCard, type LeaveMotionSeatSnippet } from '@/components/Leave
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import {
   addDaysToYmd,
+  downloadCsv,
   formatDisplayDate,
   formatTimestampIst,
   getTodayIstYmd,
@@ -298,7 +307,24 @@ async function fetchUnitLeaveStatusData(
   };
 }
 
-export function UnitLeaveStatusView() {
+interface UnitLeaveStatusViewProps {
+  initialStatus?: string;
+  initialSearch?: string;
+}
+
+const VALID_UNIT_STATUSES = new Set<StatusFilter>([
+  'ALL',
+  'APPROVED',
+  'REJECTED',
+  'DEPARTED',
+  'OVERSTAY',
+  'RETURNED',
+]);
+
+export function UnitLeaveStatusView({
+  initialStatus = '',
+  initialSearch = '',
+}: UnitLeaveStatusViewProps = {}) {
   const { profile } = useAuth();
   const { language } = useLanguage();
   const toast = useToast();
@@ -326,11 +352,17 @@ export function UnitLeaveStatusView() {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [unitFilter, setUnitFilter] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(
+    VALID_UNIT_STATUSES.has(initialStatus as StatusFilter)
+      ? (initialStatus as StatusFilter)
+      : 'ALL'
+  );
   const [viewMode, setViewMode] = useState<'LIST' | 'CALENDAR'>('LIST');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [passAppId, setPassAppId] = useState<string | null>(null);
   const [detailApp, setDetailApp] = useState<LeaveApplication | null>(null);
+  const [leaveProfileTarget, setLeaveProfileTarget] =
+    useState<DrawerPersonnelProfile | null>(null);
   const languageRef = useRef(language);
   const profileId = profile?.id ?? null;
   const profileSeatId = profile?.seat_id ?? null;
@@ -436,12 +468,33 @@ export function UnitLeaveStatusView() {
       if (statusFilter !== 'ALL' && app.status !== statusFilter) return false;
       if (!q) return true;
       const applicant = applicantsById[app.applicant_id];
+      const unit = unitsById[app.unit_id];
       return (
         (applicant?.full_name ?? '').toLowerCase().includes(q) ||
-        (applicant?.pno_number ?? '').toLowerCase().includes(q)
+        (applicant?.pno_number ?? '').toLowerCase().includes(q) ||
+        (applicant?.mobile ?? '').toLowerCase().includes(q) ||
+        (app.contact_mobile ?? '').toLowerCase().includes(q) ||
+        (unit?.name_en ?? '').toLowerCase().includes(q) ||
+        (unit?.name_hi ?? '').toLowerCase().includes(q) ||
+        app.leave_type.toLowerCase().includes(q) ||
+        (app.gd_departure_no ?? '').toLowerCase().includes(q)
       );
     });
-  }, [applications, applicantsById, unitFilter, statusFilter, searchQuery]);
+  }, [applications, applicantsById, unitsById, unitFilter, statusFilter, searchQuery]);
+
+  function openLeaveProfileForApp(app: LeaveApplication) {
+    const applicant = applicantsById[app.applicant_id];
+    if (!applicant) return;
+    setLeaveProfileTarget({
+      id: applicant.id,
+      full_name: applicant.full_name,
+      pno_number: applicant.pno_number,
+      mobile: applicant.mobile,
+      cug_number: null,
+      rank: applicant.rank_id ? ranksById[applicant.rank_id] ?? null : null,
+      unit: unitsById[app.unit_id] ?? null,
+    });
+  }
 
   function getDecisionMeta(app: LeaveApplication) {
     const logs = logsByApp[app.id] ?? [];
@@ -501,47 +554,117 @@ export function UnitLeaveStatusView() {
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => void handleRefreshStatus()}
-          disabled={isRefreshing || isLoading}
-          className="inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-[#0F2744]' : ''}`}
-          />
-          <span>{language === 'hi' ? 'रिफ्रेश' : 'Refresh'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isLoading || filteredApps.length === 0}
+            onClick={() => {
+              const headers = [
+                'PNO',
+                'Full Name',
+                'Unit',
+                'Leave Type',
+                'Start Date',
+                'End Date',
+                'Days',
+                'Status',
+                'GD Departure No',
+                'GD Return No',
+              ];
+              const rows = filteredApps.map((app) => [
+                applicantsById[app.applicant_id]?.pno_number ?? '',
+                applicantsById[app.applicant_id]?.full_name ?? '',
+                unitsById[app.unit_id]?.name_en ?? '',
+                app.leave_type,
+                app.start_date,
+                app.end_date,
+                app.current_recommended_days,
+                app.status,
+                app.gd_departure_no ?? '',
+                app.gd_return_no ?? '',
+              ]);
+              downloadCsv(`unit-leave-status-${getTodayIstYmd()}.csv`, headers, rows);
+            }}
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-50 sm:h-9 sm:min-h-0"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>{language === 'hi' ? 'CSV' : 'Export CSV'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleRefreshStatus()}
+            disabled={isRefreshing || isLoading}
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-[#0F2744]' : ''}`}
+            />
+            <span>{language === 'hi' ? 'रिफ्रेश' : 'Refresh'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Summary Strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-        <div className="rounded-2xl border border-emerald-200/80 bg-white p-4 shadow-2xs">
+        <button
+          type="button"
+          onClick={() => setStatusFilter((prev) => (prev === 'APPROVED' ? 'ALL' : 'APPROVED'))}
+          className={`rounded-2xl border bg-white p-4 text-left shadow-2xs transition-all ${
+            statusFilter === 'APPROVED'
+              ? 'border-emerald-500 ring-2 ring-emerald-500/20'
+              : 'border-emerald-200/80 hover:border-emerald-300'
+          }`}
+        >
           <p className="text-xs font-medium text-emerald-700">
             {language === 'hi' ? 'ऊपर से स्वीकृत' : 'Approved by Senior Authority'}
           </p>
           <p className="mt-1 text-2xl font-bold text-emerald-700">
             {counts.approved}
           </p>
-        </div>
-        <div className="rounded-2xl border border-red-200/80 bg-white p-4 shadow-2xs">
+        </button>
+        <button
+          type="button"
+          onClick={() => setStatusFilter((prev) => (prev === 'REJECTED' ? 'ALL' : 'REJECTED'))}
+          className={`rounded-2xl border bg-white p-4 text-left shadow-2xs transition-all ${
+            statusFilter === 'REJECTED'
+              ? 'border-red-500 ring-2 ring-red-500/20'
+              : 'border-red-200/80 hover:border-red-300'
+          }`}
+        >
           <p className="text-xs font-medium text-red-700">
             {language === 'hi' ? 'अस्वीकृत' : 'Rejected'}
           </p>
           <p className="mt-1 text-2xl font-bold text-red-700">{counts.rejected}</p>
-        </div>
-        <div className="rounded-2xl border border-sky-200/80 bg-white p-4 shadow-2xs">
+        </button>
+        <button
+          type="button"
+          onClick={() => setStatusFilter((prev) => (prev === 'DEPARTED' ? 'ALL' : 'DEPARTED'))}
+          className={`rounded-2xl border bg-white p-4 text-left shadow-2xs transition-all ${
+            statusFilter === 'DEPARTED'
+              ? 'border-sky-500 ring-2 ring-sky-500/20'
+              : 'border-sky-200/80 hover:border-sky-300'
+          }`}
+        >
           <p className="text-xs font-medium text-sky-700">
             {language === 'hi' ? 'वर्तमान में अवकाश पर' : 'On Leave / Departed'}
           </p>
           <p className="mt-1 text-2xl font-bold text-sky-700">{counts.departed}</p>
-        </div>
-        <div className="rounded-2xl border border-rose-200/80 bg-white p-4 shadow-2xs">
+        </button>
+        <button
+          type="button"
+          onClick={() => setStatusFilter((prev) => (prev === 'OVERSTAY' ? 'ALL' : 'OVERSTAY'))}
+          className={`rounded-2xl border bg-white p-4 text-left shadow-2xs transition-all ${
+            statusFilter === 'OVERSTAY'
+              ? 'border-rose-500 ring-2 ring-rose-500/20'
+              : 'border-rose-200/80 hover:border-rose-300'
+          }`}
+        >
           <p className="text-xs font-medium text-rose-700">
             {language === 'hi' ? 'विलंब / ओवरस्टे' : 'Overstay'}
           </p>
           <p className="mt-1 text-2xl font-bold text-rose-700">{counts.overstay}</p>
-        </div>
+        </button>
       </div>
 
       {/* Filters */}
@@ -687,11 +810,9 @@ export function UnitLeaveStatusView() {
         </div>
       ) : viewMode === 'CALENDAR' ? (
         <UnitLeaveCalendar
-          entries={applications
-            .filter(
-              (a) =>
-                (unitFilter === 'ALL' || a.unit_id === unitFilter) &&
-                ['APPROVED', 'DEPARTED', 'OVERSTAY'].includes(a.status)
+          entries={filteredApps
+            .filter((a) =>
+              ['APPROVED', 'DEPARTED', 'OVERSTAY', 'RETURNED'].includes(a.status)
             )
             .map((app) => {
               const applicant = applicantsById[app.applicant_id] ?? null;
@@ -741,13 +862,26 @@ export function UnitLeaveStatusView() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="text-sm font-semibold text-slate-900">
+                      <button
+                        type="button"
+                        onClick={() => openLeaveProfileForApp(app)}
+                        className="text-left text-sm font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                      >
                         {applicant?.full_name ?? '—'}
-                      </p>
+                      </button>
                       <p className="font-mono text-[11px] text-slate-500">
                         {applicant ? applicant.pno_number || 'Gazetted' : '—'}
                         {rank ? ` · ${rank.code}` : ''}
                       </p>
+                      {(app.contact_mobile || applicant?.mobile) && (
+                        <a
+                          href={`tel:${app.contact_mobile || applicant?.mobile}`}
+                          className="mt-0.5 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[#0F2744] hover:underline"
+                        >
+                          <Phone className="h-3 w-3 text-emerald-600" />
+                          <span>{app.contact_mobile || applicant?.mobile}</span>
+                        </a>
+                      )}
                     </div>
                     <span
                       className={`inline-flex shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -848,9 +982,13 @@ export function UnitLeaveStatusView() {
                   return (
                     <tr key={app.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3.5">
-                        <p className="font-semibold text-slate-900">
+                        <button
+                          type="button"
+                          onClick={() => openLeaveProfileForApp(app)}
+                          className="text-left font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                        >
                           {applicant?.full_name ?? '—'}
-                        </p>
+                        </button>
                         <p className="font-mono text-[11px] text-slate-500">
                           {applicant?.pno_number ?? '—'}
                           {rank
@@ -859,6 +997,15 @@ export function UnitLeaveStatusView() {
                               } (${rank.code})`
                             : ''}
                         </p>
+                        {(app.contact_mobile || applicant?.mobile) && (
+                          <a
+                            href={`tel:${app.contact_mobile || applicant?.mobile}`}
+                            className="mt-0.5 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[#0F2744] hover:underline"
+                          >
+                            <Phone className="h-3 w-3 text-emerald-600" />
+                            <span>{app.contact_mobile || applicant?.mobile}</span>
+                          </a>
+                        )}
                       </td>
                       <td className="px-4 py-3.5 text-xs">
                         <p className="font-medium text-slate-800">
@@ -1019,6 +1166,46 @@ export function UnitLeaveStatusView() {
               language={language}
             />
 
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs space-y-2">
+              <p className="font-semibold text-slate-800">{detailApp.reason}</p>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+                {detailApp.leave_address && (
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                    <span>{detailApp.leave_address}</span>
+                  </span>
+                )}
+                {(detailApp.contact_mobile || applicantsById[detailApp.applicant_id]?.mobile) && (
+                  <a
+                    href={`tel:${detailApp.contact_mobile || applicantsById[detailApp.applicant_id]?.mobile}`}
+                    className="inline-flex items-center gap-1 font-mono font-semibold text-[#0F2744] hover:underline"
+                  >
+                    <Phone className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>{detailApp.contact_mobile || applicantsById[detailApp.applicant_id]?.mobile}</span>
+                  </a>
+                )}
+                {detailApp.gd_departure_no && (
+                  <span className="font-mono">
+                    {language === 'hi' ? 'रवानगी जीडी:' : 'Dep GD:'} {detailApp.gd_departure_no}
+                  </span>
+                )}
+                {detailApp.gd_return_no && (
+                  <span className="font-mono">
+                    {language === 'hi' ? 'आमद जीडी:' : 'Ret GD:'} {detailApp.gd_return_no}
+                  </span>
+                )}
+              </div>
+              {detailApp.attachment_path && (
+                <div className="pt-1">
+                  <AttachmentViewButton
+                    attachmentPath={detailApp.attachment_path}
+                    attachmentName={detailApp.attachment_name}
+                    compact
+                  />
+                </div>
+              )}
+            </div>
+
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                 {language === 'hi'
@@ -1087,7 +1274,7 @@ export function UnitLeaveStatusView() {
                 onClick={() => setDetailApp(null)}
                 className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
               >
-                Close
+                {language === 'hi' ? 'बंद करें' : 'Close'}
               </button>
             </div>
           </div>
@@ -1098,6 +1285,13 @@ export function UnitLeaveStatusView() {
         applicationId={passAppId}
         onClose={() => setPassAppId(null)}
       />
+
+      {leaveProfileTarget && (
+        <PersonnelLeaveProfileDrawer
+          profile={leaveProfileTarget}
+          onClose={() => setLeaveProfileTarget(null)}
+        />
+      )}
     </div>
   );
 }

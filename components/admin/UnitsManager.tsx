@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
   BookOpenCheck,
@@ -14,6 +15,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
@@ -213,16 +215,46 @@ async function fetchUnitsAuthorityData(): Promise<{
   };
 }
 
-export function UnitsManager() {
+export interface UnitsManagerProps {
+  initialFilter?: string;
+  initialSearch?: string;
+}
+
+type UnitsSpecialFilter = 'NONE' | 'UNCONFIGURED' | 'MISSING_MUNSHI';
+
+function parseUnitsSpecialFilter(val?: string): UnitsSpecialFilter {
+  const lower = (val ?? '').trim().toLowerCase();
+  if (lower === 'unconfigured') return 'UNCONFIGURED';
+  if (lower === 'missing_munshi') return 'MISSING_MUNSHI';
+  return 'NONE';
+}
+
+export function UnitsManager({
+  initialFilter,
+  initialSearch,
+}: UnitsManagerProps = {}) {
   const { language } = useLanguage();
   const toast = useToast();
+  const router = useRouter();
   const [units, setUnits] = useState<Unit[]>([]);
   const [seats, setSeats] = useState<Seat[]>([]);
   const [routingRows, setRoutingRows] = useState<RoutingMatrix[]>([]);
   const [officersById, setOfficersById] = useState<Record<string, OfficerOption>>({});
   const [isLoading, setIsLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialSearch ?? '');
   const [categoryFilter, setCategoryFilter] = useState<FilterCategory>('ALL');
+  const [specialFilter, setSpecialFilter] = useState<UnitsSpecialFilter>(() =>
+    parseUnitsSpecialFilter(initialFilter)
+  );
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      if (initialSearch !== undefined) setSearchQuery(initialSearch);
+      if (initialFilter !== undefined) {
+        setSpecialFilter(parseUnitsSpecialFilter(initialFilter));
+      }
+    });
+  }, [initialFilter, initialSearch]);
 
   // Add / Edit Unit Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -412,6 +444,13 @@ export function UnitsManager() {
   const filteredUnits = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return units.filter((unit) => {
+      if (specialFilter === 'UNCONFIGURED') {
+        if (!unit.is_active || routingByUnitId.has(unit.id)) return false;
+      } else if (specialFilter === 'MISSING_MUNSHI') {
+        if (!unit.is_active || Boolean(unit.gd_unit_id) || Boolean(unit.munshi_user_id)) {
+          return false;
+        }
+      }
       if (categoryFilter === 'GD_DESKS') {
         if (!unit.is_active || unit.gd_unit_id) return false;
       } else if (
@@ -441,7 +480,7 @@ export function UnitsManager() {
         (munshi?.pno_number ?? '').toLowerCase().includes(q)
       );
     });
-  }, [units, searchQuery, categoryFilter, routingByUnitId, seatsById, officersById]);
+  }, [units, searchQuery, categoryFilter, specialFilter, routingByUnitId, seatsById, officersById]);
 
   function openAddModal() {
     setEditingUnit(null);
@@ -1069,10 +1108,41 @@ export function UnitsManager() {
                 ? 'इकाई, सीट या प्रभारी खोजें...'
                 : 'Search unit, seat, or officer...'
             }
-            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
+
+      {specialFilter !== 'NONE' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2 text-xs text-amber-900">
+          <span>
+            {specialFilter === 'UNCONFIGURED'
+              ? `Showing active units without routing setup (${filteredUnits.length})`
+              : `Showing GD desk units missing a linked Munshi (${filteredUnits.length})`}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setSpecialFilter('NONE');
+              router.replace('/admin/units', { scroll: false });
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+          >
+            <X className="h-3 w-3" />
+            <span>Show All Units</span>
+          </button>
+        </div>
+      )}
 
       {/* Units Table & Mobile Cards */}
       {isLoading ? (

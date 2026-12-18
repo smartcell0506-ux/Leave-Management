@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Eye,
@@ -8,7 +8,10 @@ import {
   History,
   Printer,
   RefreshCw,
+  RotateCcw,
+  Search,
   Trash2,
+  X,
   XCircle,
 } from 'lucide-react';
 import { useAuth } from '@/components/providers/AuthProvider';
@@ -31,12 +34,24 @@ import {
 } from '@/lib/leave-schedule';
 import type { LeaveApplication } from '@/types/database';
 
-export function LeaveHistoryView() {
+export interface LeaveHistoryViewProps {
+  initialAppId?: string;
+}
+
+type HistoryStatusFilter = 'ALL' | 'APPROVED_FAMILY' | 'PENDING' | 'REJECTED' | 'CLOSED';
+
+export function LeaveHistoryView({
+  initialAppId = '',
+}: LeaveHistoryViewProps = {}) {
   const { profile } = useAuth();
   const { language } = useLanguage();
   const toast = useToast();
 
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<HistoryStatusFilter>('ALL');
+  const [leaveTypeFilter, setLeaveTypeFilter] = useState<string>('ALL');
+  const [yearFilter, setYearFilter] = useState<string>('ALL');
   const [trackingApp, setTrackingApp] = useState<LeaveApplication | null>(null);
   const [withdrawTarget, setWithdrawTarget] = useState<LeaveApplication | null>(null);
   const [isWithdrawing, setIsWithdrawing] = useState(false);
@@ -44,6 +59,7 @@ export function LeaveHistoryView() {
   const [cancelReason, setCancelReason] = useState('');
   const [isCancelling, setIsCancelling] = useState(false);
   const [passAppId, setPassAppId] = useState<string | null>(null);
+  const autoOpenedAppRef = useRef<string | null>(null);
   const profileId = profile?.id ?? null;
   const profileRankId = profile?.rank_id ?? null;
 
@@ -86,6 +102,81 @@ export function LeaveHistoryView() {
       document.removeEventListener('visibilitychange', tick);
     };
   }, []);
+
+  useEffect(() => {
+    if (isLoading || !initialAppId) return;
+    if (autoOpenedAppRef.current === initialAppId) return;
+    const match = applications.find((a) => a.id === initialAppId);
+    if (!match) return;
+    autoOpenedAppRef.current = initialAppId;
+    queueMicrotask(() => setTrackingApp(match));
+  }, [isLoading, initialAppId, applications]);
+
+  const availableYears = useMemo(() => {
+    const yrs = new Set<string>();
+    for (const a of applications) {
+      if (a.start_date && a.start_date.length >= 4) {
+        yrs.add(a.start_date.slice(0, 4));
+      }
+    }
+    return Array.from(yrs).sort((a, b) => b.localeCompare(a));
+  }, [applications]);
+
+  const hasActiveLeave = useMemo(
+    () =>
+      applications.some((a) =>
+        ['PENDING', 'APPROVED', 'DEPARTED', 'OVERSTAY'].includes(a.status)
+      ),
+    [applications]
+  );
+
+  const filteredApplications = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return applications.filter((a) => {
+      if (statusFilter === 'APPROVED_FAMILY') {
+        if (!['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(a.status)) {
+          return false;
+        }
+      } else if (statusFilter === 'PENDING') {
+        if (a.status !== 'PENDING') return false;
+      } else if (statusFilter === 'REJECTED') {
+        if (a.status !== 'REJECTED') return false;
+      } else if (statusFilter === 'CLOSED') {
+        if (!['EXPIRED', 'CANCELLED'].includes(a.status)) return false;
+      }
+      if (leaveTypeFilter !== 'ALL' && a.leave_type !== leaveTypeFilter) return false;
+      if (yearFilter !== 'ALL' && !a.start_date.startsWith(`${yearFilter}-`)) {
+        return false;
+      }
+      if (!q) return true;
+      const refId = `#${a.id.slice(0, 8).toUpperCase()}`.toLowerCase();
+      return (
+        refId.includes(q) ||
+        a.id.toLowerCase().includes(q) ||
+        a.leave_type.toLowerCase().includes(q) ||
+        a.reason.toLowerCase().includes(q) ||
+        (a.gd_departure_no ?? '').toLowerCase().includes(q) ||
+        (a.gd_return_no ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [applications, searchQuery, statusFilter, leaveTypeFilter, yearFilter]);
+
+  function getActionOfficerLabel(app: LeaveApplication): string | null {
+    const logs = logsByApp[app.id] ?? [];
+    if (['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(app.status)) {
+      const approveLog = [...logs].reverse().find((l) => l.action === 'APPROVE');
+      return approveLog
+        ? `${approveLog.actor_name} (${getSeatLabel(approveLog.actor_seat_id)})`
+        : app.approved_by_officer_name || null;
+    }
+    if (app.status === 'REJECTED') {
+      const rejectLog = [...logs].reverse().find((l) => l.action === 'REJECT');
+      return rejectLog
+        ? `${rejectLog.actor_name} (${getSeatLabel(rejectLog.actor_seat_id)})`
+        : null;
+    }
+    return null;
+  }
 
   const summary = useMemo(() => {
     const total = applications.length;
@@ -202,41 +293,141 @@ export function LeaveHistoryView() {
         </div>
       </div>
 
-      {/* Summary Cards */}
+      {/* Summary Cards (Click to Filter) */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+        <button
+          type="button"
+          onClick={() => setStatusFilter('ALL')}
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            statusFilter === 'ALL'
+              ? 'border-[#0F2744] bg-[#0F2744]/5 ring-2 ring-[#0F2744]/15'
+              : 'border-slate-200 bg-white hover:border-slate-300'
+          }`}
+        >
           <p className="text-xs font-medium text-slate-500">
             {language === 'hi' ? 'कुल आवेदन' : 'Total Applied'}
           </p>
           <p className="mt-1.5 text-2xl font-bold text-slate-900">{summary.total}</p>
-        </div>
+        </button>
 
-        <div className="rounded-2xl border border-emerald-200/80 bg-white p-4 shadow-2xs">
+        <button
+          type="button"
+          onClick={() =>
+            setStatusFilter((prev) =>
+              prev === 'APPROVED_FAMILY' ? 'ALL' : 'APPROVED_FAMILY'
+            )
+          }
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            statusFilter === 'APPROVED_FAMILY'
+              ? 'border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-500/20'
+              : 'border-emerald-200/80 bg-white hover:border-emerald-300'
+          }`}
+        >
           <p className="text-xs font-medium text-emerald-700">
             {language === 'hi' ? 'स्वीकृत' : 'Approved'}
           </p>
           <p className="mt-1.5 text-2xl font-bold text-emerald-700">
             {summary.approved}
           </p>
-        </div>
+        </button>
 
-        <div className="rounded-2xl border border-amber-200/80 bg-white p-4 shadow-2xs">
+        <button
+          type="button"
+          onClick={() =>
+            setStatusFilter((prev) => (prev === 'PENDING' ? 'ALL' : 'PENDING'))
+          }
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            statusFilter === 'PENDING'
+              ? 'border-amber-500 bg-amber-50/70 ring-2 ring-amber-500/20'
+              : 'border-amber-200/80 bg-white hover:border-amber-300'
+          }`}
+        >
           <p className="text-xs font-medium text-amber-700">
             {language === 'hi' ? 'लंबित' : 'Pending'}
           </p>
           <p className="mt-1.5 text-2xl font-bold text-amber-700">
             {summary.pending}
           </p>
-        </div>
+        </button>
 
-        <div className="rounded-2xl border border-red-200/80 bg-white p-4 shadow-2xs">
+        <button
+          type="button"
+          onClick={() =>
+            setStatusFilter((prev) => (prev === 'REJECTED' ? 'ALL' : 'REJECTED'))
+          }
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+            statusFilter === 'REJECTED'
+              ? 'border-red-500 bg-red-50/70 ring-2 ring-red-500/20'
+              : 'border-red-200/80 bg-white hover:border-red-300'
+          }`}
+        >
           <p className="text-xs font-medium text-red-700">
             {language === 'hi' ? 'अस्वीकृत' : 'Rejected'}
           </p>
           <p className="mt-1.5 text-2xl font-bold text-red-700">
             {summary.rejected}
           </p>
+        </button>
+      </div>
+
+      {/* Filter Bar */}
+      <div className="grid gap-2.5 rounded-2xl border border-slate-200 bg-white p-3.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="relative sm:col-span-2 lg:col-span-2">
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={
+              language === 'hi'
+                ? 'रेफ आईडी, कारण या जीडी सं. खोजें...'
+                : 'Search Ref ID, Reason, or GD No...'
+            }
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
+
+        <select
+          aria-label="Filter by Leave Type"
+          value={leaveTypeFilter}
+          onChange={(e) => setLeaveTypeFilter(e.target.value)}
+          className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+        >
+          <option value="ALL">
+            {language === 'hi' ? 'सभी अवकाश प्रकार' : 'All Leave Types'}
+          </option>
+          {(['CL', 'EL', 'CCL', 'MEDICAL'] as const).map((lt) => (
+            <option key={lt} value={lt}>
+              {lt}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="Filter by Year"
+          value={yearFilter}
+          onChange={(e) => setYearFilter(e.target.value)}
+          className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+        >
+          <option value="ALL">
+            {language === 'hi' ? 'सभी वर्ष' : 'All Years'}
+          </option>
+          {availableYears.map((yr) => (
+            <option key={yr} value={yr}>
+              {yr}
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* Applications List */}
@@ -262,27 +453,36 @@ export function LeaveHistoryView() {
             <span>{language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}</span>
           </button>
         </div>
-      ) : applications.length === 0 ? (
+      ) : filteredApplications.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <History className="mx-auto h-8 w-8 text-slate-400" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
-            {language === 'hi'
-              ? 'अभी तक कोई अवकाश आवेदन नहीं है'
-              : 'No leave applications yet'}
+            {applications.length === 0
+              ? language === 'hi'
+                ? 'अभी तक कोई अवकाश आवेदन नहीं है'
+                : 'No leave applications yet'
+              : language === 'hi'
+                ? 'फ़िल्टर से मेल खाने वाला कोई आवेदन नहीं मिला'
+                : 'No matching applications found'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            {language === 'hi'
-              ? 'नया अवकाश आवेदन करने के लिए ऊपर "नया आवेदन" बटन पर क्लिक करें।'
-              : 'Click "Apply for Leave" above to submit your first application.'}
+            {applications.length === 0
+              ? language === 'hi'
+                ? 'नया अवकाश आवेदन करने के लिए ऊपर "नया आवेदन" बटन पर क्लिक करें।'
+                : 'Click "Apply for Leave" above to submit your first application.'
+              : language === 'hi'
+                ? 'फ़िल्टर बदलकर पुनः देखें।'
+                : 'Try clearing or adjusting your filters.'}
           </p>
         </div>
       ) : (
         <>
           {/* Mobile Card View (< 768px) */}
           <div className="space-y-3 md:hidden">
-            {applications.map((app) => {
+            {filteredApplications.map((app) => {
               const refId = `#${app.id.slice(0, 8).toUpperCase()}`;
               const withdrawable = canWithdrawApplication(app, logsByApp);
+              const actionOfficer = getActionOfficerLabel(app);
               const pendingInfo =
                 app.status === 'PENDING'
                   ? getPendingDuration(app.stage_received_at, nowMs, language)
@@ -322,7 +522,7 @@ export function LeaveHistoryView() {
 
                   <div className="mt-2.5 rounded-xl bg-slate-50 px-3 py-2 text-xs">
                     <p className="font-medium text-slate-800">
-                      {getSeatLabel(app.current_seat_id)}
+                      {actionOfficer ?? getSeatLabel(app.current_seat_id)}
                     </p>
                     {pendingInfo && (
                       <p
@@ -401,6 +601,19 @@ export function LeaveHistoryView() {
                         </span>
                       </button>
                     )}
+
+                    {!hasActiveLeave &&
+                      ['RETURNED', 'REJECTED', 'EXPIRED', 'CANCELLED'].includes(
+                        app.status
+                      ) && (
+                        <Link
+                          href={`/applicant/apply?leaveType=${encodeURIComponent(app.leave_type)}&days=${app.applied_days}&reason=${encodeURIComponent(app.reason)}${app.leave_address ? `&address=${encodeURIComponent(app.leave_address)}` : ''}`}
+                          className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>{language === 'hi' ? 'पुनः आवेदन' : 'Re-apply'}</span>
+                        </Link>
+                      )}
                   </div>
                 </div>
               );
@@ -437,9 +650,10 @@ export function LeaveHistoryView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {applications.map((app) => {
+                {filteredApplications.map((app) => {
                   const refId = `#${app.id.slice(0, 8).toUpperCase()}`;
                   const withdrawable = canWithdrawApplication(app, logsByApp);
+                  const actionOfficer = getActionOfficerLabel(app);
                   const pendingInfo =
                     app.status === 'PENDING'
                       ? getPendingDuration(app.stage_received_at, nowMs, language)
@@ -499,8 +713,8 @@ export function LeaveHistoryView() {
                             )}
                           </div>
                         ) : (
-                          <span className="text-slate-400">
-                            {getSeatLabel(app.current_seat_id)}
+                          <span className="text-slate-600">
+                            {actionOfficer ?? getSeatLabel(app.current_seat_id)}
                           </span>
                         )}
                       </td>
@@ -573,6 +787,19 @@ export function LeaveHistoryView() {
                               </span>
                             </button>
                           )}
+
+                          {!hasActiveLeave &&
+                            ['RETURNED', 'REJECTED', 'EXPIRED', 'CANCELLED'].includes(
+                              app.status
+                            ) && (
+                              <Link
+                                href={`/applicant/apply?leaveType=${encodeURIComponent(app.leave_type)}&days=${app.applied_days}&reason=${encodeURIComponent(app.reason)}${app.leave_address ? `&address=${encodeURIComponent(app.leave_address)}` : ''}`}
+                                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                <span>{language === 'hi' ? 'पुनः आवेदन' : 'Re-apply'}</span>
+                              </Link>
+                            )}
                         </div>
                       </td>
                     </tr>
@@ -606,6 +833,12 @@ export function LeaveHistoryView() {
         onConfirmCancel={handleConfirmCancelApproved}
         passAppId={passAppId}
         onClosePass={() => setPassAppId(null)}
+        onOpenPass={(id) => setPassAppId(id)}
+        onRequestWithdraw={(app) => setWithdrawTarget(app)}
+        onRequestCancel={(app) => {
+          setCancelTarget(app);
+          setCancelReason('');
+        }}
       />
     </div>
   );

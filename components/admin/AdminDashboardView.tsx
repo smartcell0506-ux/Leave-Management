@@ -4,14 +4,17 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   BarChart3,
   CalendarClock,
   CheckCircle2,
   Clock,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   Gauge,
   LayoutDashboard,
+  ListChecks,
   Loader2,
   Printer,
   RefreshCw,
@@ -21,8 +24,13 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { fetchAllRange } from '@/lib/supabase/pagination';
+import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import {
+  PersonnelLeaveProfileDrawer,
+  type DrawerPersonnelProfile,
+} from '@/components/admin/PersonnelLeaveProfileDrawer';
 import { EmblemPlaceholder } from '@/components/EmblemPlaceholder';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
@@ -238,8 +246,10 @@ async function fetchExecutiveDashboardData(
 }
 
 export function AdminDashboardView() {
+  const { profile } = useAuth();
   const { language } = useLanguage();
   const toast = useToast();
+  const isSuperAdmin = profile?.role === 'SUPER_ADMIN';
 
   const [data, setData] = useState<ExecutiveDashboardData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -264,6 +274,39 @@ export function AdminDashboardView() {
   const [exportUnitId, setExportUnitId] = useState('ALL');
   const [exportLeaveType, setExportLeaveType] = useState<'ALL' | LeaveType>('ALL');
   const [exportStatus, setExportStatus] = useState<'ALL' | ApplicationStatus>('ALL');
+  const [leaveProfileTarget, setLeaveProfileTarget] =
+    useState<DrawerPersonnelProfile | null>(null);
+
+  function openLeaveProfileForApplicant(applicantId: string, fallbackUnitId?: string) {
+    if (!data) return;
+    const person = data.profiles.find((p) => p.id === applicantId);
+    if (!person) return;
+    const rank = person.rank_id ? data.ranksById[person.rank_id] ?? null : null;
+    const targetUnitId = person.unit_id ?? fallbackUnitId ?? null;
+    const unit = targetUnitId
+      ? data.units.find((u) => u.id === targetUnitId) ?? null
+      : null;
+    setLeaveProfileTarget({
+      id: person.id,
+      full_name: person.full_name,
+      pno_number: person.pno_number,
+      mobile: person.mobile,
+      cug_number: person.cug_number,
+      rank,
+      unit,
+    });
+  }
+
+  function openMonthExport(monthIndex: number, yearStr: string) {
+    const mStr = String(monthIndex + 1).padStart(2, '0');
+    const lastDay = new Date(Number(yearStr), monthIndex + 1, 0).getDate();
+    setExportFromDate(`${yearStr}-${mStr}-01`);
+    setExportToDate(`${yearStr}-${mStr}-${String(lastDay).padStart(2, '0')}`);
+    setExportUnitId('ALL');
+    setExportLeaveType('ALL');
+    setExportStatus('ALL');
+    setIsExportOpen(true);
+  }
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 60000);
@@ -856,6 +899,25 @@ export function AdminDashboardView() {
             </span>
           </Link>
 
+          {isSuperAdmin && (
+            <>
+              <Link
+                href="/admin/master-leaves"
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold whitespace-nowrap text-indigo-900 shadow-2xs transition-colors hover:bg-indigo-100 sm:h-9 sm:min-h-0"
+              >
+                <ListChecks className="h-4 w-4 shrink-0" />
+                <span>{language === 'hi' ? 'मास्टर ट्रैकर' : 'Master Tracker'}</span>
+              </Link>
+              <Link
+                href="/admin/transfer-requests"
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 text-xs font-semibold whitespace-nowrap text-amber-900 shadow-2xs transition-colors hover:bg-amber-100 sm:h-9 sm:min-h-0"
+              >
+                <ArrowLeftRight className="h-4 w-4 shrink-0" />
+                <span>{language === 'hi' ? 'अनुरोध / रीसेट' : 'Requests / Resets'}</span>
+              </Link>
+            </>
+          )}
+
           <button
             type="button"
             onClick={() => window.print()}
@@ -905,7 +967,7 @@ export function AdminDashboardView() {
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             <Link
-              href="/admin/routing"
+              href="/admin/routing?filter=unconfigured"
               className="rounded-xl border border-amber-200/80 bg-white px-3 py-2 text-xs transition-colors hover:border-[#0F2744]/40"
             >
               <p className="text-[11px] text-slate-500">
@@ -916,7 +978,11 @@ export function AdminDashboardView() {
               </p>
             </Link>
             <Link
-              href="/admin/seats"
+              href={
+                readinessStats.vacantSeats > 0
+                  ? '/admin/seats?filter=vacant'
+                  : '/admin/seats?filter=missing_phone'
+              }
               className="rounded-xl border border-amber-200/80 bg-white px-3 py-2 text-xs transition-colors hover:border-[#0F2744]/40"
             >
               <p className="text-[11px] text-slate-500">
@@ -930,7 +996,7 @@ export function AdminDashboardView() {
               </p>
             </Link>
             <Link
-              href="/admin/units"
+              href="/admin/units?filter=missing_munshi"
               className="rounded-xl border border-amber-200/80 bg-white px-3 py-2 text-xs transition-colors hover:border-[#0F2744]/40"
             >
               <p className="text-[11px] text-slate-500">
@@ -941,7 +1007,7 @@ export function AdminDashboardView() {
               </p>
             </Link>
             <Link
-              href="/admin/users"
+              href="/admin/users?filter=missing_mobile"
               className="rounded-xl border border-amber-200/80 bg-white px-3 py-2 text-xs transition-colors hover:border-[#0F2744]/40"
             >
               <p className="text-[11px] text-slate-500">
@@ -981,7 +1047,14 @@ export function AdminDashboardView() {
       )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-sky-200/80 bg-white p-5 shadow-2xs">
+        <Link
+          href={
+            isSuperAdmin
+              ? '/admin/master-leaves?status=DEPARTED'
+              : '/authority/unit-status?status=DEPARTED'
+          }
+          className="block rounded-2xl border border-sky-200/80 bg-white p-5 shadow-2xs transition-all hover:border-sky-400 hover:shadow-sm"
+        >
           <div className="flex items-center justify-between">
             <p className="text-xs font-semibold text-sky-800">
               {language === 'hi' ? 'कुल अवकाश पर' : 'Currently On Leave'}
@@ -994,13 +1067,18 @@ export function AdminDashboardView() {
           <p className="mt-1 text-[11px] text-slate-500">
             {language === 'hi' ? 'जीडी रवानगी (DEPARTED)' : 'Active DEPARTED personnel'}
           </p>
-        </div>
+        </Link>
 
-        <div
-          className={`rounded-2xl border p-5 shadow-2xs ${
+        <Link
+          href={
+            isSuperAdmin
+              ? '/admin/master-leaves?status=OVERSTAY'
+              : '/authority/unit-status?status=OVERSTAY'
+          }
+          className={`block rounded-2xl border p-5 shadow-2xs transition-all hover:shadow-sm ${
             kpis.overstay > 0
-              ? 'border-red-300 bg-red-50/50'
-              : 'border-slate-200 bg-white'
+              ? 'border-red-300 bg-red-50/50 hover:border-red-400'
+              : 'border-slate-200 bg-white hover:border-slate-300'
           }`}
         >
           <div className="flex items-center justify-between">
@@ -1033,9 +1111,16 @@ export function AdminDashboardView() {
               ? 'आमद समय-सीमा से अधिक (OVERSTAY)'
               : 'Past 12:00 PM return deadline'}
           </p>
-        </div>
+        </Link>
 
-        <div className="rounded-2xl border border-amber-200/80 bg-white p-5 shadow-2xs">
+        <Link
+          href={
+            isSuperAdmin
+              ? '/admin/master-leaves?status=PENDING'
+              : '/authority/pending'
+          }
+          className="block rounded-2xl border border-amber-200/80 bg-white p-5 shadow-2xs transition-all hover:border-amber-400 hover:shadow-sm"
+        >
           <div className="flex items-center justify-between">
             <p className="text-xs font-semibold text-amber-800">
               {language === 'hi' ? 'लंबित आवेदन' : 'Pending Approvals'}
@@ -1052,9 +1137,16 @@ export function AdminDashboardView() {
                 ? `SLA अतिदेय (L1–L3): ${kpis.overduePendingCount}`
                 : `SLA Overdue (L1–L3): ${kpis.overduePendingCount}`}
           </p>
-        </div>
+        </Link>
 
-        <div className="rounded-2xl border border-emerald-200/80 bg-white p-5 shadow-2xs">
+        <Link
+          href={
+            isSuperAdmin
+              ? '/admin/master-leaves?slice=TODAY_MOVEMENTS'
+              : '/authority/unit-status'
+          }
+          className="block rounded-2xl border border-emerald-200/80 bg-white p-5 shadow-2xs transition-all hover:border-emerald-400 hover:shadow-sm"
+        >
           <div className="flex items-center justify-between">
             <p className="text-xs font-semibold text-emerald-800">
               {language === 'hi'
@@ -1073,7 +1165,7 @@ export function AdminDashboardView() {
                 ? `रवानगी: ${kpis.departingToday} · आमद: ${kpis.returningToday}`
                 : `Departing: ${kpis.departingToday} · Returning: ${kpis.returningToday}`}
           </p>
-        </div>
+        </Link>
       </div>
 
       {/* Unit-wise / Thana-wise Leave Load Table */}
@@ -1175,12 +1267,31 @@ export function AdminDashboardView() {
                 return (
                   <div key={row.unit.id} className="space-y-1.5 p-4 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="font-semibold text-slate-900">
-                        {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
-                      </p>
-                      <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                        {row.unit.unit_type}
-                      </span>
+                      {isSuperAdmin ? (
+                        <Link
+                          href={`/admin/master-leaves?unit=${encodeURIComponent(row.unit.id)}`}
+                          className="font-semibold text-[#0F2744] hover:underline"
+                        >
+                          {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
+                        </Link>
+                      ) : (
+                        <p className="font-semibold text-slate-900">
+                          {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
+                        </p>
+                      )}
+                      <div className="flex items-center gap-1.5">
+                        {isSuperAdmin && (
+                          <Link
+                            href={`/admin/users?unit=${encodeURIComponent(row.unit.id)}`}
+                            className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[#0F2744] hover:bg-slate-50"
+                          >
+                            {language === 'hi' ? 'स्टाफ' : 'Staff'}
+                          </Link>
+                        )}
+                        <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                          {row.unit.unit_type}
+                        </span>
+                      </div>
                     </div>
                     <div className="grid grid-cols-3 gap-2 pt-1 text-center">
                       <div className="rounded bg-slate-50 p-1.5">
@@ -1261,7 +1372,25 @@ export function AdminDashboardView() {
                     return (
                       <tr key={row.unit.id} className="hover:bg-slate-50/70">
                         <td className="px-4 py-3 font-medium text-slate-900">
-                          {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
+                          {isSuperAdmin ? (
+                            <div className="flex items-center gap-2">
+                              <Link
+                                href={`/admin/master-leaves?unit=${encodeURIComponent(row.unit.id)}`}
+                                className="font-semibold text-[#0F2744] hover:underline"
+                              >
+                                {language === 'hi' ? row.unit.name_hi : row.unit.name_en}
+                              </Link>
+                              <Link
+                                href={`/admin/users?unit=${encodeURIComponent(row.unit.id)}`}
+                                title={language === 'hi' ? 'इस इकाई के कार्मिक देखें' : 'View Unit Staff'}
+                                className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-100"
+                              >
+                                {language === 'hi' ? 'स्टाफ' : 'Staff'}
+                              </Link>
+                            </div>
+                          ) : (
+                            language === 'hi' ? row.unit.name_hi : row.unit.name_en
+                          )}
                         </td>
                         <td className="px-4 py-3 text-xs text-slate-600">
                           <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-semibold">
@@ -1281,13 +1410,31 @@ export function AdminDashboardView() {
                           {availableStrength}
                         </td>
                         <td className="px-4 py-3 text-xs font-semibold text-amber-700">
-                          {row.pending}
+                          {isSuperAdmin && row.pending > 0 ? (
+                            <Link
+                              href={`/admin/master-leaves?unit=${encodeURIComponent(row.unit.id)}&status=PENDING`}
+                              className="underline-offset-2 hover:underline"
+                            >
+                              {row.pending}
+                            </Link>
+                          ) : (
+                            row.pending
+                          )}
                         </td>
                         <td className="px-4 py-3 text-xs font-bold">
                           {row.overstay > 0 ? (
-                            <span className="inline-flex rounded-full bg-red-100 px-2.5 py-0.5 text-red-700">
-                              {row.overstay}
-                            </span>
+                            isSuperAdmin ? (
+                              <Link
+                                href={`/admin/master-leaves?unit=${encodeURIComponent(row.unit.id)}&status=OVERSTAY`}
+                                className="inline-flex rounded-full bg-red-100 px-2.5 py-0.5 text-red-700 hover:bg-red-200"
+                              >
+                                {row.overstay}
+                              </Link>
+                            ) : (
+                              <span className="inline-flex rounded-full bg-red-100 px-2.5 py-0.5 text-red-700">
+                                {row.overstay}
+                              </span>
+                            )
                           ) : (
                             <span className="text-slate-400">0</span>
                           )}
@@ -1342,12 +1489,16 @@ export function AdminDashboardView() {
                     className="flex items-center justify-between gap-3 px-5 py-3.5 text-xs"
                   >
                     <div className="min-w-0">
-                      <p className="font-semibold text-slate-900">
+                      <button
+                        type="button"
+                        onClick={() => openLeaveProfileForApplicant(app.applicant_id, app.unit_id)}
+                        className="text-left font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                      >
                         {person?.full_name ?? '—'}{' '}
                         <span className="font-mono text-slate-500">
                           ({person ? person.pno_number || 'Gazetted' : '—'})
                         </span>
-                      </p>
+                      </button>
                       <p className="mt-0.5 text-slate-500">
                         {unit
                           ? language === 'hi'
@@ -1360,9 +1511,20 @@ export function AdminDashboardView() {
                           : '—'}
                       </p>
                     </div>
-                    <span className="shrink-0 rounded-full border border-red-200 bg-red-50 px-2.5 py-1 font-bold text-red-700">
-                      +{hoursLate}h late
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {isSuperAdmin && (
+                        <Link
+                          href={`/admin/master-leaves?status=OVERSTAY&search=${encodeURIComponent(person?.pno_number || person?.full_name || '')}`}
+                          title={language === 'hi' ? 'मास्टर ट्रैकर में देखें' : 'Open in Master Tracker'}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-[#0F2744] hover:bg-slate-50"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </Link>
+                      )}
+                      <span className="rounded-full border border-red-200 bg-red-50 px-2.5 py-1 font-bold text-red-700">
+                        +{hoursLate}h late
+                      </span>
+                    </div>
                   </div>
                 );
               })
@@ -1414,13 +1576,17 @@ export function AdminDashboardView() {
                     className="flex items-center justify-between gap-3 px-5 py-3.5 text-xs"
                   >
                     <div className="min-w-0">
-                      <p className="font-semibold text-slate-900">
+                      <button
+                        type="button"
+                        onClick={() => openLeaveProfileForApplicant(app.applicant_id, app.unit_id)}
+                        className="text-left font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                      >
                         {person?.full_name ?? '—'}{' '}
                         <span className="font-mono text-slate-500">
                           ({person ? person.pno_number || 'Gazetted' : '—'})
                         </span>{' '}
                         · {app.leave_type}
-                      </p>
+                      </button>
                       <p className="mt-0.5 text-slate-500">
                         {unit
                           ? language === 'hi'
@@ -1428,32 +1594,52 @@ export function AdminDashboardView() {
                             : unit.name_en
                           : '—'}{' '}
                         · Held at:{' '}
-                        <strong className="text-slate-800">
-                          {seat
-                            ? `${language === 'hi' ? seat.title_hi : seat.title_en} (${seat.seat_code})`
-                            : '—'}
-                        </strong>
+                        {isSuperAdmin && seat ? (
+                          <Link
+                            href={`/admin/seats?search=${encodeURIComponent(seat.seat_code)}`}
+                            className="font-semibold text-slate-800 hover:text-[#0F2744] hover:underline"
+                          >
+                            {language === 'hi' ? seat.title_hi : seat.title_en} ({seat.seat_code})
+                          </Link>
+                        ) : (
+                          <strong className="text-slate-800">
+                            {seat
+                              ? `${language === 'hi' ? seat.title_hi : seat.title_en} (${seat.seat_code})`
+                              : '—'}
+                          </strong>
+                        )}
                       </p>
                     </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1">
-                      <span className="rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 font-bold text-red-700">
-                        {hoursHeld}h / {limitHours ?? '∞'}h SLA
-                      </span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                          autoEscalateActive
-                            ? 'bg-sky-50 text-sky-700'
-                            : 'bg-amber-50 text-amber-800'
-                        }`}
-                      >
-                        {autoEscalateActive
-                          ? language === 'hi'
-                            ? 'एस्केलेशन पात्र'
-                            : 'Auto-Escalate Eligible'
-                          : language === 'hi'
-                            ? 'केवल अलर्ट मोड'
-                            : 'Alert Only Mode'}
-                      </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {isSuperAdmin && (
+                        <Link
+                          href={`/admin/master-leaves?slice=PENDING_24H&search=${encodeURIComponent(person?.pno_number || person?.full_name || '')}`}
+                          title={language === 'hi' ? 'मास्टर कंट्रोल रूम में खोलें' : 'Open in Master Tracker'}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-[#0F2744] hover:bg-slate-50"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </Link>
+                      )}
+                      <div className="flex flex-col items-end gap-1">
+                        <span className="rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 font-bold text-red-700">
+                          {hoursHeld}h / {limitHours ?? '∞'}h SLA
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            autoEscalateActive
+                              ? 'bg-sky-50 text-sky-700'
+                              : 'bg-amber-50 text-amber-800'
+                          }`}
+                        >
+                          {autoEscalateActive
+                            ? language === 'hi'
+                              ? 'एस्केलेशन पात्र'
+                              : 'Auto-Escalate Eligible'
+                            : language === 'hi'
+                              ? 'केवल अलर्ट मोड'
+                              : 'Alert Only Mode'}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 );
@@ -1510,11 +1696,26 @@ export function AdminDashboardView() {
                   {slaScorecard.map((row) => (
                     <tr key={row.seatId} className="hover:bg-slate-50/70">
                       <td className="px-4 py-2.5 font-medium text-slate-900">
-                        {row.seat
-                          ? language === 'hi'
-                            ? row.seat.title_hi
-                            : row.seat.title_en
-                          : row.seatId.slice(0, 8)}
+                        {isSuperAdmin ? (
+                          <Link
+                            href={`/admin/master-leaves?seat=${encodeURIComponent(row.seatId)}`}
+                            className="font-semibold text-[#0F2744] hover:underline"
+                          >
+                            {row.seat
+                              ? language === 'hi'
+                                ? row.seat.title_hi
+                                : row.seat.title_en
+                              : row.seatId.slice(0, 8)}
+                          </Link>
+                        ) : row.seat ? (
+                          language === 'hi' ? (
+                            row.seat.title_hi
+                          ) : (
+                            row.seat.title_en
+                          )
+                        ) : (
+                          row.seatId.slice(0, 8)
+                        )}
                       </td>
                       <td className="px-4 py-2.5 font-semibold text-slate-700">
                         {row.totalActions}
@@ -1577,7 +1778,17 @@ export function AdminDashboardView() {
               const cclPct = (m.CCL / monthlyTrends.maxTotal) * 100;
               const medPct = (m.MEDICAL / monthlyTrends.maxTotal) * 100;
               return (
-                <div key={m.monthIndex} className="flex items-center gap-3 text-xs">
+                <button
+                  key={m.monthIndex}
+                  type="button"
+                  onClick={() => openMonthExport(m.monthIndex, monthlyTrends.yearStr)}
+                  title={
+                    language === 'hi'
+                      ? `${m.label} का CSV निर्यात खोलें`
+                      : `Export ${m.label} CSV`
+                  }
+                  className="flex w-full items-center gap-3 rounded-lg px-1.5 py-1 text-left text-xs transition-colors hover:bg-slate-50"
+                >
                   <span className="w-10 shrink-0 font-semibold text-slate-600">
                     {m.label}
                   </span>
@@ -1614,7 +1825,7 @@ export function AdminDashboardView() {
                   <span className="w-8 shrink-0 text-right font-mono font-bold text-slate-700">
                     {m.total}
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -1764,6 +1975,15 @@ export function AdminDashboardView() {
           </div>
         </div>
       </Modal>
+
+      {leaveProfileTarget && (
+        <PersonnelLeaveProfileDrawer
+          profile={leaveProfileTarget}
+          seats={Object.values(data?.seatsById ?? {}) as Seat[]}
+          showAdminUserMgmtLink={isSuperAdmin}
+          onClose={() => setLeaveProfileTarget(null)}
+        />
+      )}
     </div>
   );
 }

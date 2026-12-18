@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Printer,
   RefreshCw,
+  RotateCcw,
   Trash2,
   UserCheck,
   XCircle,
@@ -428,30 +429,74 @@ export function ApplicantDashboardView() {
 
           <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 px-4 py-3">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-700">
-              {language === 'hi' ? 'EL उपयोग (अर्जित)' : 'EL Taken'}
+              {language === 'hi' ? 'EL उपयोग / शेष' : 'EL Taken / Remaining'}
             </p>
-            <p className="mt-1 text-lg font-bold text-indigo-900">
-              {quota.elTaken} {language === 'hi' ? 'दिन' : quota.elTaken === 1 ? 'day' : 'days'}
-            </p>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-lg font-bold text-indigo-900">
+                {quota.elTaken}d
+              </span>
+              <span className="text-xs font-medium text-indigo-700/80">
+                /{' '}
+                {quota.elRemaining !== null
+                  ? `${quota.elRemaining}d ${language === 'hi' ? 'शेष' : 'left'}`
+                  : language === 'hi'
+                    ? 'असीमित'
+                    : 'No cap'}
+              </span>
+            </div>
+            {quota.elPending > 0 && (
+              <p className="mt-0.5 text-[11px] font-medium text-amber-700">
+                +{quota.elPending}d {language === 'hi' ? 'लंबित' : 'pending'}
+              </p>
+            )}
           </div>
 
           <div className="rounded-xl border border-sky-200/80 bg-sky-50/50 px-4 py-3">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-700">
-              {language === 'hi' ? 'CCL उपयोग' : 'CCL Taken'}
+              {language === 'hi' ? 'CCL उपयोग / शेष' : 'CCL Taken / Remaining'}
             </p>
-            <p className="mt-1 text-lg font-bold text-sky-900">
-              {quota.cclTaken} {language === 'hi' ? 'दिन' : quota.cclTaken === 1 ? 'day' : 'days'}
-            </p>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-lg font-bold text-sky-900">
+                {quota.cclTaken}d
+              </span>
+              <span className="text-xs font-medium text-sky-700/80">
+                /{' '}
+                {quota.cclRemaining !== null
+                  ? `${quota.cclRemaining}d ${language === 'hi' ? 'शेष' : 'left'}`
+                  : language === 'hi'
+                    ? 'असीमित'
+                    : 'No cap'}
+              </span>
+            </div>
+            {quota.cclPending > 0 && (
+              <p className="mt-0.5 text-[11px] font-medium text-amber-700">
+                +{quota.cclPending}d {language === 'hi' ? 'लंबित' : 'pending'}
+              </p>
+            )}
           </div>
 
           <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-4 py-3">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
-              {language === 'hi' ? 'चिकित्सा अवकाश (Medical)' : 'Medical Taken'}
+              {language === 'hi' ? 'चिकित्सा उपयोग / शेष' : 'Medical Taken / Rem.'}
             </p>
-            <p className="mt-1 text-lg font-bold text-emerald-900">
-              {quota.medicalTaken}{' '}
-              {language === 'hi' ? 'दिन' : quota.medicalTaken === 1 ? 'day' : 'days'}
-            </p>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-lg font-bold text-emerald-900">
+                {quota.medicalTaken}d
+              </span>
+              <span className="text-xs font-medium text-emerald-700/80">
+                /{' '}
+                {quota.medicalRemaining !== null
+                  ? `${quota.medicalRemaining}d ${language === 'hi' ? 'शेष' : 'left'}`
+                  : language === 'hi'
+                    ? 'असीमित'
+                    : 'No cap'}
+              </span>
+            </div>
+            {quota.medicalPending > 0 && (
+              <p className="mt-0.5 text-[11px] font-medium text-amber-700">
+                +{quota.medicalPending}d {language === 'hi' ? 'लंबित' : 'pending'}
+              </p>
+            )}
           </div>
         </div>
       </section>
@@ -629,6 +674,19 @@ export function ApplicantDashboardView() {
                           </span>
                         </button>
                       )}
+
+                      {!activeApplication &&
+                        ['RETURNED', 'REJECTED', 'EXPIRED', 'CANCELLED'].includes(
+                          app.status
+                        ) && (
+                          <Link
+                            href={`/applicant/apply?leaveType=${encodeURIComponent(app.leave_type)}&days=${app.applied_days}&reason=${encodeURIComponent(app.reason)}${app.leave_address ? `&address=${encodeURIComponent(app.leave_address)}` : ''}`}
+                            className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span>{language === 'hi' ? 'पुनः आवेदन' : 'Re-apply'}</span>
+                          </Link>
+                        )}
                     </div>
                   </div>
                 );
@@ -797,6 +855,19 @@ export function ApplicantDashboardView() {
                                 </span>
                               </button>
                             )}
+
+                            {!activeApplication &&
+                              ['RETURNED', 'REJECTED', 'EXPIRED', 'CANCELLED'].includes(
+                                app.status
+                              ) && (
+                                <Link
+                                  href={`/applicant/apply?leaveType=${encodeURIComponent(app.leave_type)}&days=${app.applied_days}&reason=${encodeURIComponent(app.reason)}${app.leave_address ? `&address=${encodeURIComponent(app.leave_address)}` : ''}`}
+                                  className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                  <span>{language === 'hi' ? 'पुनः आवेदन' : 'Re-apply'}</span>
+                                </Link>
+                              )}
                           </div>
                         </td>
                       </tr>
@@ -847,6 +918,12 @@ export function ApplicantDashboardView() {
         onConfirmCancel={handleConfirmCancelApproved}
         passAppId={passAppId}
         onClosePass={() => setPassAppId(null)}
+        onOpenPass={(id) => setPassAppId(id)}
+        onRequestWithdraw={(app) => setWithdrawTarget(app)}
+        onRequestCancel={(app) => {
+          setCancelTarget(app);
+          setCancelReason('');
+        }}
       />
     </div>
   );

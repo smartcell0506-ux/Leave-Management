@@ -1,15 +1,32 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { History, Printer, Search, ShieldAlert } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Download,
+  Eye,
+  History,
+  MapPin,
+  Phone,
+  Printer,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+} from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
+import {
+  PersonnelLeaveProfileDrawer,
+  type DrawerPersonnelProfile,
+} from '@/components/admin/PersonnelLeaveProfileDrawer';
+import { AttachmentViewButton } from '@/components/ui/AttachmentViewButton';
+import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import {
   addDaysToYmd,
+  downloadCsv,
   formatDisplayDate,
   formatTimestampIst,
   getTodayIstYmd,
@@ -35,7 +52,7 @@ interface ActionHistoryRow {
   log: ApprovalLog;
   actorSeat: Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'> | null;
   application: LeaveApplication | null;
-  applicant: Pick<Profile, 'id' | 'pno_number' | 'full_name'> | null;
+  applicant: Pick<Profile, 'id' | 'pno_number' | 'full_name' | 'mobile'> | null;
   unit: Pick<Unit, 'id' | 'name_en' | 'name_hi'> | null;
   finalDecision: { en: string; hi: string } | null;
 }
@@ -155,10 +172,10 @@ async function fetchActionHistory(
       chunkIds(applicantIds).map(async (ids) => {
         const { data, error } = await supabase
           .from('profiles')
-          .select('id, pno_number, full_name')
+          .select('id, pno_number, full_name, mobile')
           .in('id', ids);
         if (error) throw error;
-        return (data ?? []) as Pick<Profile, 'id' | 'pno_number' | 'full_name'>[];
+        return (data ?? []) as Pick<Profile, 'id' | 'pno_number' | 'full_name' | 'mobile'>[];
       })
     ),
     Promise.all(
@@ -205,9 +222,9 @@ async function fetchActionHistory(
 
   const applicantsById = new Map<
     string,
-    Pick<Profile, 'id' | 'pno_number' | 'full_name'>
+    Pick<Profile, 'id' | 'pno_number' | 'full_name' | 'mobile'>
   >();
-  ((applicantsRes.data ?? []) as Pick<Profile, 'id' | 'pno_number' | 'full_name'>[]).forEach(
+  ((applicantsRes.data ?? []) as Pick<Profile, 'id' | 'pno_number' | 'full_name' | 'mobile'>[]).forEach(
     (p) => applicantsById.set(p.id, p)
   );
 
@@ -287,12 +304,17 @@ export function ActionHistoryView() {
     Array<Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi'>>
   >([]);
   const [chargeFilter, setChargeFilter] = useState<string>('ALL');
+  const [unitFilter, setUnitFilter] = useState<string>('ALL');
   const [rows, setRows] = useState<ActionHistoryRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [actionFilter, setActionFilter] = useState<ActionFilter>('ALL');
   const [includeAllHistory, setIncludeAllHistory] = useState(false);
+  const [detailRow, setDetailRow] = useState<ActionHistoryRow | null>(null);
   const [passAppId, setPassAppId] = useState<string | null>(null);
+  const [leaveProfileTarget, setLeaveProfileTarget] =
+    useState<DrawerPersonnelProfile | null>(null);
   const languageRef = useRef(language);
   const profileId = profile?.id ?? null;
   const profileSeatId = profile?.seat_id ?? null;
@@ -300,6 +322,25 @@ export function ActionHistoryView() {
   useEffect(() => {
     languageRef.current = language;
   }, [language]);
+
+  const handleRefresh = useCallback(async () => {
+    if (!profileId) return;
+    setIsRefreshing(true);
+    try {
+      const res = await fetchActionHistory(profileId, profileSeatId, includeAllHistory);
+      setSeat(res.seat);
+      setHeldSeats(res.heldSeats);
+      setRows(res.rows);
+      toast.success(language === 'hi' ? 'इतिहास अपडेट हुआ' : 'History refreshed');
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'रीफ़्रेश विफल' : 'Refresh failed',
+        err instanceof Error ? err.message : undefined
+      );
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [profileId, profileSeatId, includeAllHistory, toast, language]);
 
   useEffect(() => {
     if (!profileId) return;
@@ -331,10 +372,21 @@ export function ActionHistoryView() {
     };
   }, [profileId, profileSeatId, includeAllHistory, toast]);
 
+  const unitOptions = useMemo(() => {
+    const map = new Map<string, Pick<Unit, 'id' | 'name_en' | 'name_hi'>>();
+    rows.forEach((r) => {
+      if (r.unit) map.set(r.unit.id, r.unit);
+    });
+    return Array.from(map.values()).sort((a, b) => a.name_en.localeCompare(b.name_en));
+  }, [rows]);
+
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return rows.filter((row) => {
       if (chargeFilter !== 'ALL' && row.log.actor_seat_id !== chargeFilter) {
+        return false;
+      }
+      if (unitFilter !== 'ALL' && row.unit?.id !== unitFilter) {
         return false;
       }
       if (actionFilter !== 'ALL') {
@@ -353,9 +405,31 @@ export function ActionHistoryView() {
       const name = row.applicant?.full_name.toLowerCase() ?? '';
       const pno = (row.applicant?.pno_number ?? '').toLowerCase();
       const remarks = (row.log.remarks ?? '').toLowerCase();
-      return name.includes(q) || pno.includes(q) || remarks.includes(q);
+      const unitEn = (row.unit?.name_en ?? '').toLowerCase();
+      const unitHi = (row.unit?.name_hi ?? '').toLowerCase();
+      const lType = (row.application?.leave_type ?? '').toLowerCase();
+      return (
+        name.includes(q) ||
+        pno.includes(q) ||
+        remarks.includes(q) ||
+        unitEn.includes(q) ||
+        unitHi.includes(q) ||
+        lType.includes(q)
+      );
     });
-  }, [rows, searchQuery, actionFilter, chargeFilter]);
+  }, [rows, searchQuery, actionFilter, chargeFilter, unitFilter]);
+
+  function openLeaveProfileForRow(row: ActionHistoryRow) {
+    if (!row.applicant) return;
+    setLeaveProfileTarget({
+      id: row.applicant.id,
+      full_name: row.applicant.full_name,
+      pno_number: row.applicant.pno_number,
+      mobile: row.applicant.mobile,
+      cug_number: null,
+      unit: row.unit,
+    });
+  }
 
   if (!profile) return null;
 
@@ -380,27 +454,77 @@ export function ActionHistoryView() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setIsLoading(true);
-            setIncludeAllHistory((prev) => !prev);
-          }}
-          disabled={isLoading}
-          className={`inline-flex min-h-[38px] items-center justify-center self-start whitespace-nowrap rounded-xl border px-3.5 text-xs font-semibold transition-colors disabled:opacity-60 sm:h-9 sm:min-h-0 sm:self-auto ${
-            includeAllHistory
-              ? 'border-[#0F2744] bg-[#0F2744] text-white'
-              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-          }`}
-        >
-          {includeAllHistory
-            ? language === 'hi'
-              ? 'अवधि: संपूर्ण इतिहास'
-              : 'Archive: All Time'
-            : language === 'hi'
-              ? 'अवधि: पिछले 180 दिन'
-              : 'Scope: Last 180d'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isLoading || filteredRows.length === 0}
+            onClick={() => {
+              const headers = [
+                'PNO',
+                'Applicant Name',
+                'Unit',
+                'Leave Type',
+                'Start Date',
+                'End Date',
+                'Action',
+                'Days Rec',
+                'Remarks',
+                'Final Outcome',
+                'Action Time',
+              ];
+              const csvRows = filteredRows.map((r) => [
+                r.applicant?.pno_number ?? '',
+                r.applicant?.full_name ?? '',
+                r.unit?.name_en ?? '',
+                r.application?.leave_type ?? '',
+                r.application?.start_date ?? '',
+                r.application?.end_date ?? '',
+                r.log.action,
+                r.log.days_recommended ?? '',
+                r.log.remarks ?? '',
+                r.finalDecision?.en ?? '',
+                formatTimestampIst(r.log.created_at, 'en'),
+              ]);
+              downloadCsv(`action-history-${getTodayIstYmd()}.csv`, headers, csvRows);
+            }}
+            className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:h-9 sm:min-h-0"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleRefresh()}
+            disabled={isLoading || isRefreshing}
+            className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{language === 'hi' ? 'रिफ्रेश' : 'Refresh'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsLoading(true);
+              setIncludeAllHistory((prev) => !prev);
+            }}
+            disabled={isLoading}
+            className={`inline-flex min-h-[38px] items-center justify-center whitespace-nowrap rounded-xl border px-3.5 text-xs font-semibold transition-colors disabled:opacity-60 sm:h-9 sm:min-h-0 ${
+              includeAllHistory
+                ? 'border-[#0F2744] bg-[#0F2744] text-white'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {includeAllHistory
+              ? language === 'hi'
+                ? 'अवधि: संपूर्ण इतिहास'
+                : 'Archive: All Time'
+              : language === 'hi'
+                ? 'अवधि: पिछले 180 दिन'
+                : 'Scope: Last 180d'}
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -495,19 +619,39 @@ export function ActionHistoryView() {
           })}
         </div>
 
-        <div className="relative w-full lg:w-72">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={
-              language === 'hi'
-                ? 'नाम, पीएनओ या टिप्पणी खोजें...'
-                : 'Search name, PNO, or remarks...'
-            }
-            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
-          />
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          {unitOptions.length > 1 && (
+            <select
+              aria-label="Filter by Unit"
+              value={unitFilter}
+              onChange={(e) => setUnitFilter(e.target.value)}
+              className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0 sm:w-48"
+            >
+              <option value="ALL">
+                {language === 'hi' ? 'सभी इकाइयाँ / थाने' : 'All Units'}
+              </option>
+              {unitOptions.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {language === 'hi' ? u.name_hi : u.name_en}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <div className="relative w-full lg:w-72">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={
+                language === 'hi'
+                  ? 'नाम, पीएनओ, थाना या टिप्पणी खोजें...'
+                  : 'Search name, PNO, unit, remarks...'
+              }
+              className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+            />
+          </div>
         </div>
       </div>
 
@@ -547,9 +691,17 @@ export function ActionHistoryView() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-slate-900">
-                        {applicant?.full_name ?? '—'}
-                      </p>
+                      {applicant ? (
+                        <button
+                          type="button"
+                          onClick={() => openLeaveProfileForRow({ log, actorSeat, application, applicant, unit, finalDecision })}
+                          className="truncate text-left text-sm font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                        >
+                          {applicant.full_name}
+                        </button>
+                      ) : (
+                        <p className="truncate text-sm font-semibold text-slate-900">—</p>
+                      )}
                       <p className="font-mono text-[11px] text-slate-500">
                         {applicant?.pno_number || 'Gazetted'}
                         {unit
@@ -589,7 +741,8 @@ export function ActionHistoryView() {
                           {application.leave_type}
                         </span>{' '}
                         ({log.days_recommended ?? application.current_recommended_days}d) ·{' '}
-                        {formatDisplayDate(application.start_date, language)}
+                        {formatDisplayDate(application.start_date, language)} –{' '}
+                        {formatDisplayDate(application.end_date, language)}
                       </p>
                     )}
                     {heldSeats.length > 1 && actorSeat && (
@@ -609,19 +762,47 @@ export function ActionHistoryView() {
                       {formatTimestampIst(log.created_at, language)}
                     </p>
                   </div>
-                  {application &&
-                    ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(
-                      application.status
-                    ) && (
+                  {application && (
+                    <div
+                      className={`grid gap-2 border-t border-slate-100 pt-2.5 ${
+                        ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(
+                          application.status
+                        )
+                          ? 'grid-cols-2'
+                          : 'grid-cols-1'
+                      }`}
+                    >
                       <button
                         type="button"
-                        onClick={() => setPassAppId(application.id)}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        onClick={() =>
+                          setDetailRow({
+                            log,
+                            actorSeat,
+                            application,
+                            applicant,
+                            unit,
+                            finalDecision,
+                          })
+                        }
+                        className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
                       >
-                        <Printer className="h-3.5 w-3.5" />
-                        <span>{language === 'hi' ? 'पास देखें / प्रिंट' : 'View / Print Pass'}</span>
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>{language === 'hi' ? 'विवरण' : 'View Details'}</span>
                       </button>
-                    )}
+                      {['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(
+                        application.status
+                      ) && (
+                        <button
+                          type="button"
+                          onClick={() => setPassAppId(application.id)}
+                          className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#0F2744]/20 bg-[#0F2744]/5 px-3 text-xs font-semibold text-[#0F2744]"
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          <span>{language === 'hi' ? 'पास प्रिंट' : 'Pass'}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )
             )}
@@ -664,9 +845,26 @@ export function ActionHistoryView() {
                   ({ log, actorSeat, application, applicant, unit, finalDecision }) => (
                   <tr key={log.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3.5">
-                      <p className="font-medium text-slate-900">
-                        {applicant?.full_name ?? '—'}
-                      </p>
+                      {applicant ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openLeaveProfileForRow({
+                              log,
+                              actorSeat,
+                              application,
+                              applicant,
+                              unit,
+                              finalDecision,
+                            })
+                          }
+                          className="text-left font-semibold text-[#0F2744] underline-offset-2 hover:underline"
+                        >
+                          {applicant.full_name}
+                        </button>
+                      ) : (
+                        <p className="font-medium text-slate-900">—</p>
+                      )}
                       <p className="font-mono text-[11px] text-slate-500">
                         {applicant?.pno_number ?? '—'}
                         {unit
@@ -678,10 +876,11 @@ export function ActionHistoryView() {
                       {application ? (
                         <div>
                           <span className="font-semibold text-slate-800">
-                            {application.leave_type}
+                            {application.leave_type} ({application.applied_days}d)
                           </span>
-                          <p className="text-[11px] text-slate-500">
-                            {formatDisplayDate(application.start_date, language)}
+                          <p className="text-[11px] text-slate-500 whitespace-nowrap">
+                            {formatDisplayDate(application.start_date, language)} –{' '}
+                            {formatDisplayDate(application.end_date, language)}
                           </p>
                         </div>
                       ) : (
@@ -735,19 +934,39 @@ export function ActionHistoryView() {
                     <td className="px-4 py-3.5 text-xs text-slate-500">
                       {formatTimestampIst(log.created_at, language)}
                     </td>
-                    <td className="px-4 py-3.5 text-right">
-                      {application &&
-                      ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(
-                        application.status
-                      ) ? (
-                        <button
-                          type="button"
-                          onClick={() => setPassAppId(application.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          <Printer className="h-3.5 w-3.5" />
-                          <span>{language === 'hi' ? 'प्रमाण-पत्र' : 'Pass'}</span>
-                        </button>
+                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                      {application ? (
+                        <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDetailRow({
+                                log,
+                                actorSeat,
+                                application,
+                                applicant,
+                                unit,
+                                finalDecision,
+                              })
+                            }
+                            className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            <span>{language === 'hi' ? 'विवरण' : 'Details'}</span>
+                          </button>
+                          {['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(
+                            application.status
+                          ) && (
+                            <button
+                              type="button"
+                              onClick={() => setPassAppId(application.id)}
+                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-[#0F2744]/20 bg-[#0F2744]/5 px-2.5 text-xs font-semibold text-[#0F2744] hover:bg-[#0F2744]/10"
+                            >
+                              <Printer className="h-3.5 w-3.5" />
+                              <span>{language === 'hi' ? 'पास' : 'Pass'}</span>
+                            </button>
+                          )}
+                        </div>
                       ) : (
                         <span className="text-xs text-slate-300">—</span>
                       )}
@@ -761,10 +980,148 @@ export function ActionHistoryView() {
         </div>
       )}
 
+      <Modal
+        open={Boolean(detailRow?.application)}
+        onClose={() => setDetailRow(null)}
+        title={
+          detailRow?.application
+            ? `${
+                language === 'hi' ? 'अवकाश आवेदन विवरण' : 'Leave Action Details'
+              } #${detailRow.application.id.slice(0, 8).toUpperCase()}`
+            : ''
+        }
+        subtitle={
+          detailRow?.applicant
+            ? `${detailRow.applicant.full_name} (${detailRow.applicant.pno_number || 'Gazetted'})`
+            : undefined
+        }
+        maxWidthClass="max-w-lg"
+      >
+        {detailRow?.application && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <div>
+                <p className="text-[11px] font-semibold uppercase text-slate-500">
+                  {language === 'hi' ? 'प्रकार व अवधि' : 'Leave & Period'}
+                </p>
+                <p className="mt-0.5 font-semibold text-slate-900">
+                  {detailRow.application.leave_type} · {detailRow.application.applied_days}d →{' '}
+                  {detailRow.application.current_recommended_days}d
+                </p>
+                <p className="text-slate-600">
+                  {formatDisplayDate(detailRow.application.start_date, language)} –{' '}
+                  {formatDisplayDate(detailRow.application.end_date, language)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold uppercase text-slate-500">
+                  {language === 'hi' ? 'इकाई व स्थिति' : 'Unit & Outcome'}
+                </p>
+                <p className="mt-0.5 font-semibold text-slate-900">
+                  {detailRow.unit
+                    ? language === 'hi'
+                      ? detailRow.unit.name_hi
+                      : detailRow.unit.name_en
+                    : '—'}
+                </p>
+                <p className="text-slate-600">{detailRow.application.status}</p>
+              </div>
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5">
+              <p className="text-[11px] font-semibold uppercase text-slate-500">
+                {language === 'hi' ? 'आवेदन का कारण' : 'Leave Reason'}
+              </p>
+              <p className="text-sm text-slate-800">{detailRow.application.reason}</p>
+              <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
+                {detailRow.application.leave_address && (
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                    <span>{detailRow.application.leave_address}</span>
+                  </span>
+                )}
+                {(detailRow.application.contact_mobile || detailRow.applicant?.mobile) && (
+                  <a
+                    href={`tel:${detailRow.application.contact_mobile || detailRow.applicant?.mobile}`}
+                    className="inline-flex items-center gap-1 font-mono font-semibold text-[#0F2744] hover:underline"
+                  >
+                    <Phone className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>
+                      {detailRow.application.contact_mobile || detailRow.applicant?.mobile}
+                    </span>
+                  </a>
+                )}
+                {detailRow.application.gd_departure_no && (
+                  <span className="font-mono">Dep GD: {detailRow.application.gd_departure_no}</span>
+                )}
+                {detailRow.application.gd_return_no && (
+                  <span className="font-mono">Ret GD: {detailRow.application.gd_return_no}</span>
+                )}
+              </div>
+              {detailRow.application.attachment_path && (
+                <div className="pt-1">
+                  <AttachmentViewButton
+                    attachmentPath={detailRow.application.attachment_path}
+                    attachmentName={detailRow.application.attachment_name}
+                    compact
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">
+              {detailRow.applicant && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetRow = detailRow;
+                    setDetailRow(null);
+                    openLeaveProfileForRow(targetRow);
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                >
+                  <span>{language === 'hi' ? 'पूर्ण अवकाश इतिहास' : 'Leave Profile'}</span>
+                </button>
+              )}
+              {['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(
+                detailRow.application.status
+              ) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const appId = detailRow.application!.id;
+                    setDetailRow(null);
+                    setPassAppId(appId);
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 text-xs font-semibold text-white hover:bg-[#16365C]"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>{language === 'hi' ? 'पास देखें' : 'Leave Pass'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setDetailRow(null)}
+                className="h-9 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {language === 'hi' ? 'बंद करें' : 'Close'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       <LeavePassModal
         applicationId={passAppId}
         onClose={() => setPassAppId(null)}
       />
+
+      {leaveProfileTarget && (
+        <PersonnelLeaveProfileDrawer
+          profile={leaveProfileTarget}
+          onClose={() => setLeaveProfileTarget(null)}
+        />
+      )}
     </div>
   );
 }

@@ -8,6 +8,7 @@ import {
   Loader2,
   Save,
   Search,
+  X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
@@ -72,7 +73,13 @@ async function fetchRoutingData(): Promise<{
   return { units: activeUnits, seats: allSeats, initialMap };
 }
 
-export function RoutingMatrixManager() {
+export interface RoutingMatrixManagerProps {
+  initialSearch?: string;
+}
+
+export function RoutingMatrixManager({
+  initialSearch = '',
+}: RoutingMatrixManagerProps = {}) {
   const { language } = useLanguage();
   const toast = useToast();
   const [units, setUnits] = useState<Unit[]>([]);
@@ -81,9 +88,15 @@ export function RoutingMatrixManager() {
   const [drafts, setDrafts] = useState<Record<string, RoutingDraft>>({});
   const [isLoading, setIsLoading] = useState(true);
   const [unitFilter, setUnitFilter] = useState<RoutingUnitFilter>('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [savingUnitId, setSavingUnitId] = useState<string | null>(null);
   const [isBulkSaving, setIsBulkSaving] = useState(false);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      if (initialSearch !== undefined) setSearchQuery(initialSearch);
+    });
+  }, [initialSearch]);
 
   useEffect(() => {
     let cancelled = false;
@@ -527,8 +540,18 @@ export function RoutingMatrixManager() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search active unit..."
-            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   ArrowLeftRight,
   Building2,
@@ -130,15 +131,45 @@ async function fetchSeatsAndOfficers(): Promise<{
   };
 }
 
-export function SeatsManager() {
+export interface SeatsManagerProps {
+  initialFilter?: string;
+  initialSearch?: string;
+}
+
+type SeatsSpecialFilter = 'NONE' | 'VACANT' | 'MISSING_PHONE';
+
+function parseSeatsSpecialFilter(val?: string): SeatsSpecialFilter {
+  const lower = (val ?? '').trim().toLowerCase();
+  if (lower === 'vacant') return 'VACANT';
+  if (lower === 'missing_phone') return 'MISSING_PHONE';
+  return 'NONE';
+}
+
+export function SeatsManager({
+  initialFilter,
+  initialSearch,
+}: SeatsManagerProps = {}) {
   const { language } = useLanguage();
   const toast = useToast();
+  const router = useRouter();
   const [seats, setSeats] = useState<Seat[]>([]);
   const [officers, setOfficers] = useState<OfficerOption[]>([]);
   const [units, setUnits] = useState<Unit[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialSearch ?? '');
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('ALL');
+  const [specialFilter, setSpecialFilter] = useState<SeatsSpecialFilter>(() =>
+    parseSeatsSpecialFilter(initialFilter)
+  );
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      if (initialSearch !== undefined) setSearchQuery(initialSearch);
+      if (initialFilter !== undefined) {
+        setSpecialFilter(parseSeatsSpecialFilter(initialFilter));
+      }
+    });
+  }, [initialFilter, initialSearch]);
 
   // Add / Edit Seat Modal
   const [isSeatModalOpen, setIsSeatModalOpen] = useState(false);
@@ -293,6 +324,15 @@ export function SeatsManager() {
     const q = searchQuery.trim().toLowerCase();
     return seats.filter((seat) => {
       if (levelFilter !== 'ALL' && seat.authority_level !== levelFilter) return false;
+      if (specialFilter === 'VACANT' && (seat.user_id || seat.acting_user_id)) {
+        return false;
+      }
+      if (
+        specialFilter === 'MISSING_PHONE' &&
+        (Boolean(seat.cug_number?.trim()) || Boolean(seat.current_officer_mobile?.trim()))
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         seat.seat_code.toLowerCase().includes(q) ||
@@ -301,7 +341,7 @@ export function SeatsManager() {
         (seat.current_officer_name ?? '').toLowerCase().includes(q)
       );
     });
-  }, [seats, searchQuery, levelFilter]);
+  }, [seats, searchQuery, levelFilter, specialFilter]);
 
   function openAddModal() {
     setEditingSeat(null);
@@ -776,10 +816,41 @@ export function SeatsManager() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search seat code, title, or officer..."
-            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
+
+      {specialFilter !== 'NONE' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2 text-xs text-amber-900">
+          <span>
+            {specialFilter === 'VACANT'
+              ? `Showing vacant authority seats (${filteredSeats.length})`
+              : `Showing seats missing CUG / mobile number (${filteredSeats.length})`}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setSpecialFilter('NONE');
+              router.replace('/admin/seats', { scroll: false });
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+          >
+            <X className="h-3 w-3" />
+            <span>Show All Seats</span>
+          </button>
+        </div>
+      )}
 
       {/* Seats Table */}
       {isLoading ? (

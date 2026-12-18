@@ -97,7 +97,7 @@ async function loadRoleAlerts(
         titleHi: `${overstayCount} ओवरस्टे कार्मिक अलर्ट`,
         detailEn: 'Personnel past return deadline requiring action',
         detailHi: 'निर्धारित समय-सीमा से अधिक विलंबित कार्मिक',
-        href: '/admin/master-leaves',
+        href: '/admin/master-leaves?status=OVERSTAY',
       });
     }
     if (overdueCount > 0) {
@@ -108,18 +108,40 @@ async function loadRoleAlerts(
         titleHi: `${overdueCount} SLA समय-सीमा से अधिक लंबित फ़ाइलें`,
         detailEn: 'Review & send officer reminder in Control Room',
         detailHi: 'मास्टर कंट्रोल रूम से रिमाइंडर भेजें',
-        href: '/admin/master-leaves',
+        href: '/admin/master-leaves?slice=PENDING_24H',
       });
     }
-    if (pendingTransfers > 0 || openReports > 0 || openPwdTickets > 0) {
+    if (pendingTransfers > 0) {
       alerts.push({
-        id: 'admin-transfer-force',
+        id: 'admin-transfers',
         severity: 'info',
-        titleEn: `${pendingTransfers} Transfer · ${openReports} Force · ${openPwdTickets} Password Ticket(s)`,
-        titleHi: `${pendingTransfers} स्थानान्तरण · ${openReports} फोर्स · ${openPwdTickets} पासवर्ड अनुरोध`,
-        detailEn: 'Pending Munshi transfers, SHO reports & password reset tickets',
-        detailHi: 'ट्रांसफर रवानगी, बल विसंगति व पासवर्ड रीसेट अनुरोध देखें',
-        href: '/admin/transfer-requests',
+        titleEn: `${pendingTransfers} Transfer Ravanagi Request(s)`,
+        titleHi: `${pendingTransfers} स्थानान्तरण रवानगी अनुरोध`,
+        detailEn: 'Submitted by Unit Munshi awaiting approval',
+        detailHi: 'मुंशी द्वारा भेजे गए स्थानान्तरण अनुरोध देखें',
+        href: '/admin/transfer-requests?tab=transfers',
+      });
+    }
+    if (openReports > 0) {
+      alerts.push({
+        id: 'admin-discrepancies',
+        severity: 'warning',
+        titleEn: `${openReports} Unit Force Discrepancy Report(s)`,
+        titleHi: `${openReports} बल विसंगति रिपोर्ट (SHO)`,
+        detailEn: 'Reported by SHO / Unit Incharge',
+        detailHi: 'थानाध्यक्ष / प्रभारी की बल विसंगति रिपोर्ट देखें',
+        href: '/admin/transfer-requests?tab=discrepancies',
+      });
+    }
+    if (openPwdTickets > 0) {
+      alerts.push({
+        id: 'admin-password-resets',
+        severity: 'warning',
+        titleEn: `${openPwdTickets} Open Password Reset Ticket(s)`,
+        titleHi: `${openPwdTickets} लंबित पासवर्ड रीसेट अनुरोध`,
+        detailEn: 'Personnel requesting 1-click password reset',
+        detailHi: 'सीधे पासवर्ड रीसेट करने हेतु क्लिक करें',
+        href: '/admin/transfer-requests?tab=password_resets',
       });
     }
     return alerts;
@@ -161,10 +183,10 @@ async function loadRoleAlerts(
       ? parseSlaSettingsRows(settingsRows)
       : DEFAULT_SLA_CONFIG;
     const rows = pendingApps ?? [];
+    let overdueCount = 0;
+    let warningCount = 0;
     if (rows.length > 0) {
       const nowMs = Date.now();
-      let overdueCount = 0;
-      let warningCount = 0;
       for (const r of rows) {
         const res = evaluatePendingSla({
           currentStage: r.current_stage,
@@ -194,7 +216,10 @@ async function loadRoleAlerts(
             : warningCount > 0
               ? `${warningCount} आवेदन SLA सीमा के निकट`
               : 'आपकी सीट पर निर्णय हेतु प्रतीक्षारत',
-        href: '/authority/pending',
+        href:
+          overdueCount > 0 || warningCount > 0
+            ? '/authority/pending?sla=OVER_12H'
+            : '/authority/pending',
       });
     }
 
@@ -221,7 +246,10 @@ async function loadRoleAlerts(
         titleHi: `${activeReminderCount} अनुवर्ती रिमाइंडर`,
         detailEn: 'Reminders logged on active pending applications',
         detailHi: 'सुपर एडमिन द्वारा भेजे गए रिमाइंडर',
-        href: '/authority/pending',
+        href:
+          overdueCount > 0 || warningCount > 0
+            ? '/authority/pending?sla=OVER_12H'
+            : '/authority/pending',
       });
     }
   }
@@ -267,7 +295,7 @@ async function loadRoleAlerts(
         titleHi: `${overstay} ओवरस्टे कार्मिक`,
         detailEn: 'Unit personnel past return deadline',
         detailHi: 'आमद समय-सीमा पार हो चुकी है',
-        href: '/munshi/gd-desk',
+        href: '/munshi/gd-desk?tab=overstay',
       });
     }
     if (readyDep > 0) {
@@ -278,7 +306,7 @@ async function loadRoleAlerts(
         titleHi: `${readyDep} रवानगी हेतु स्वीकृत`,
         detailEn: 'Approved leaves awaiting GD Departure entry',
         detailHi: 'जीडी रवानगी दर्ज करने हेतु लंबित',
-        href: '/munshi/gd-desk',
+        href: '/munshi/gd-desk?tab=overstay',
       });
     }
   }
@@ -305,7 +333,7 @@ async function loadRoleAlerts(
         titleHi: `${row.leave_type} (${row.start_date}) — ${row.status}`,
         detailEn: 'View details in My Leave History',
         detailHi: 'अवकाश इतिहास में विवरण देखें',
-        href: '/applicant/history',
+        href: `/applicant/history?app=${row.id}`,
       });
     }
   }

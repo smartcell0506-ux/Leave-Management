@@ -54,6 +54,8 @@ function MobileBottomNav({
   language,
   authorityPendingCount,
   pendingTransferForceCount,
+  adminOverstayCount,
+  smartTransferHref,
 }: {
   role: UserRole;
   authorityLevel?: AuthorityLevel | null;
@@ -61,6 +63,8 @@ function MobileBottomNav({
   language: 'en' | 'hi';
   authorityPendingCount: number;
   pendingTransferForceCount: number;
+  adminOverstayCount: number;
+  smartTransferHref: string;
 }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -270,14 +274,15 @@ function MobileBottomNav({
       },
       {
         id: 'mb-admin-tracker',
-        href: '/admin/master-leaves',
+        href: adminOverstayCount > 0 ? '/admin/master-leaves?status=OVERSTAY' : '/admin/master-leaves',
         label: language === 'hi' ? 'ट्रैकर' : 'Tracker',
         icon: 'list-checks',
+        badge: adminOverstayCount,
         isActive: (p) => p.startsWith('/admin/master-leaves'),
       },
       {
         id: 'mb-admin-transfers',
-        href: '/admin/transfer-requests',
+        href: smartTransferHref,
         label: language === 'hi' ? 'अनुरोध' : 'Requests',
         icon: 'arrow-left-right',
         badge: pendingTransferForceCount,
@@ -291,6 +296,8 @@ function MobileBottomNav({
     language,
     authorityPendingCount,
     pendingTransferForceCount,
+    adminOverstayCount,
+    smartTransferHref,
   ]);
 
   return (
@@ -382,6 +389,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
   const [pendingTransferForceCount, setPendingTransferForceCount] = useState(0);
+  const [smartTransferHref, setSmartTransferHref] = useState('/admin/transfer-requests');
+  const [adminOverstayCount, setAdminOverstayCount] = useState(0);
   const [authorityPendingCount, setAuthorityPendingCount] = useState(0);
   const [canInstallPwa, setCanInstallPwa] = useState(false);
   const [hasNativePrompt, setHasNativePrompt] = useState(false);
@@ -473,10 +482,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
     async function fetchAdminPendingCounts() {
       const supabase = createClient();
-      const { data, error } = await supabase.rpc('get_admin_pending_badge_counts');
-      if (cancelled || error || !data) return;
+      const [badgeRes, overstayRes] = await Promise.all([
+        supabase.rpc('get_admin_pending_badge_counts'),
+        supabase
+          .from('leave_applications')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'OVERSTAY'),
+      ]);
+      if (cancelled) return;
 
-      const row = (Array.isArray(data) ? data[0] : data) as
+      if (!overstayRes.error) {
+        setAdminOverstayCount(overstayRes.count ?? 0);
+      }
+
+      if (badgeRes.error || !badgeRes.data) return;
+
+      const row = (Array.isArray(badgeRes.data) ? badgeRes.data[0] : badgeRes.data) as
         | {
             pending_transfers?: number;
             open_discrepancies?: number;
@@ -484,11 +505,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           }
         | undefined;
 
-      const total =
-        Number(row?.pending_transfers ?? 0) +
-        Number(row?.open_discrepancies ?? 0) +
-        Number(row?.open_password_resets ?? 0);
+      const pendingTransfers = Number(row?.pending_transfers ?? 0);
+      const openReports = Number(row?.open_discrepancies ?? 0);
+      const openPwdTickets = Number(row?.open_password_resets ?? 0);
+      const total = pendingTransfers + openReports + openPwdTickets;
       setPendingTransferForceCount(total);
+
+      if (pendingTransfers > 0) {
+        setSmartTransferHref('/admin/transfer-requests?tab=transfers');
+      } else if (openReports > 0) {
+        setSmartTransferHref('/admin/transfer-requests?tab=discrepancies');
+      } else if (openPwdTickets > 0) {
+        setSmartTransferHref('/admin/transfer-requests?tab=password_resets');
+      } else {
+        setSmartTransferHref('/admin/transfer-requests');
+      }
     }
 
     fetchAdminPendingCounts().catch(() => undefined);
@@ -786,9 +817,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* Role Navigation Links */}
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Primary">
           {navItems.map((item, idx) => {
+            const targetHref =
+              item.id === 'admin-transfer-requests'
+                ? smartTransferHref
+                : item.id === 'admin-master-leaves' && adminOverstayCount > 0
+                  ? '/admin/master-leaves?status=OVERSTAY'
+                  : item.href;
             const isActive =
               pathname === item.href || pathname.startsWith(`${item.href}/`);
-            const isNavigatingHere = pendingSidebarHref === item.href;
+            const isNavigatingHere = pendingSidebarHref === targetHref;
             const active = pendingSidebarHref ? isNavigatingHere : isActive;
             const label = t.nav[item.labelKey];
             const prevSection = idx > 0 ? navItems[idx - 1]?.section : undefined;
@@ -798,6 +835,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               !isCollapsed &&
               item.section !== prevSection &&
               (item.section === 'authority' || item.section === 'personal');
+            const sidebarBadge =
+              item.id === 'admin-transfer-requests'
+                ? pendingTransferForceCount
+                : item.id === 'admin-master-leaves'
+                  ? adminOverstayCount
+                  : item.id === 'authority-pending'
+                    ? authorityPendingCount
+                    : 0;
+            const isOverstayBadge = item.id === 'admin-master-leaves';
 
             return (
               <React.Fragment key={item.id}>
@@ -813,56 +859,61 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </p>
                 )}
                 <Link
-                  href={item.href}
-                  prefetch={true}
-                  onClick={() => {
-                    setIsMobileMenuOpen(false);
-                    if (item.href !== pathname) {
-                      setPendingSidebarNav({ href: item.href, fromPath: pathname });
-                    }
-                  }}
-                  title={isCollapsed ? label : undefined}
-                  className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
-                    isCollapsed ? 'lg:justify-center lg:px-2' : ''
-                  } ${
-                    active
-                      ? 'bg-[#0F2744] text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  {isNavigatingHere ? (
-                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-300" />
-                  ) : (
-                    <NavIcon
-                      name={item.icon}
-                      className={`h-4 w-4 shrink-0 ${
+                  href={targetHref}
+                      prefetch={true}
+                      onClick={() => {
+                        setIsMobileMenuOpen(false);
+                        if (targetHref !== pathname) {
+                          setPendingSidebarNav({ href: targetHref, fromPath: pathname });
+                        }
+                      }}
+                      title={isCollapsed ? label : undefined}
+                      className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+                        isCollapsed ? 'lg:justify-center lg:px-2' : ''
+                      } ${
                         active
-                          ? 'text-amber-300'
-                          : 'text-slate-500 group-hover:text-slate-800'
+                          ? 'bg-[#0F2744] text-white shadow-xs'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                       }`}
-                    />
-                  )}
-                  {!isCollapsed && (
-                    <span className="min-w-0 flex-1 truncate">{label}</span>
-                  )}
-                  {item.id === 'admin-transfer-requests' &&
-                    pendingTransferForceCount > 0 &&
-                    (isCollapsed ? (
-                      <span
-                        className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-500"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <span
-                        className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                          active
-                            ? 'bg-amber-400 text-[#0F2744]'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {pendingTransferForceCount}
-                      </span>
-                    ))}
+                    >
+                      {isNavigatingHere ? (
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-300" />
+                      ) : (
+                        <NavIcon
+                          name={item.icon}
+                          className={`h-4 w-4 shrink-0 ${
+                            active
+                              ? 'text-amber-300'
+                              : 'text-slate-500 group-hover:text-slate-800'
+                          }`}
+                        />
+                      )}
+                      {!isCollapsed && (
+                        <span className="min-w-0 flex-1 truncate">{label}</span>
+                      )}
+                      {sidebarBadge > 0 &&
+                        (isCollapsed ? (
+                          <span
+                            className={`absolute top-1.5 right-1.5 h-2 w-2 rounded-full ${
+                              isOverstayBadge ? 'bg-rose-500' : 'bg-amber-500'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <span
+                            className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              active
+                                ? isOverstayBadge
+                                  ? 'bg-rose-400 text-[#0F2744]'
+                                  : 'bg-amber-400 text-[#0F2744]'
+                                : isOverstayBadge
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {sidebarBadge}
+                          </span>
+                        ))}
                 </Link>
               </React.Fragment>
             );
@@ -1239,6 +1290,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             language={language}
             authorityPendingCount={authorityPendingCount}
             pendingTransferForceCount={pendingTransferForceCount}
+            adminOverstayCount={adminOverstayCount}
+            smartTransferHref={smartTransferHref}
           />
         </Suspense>
       )}

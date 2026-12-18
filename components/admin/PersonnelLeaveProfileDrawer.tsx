@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   Calendar,
   Download,
+  ExternalLink,
   FileText,
   Loader2,
   Phone,
@@ -15,19 +17,33 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
+import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import { downloadCsv, formatDisplayDate, getTodayIstYmd } from '@/lib/leave-schedule';
 import { registerEscapeHandler } from '@/lib/ui/escape-stack';
 import type {
   ApplicationStatus,
   ApprovalLog,
   LeaveApplication,
-  ProfileWithDetails,
+  Profile,
+  Rank,
   Seat,
+  Unit,
 } from '@/types/database';
 
+export type DrawerPersonnelProfile = Pick<
+  Profile,
+  'id' | 'full_name' | 'pno_number' | 'mobile' | 'cug_number'
+> & {
+  rank?: Pick<Rank, 'name_en' | 'name_hi' | 'code'> | null;
+  unit?: Pick<Unit, 'name_en' | 'name_hi'> | null;
+};
+
+type DrawerSeat = Pick<Seat, 'id' | 'title_en' | 'title_hi' | 'seat_code'>;
+
 interface PersonnelLeaveProfileDrawerProps {
-  profile: ProfileWithDetails;
-  seats: Seat[];
+  profile: DrawerPersonnelProfile;
+  seats?: DrawerSeat[];
+  showAdminUserMgmtLink?: boolean;
   onClose: () => void;
 }
 
@@ -49,22 +65,32 @@ const SANCTIONED_STATUSES = new Set<ApplicationStatus>([
   'OVERSTAY',
 ]);
 
-async function fetchPersonnelLeaveRecord(applicantId: string): Promise<{
+async function fetchPersonnelLeaveRecord(
+  applicantId: string,
+  needsSeats: boolean
+): Promise<{
   applications: LeaveApplication[];
   approveLogByApp: Record<string, ApprovalLog>;
+  fetchedSeats: DrawerSeat[];
 }> {
   const supabase = createClient();
-  const { data: appsData, error: appsErr } = await supabase
-    .from('leave_applications')
-    .select('*')
-    .eq('applicant_id', applicantId)
-    .order('created_at', { ascending: false });
+  const [appsRes, seatsRes] = await Promise.all([
+    supabase
+      .from('leave_applications')
+      .select('*')
+      .eq('applicant_id', applicantId)
+      .order('created_at', { ascending: false }),
+    needsSeats
+      ? supabase.from('seats').select('id, title_en, title_hi, seat_code')
+      : Promise.resolve({ data: [], error: null }),
+  ]);
 
-  if (appsErr) throw appsErr;
-  const applications = (appsData ?? []) as LeaveApplication[];
+  if (appsRes.error) throw appsRes.error;
+  const applications = (appsRes.data ?? []) as LeaveApplication[];
+  const fetchedSeats = (seatsRes.data ?? []) as DrawerSeat[];
 
   if (applications.length === 0) {
-    return { applications: [], approveLogByApp: {} };
+    return { applications: [], approveLogByApp: {}, fetchedSeats };
   }
 
   const appIds = applications.map((a) => a.id);
@@ -84,12 +110,13 @@ async function fetchPersonnelLeaveRecord(applicantId: string): Promise<{
     }
   });
 
-  return { applications, approveLogByApp };
+  return { applications, approveLogByApp, fetchedSeats };
 }
 
 export function PersonnelLeaveProfileDrawer({
   profile,
   seats,
+  showAdminUserMgmtLink = false,
   onClose,
 }: PersonnelLeaveProfileDrawerProps) {
   const { language } = useLanguage();
@@ -97,6 +124,8 @@ export function PersonnelLeaveProfileDrawer({
   const [approveLogByApp, setApproveLogByApp] = useState<
     Record<string, ApprovalLog>
   >({});
+  const [fetchedSeats, setFetchedSeats] = useState<DrawerSeat[]>([]);
+  const [passAppId, setPassAppId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -104,13 +133,18 @@ export function PersonnelLeaveProfileDrawer({
     return registerEscapeHandler(onClose);
   }, [onClose]);
 
+  const hasPassedSeats = Boolean(seats && seats.length > 0);
+
   useEffect(() => {
     let cancelled = false;
-    fetchPersonnelLeaveRecord(profile.id)
+    fetchPersonnelLeaveRecord(profile.id, !hasPassedSeats)
       .then((res) => {
         if (!cancelled) {
           setApplications(res.applications);
           setApproveLogByApp(res.approveLogByApp);
+          if (res.fetchedSeats.length > 0) {
+            setFetchedSeats(res.fetchedSeats);
+          }
           setLoadError(null);
         }
       })
@@ -127,15 +161,15 @@ export function PersonnelLeaveProfileDrawer({
     return () => {
       cancelled = true;
     };
-  }, [profile.id]);
+  }, [profile.id, hasPassedSeats]);
 
   const seatsById = useMemo(() => {
-    const map: Record<string, Seat> = {};
-    seats.forEach((s) => {
+    const map: Record<string, DrawerSeat> = {};
+    (hasPassedSeats ? seats ?? [] : fetchedSeats).forEach((s) => {
       map[s.id] = s;
     });
     return map;
-  }, [seats]);
+  }, [hasPassedSeats, seats, fetchedSeats]);
 
   const currentYear = useMemo(
     () => Number(getTodayIstYmd().slice(0, 4)) || new Date().getFullYear(),
@@ -146,6 +180,7 @@ export function PersonnelLeaveProfileDrawer({
     const yearPrefix = `${currentYear}-`;
     let clDays = 0;
     let elDays = 0;
+    let otherDays = 0;
     let totalYearApps = 0;
     let overstayCount = 0;
 
@@ -162,14 +197,17 @@ export function PersonnelLeaveProfileDrawer({
           clDays += app.current_recommended_days;
         } else if (app.leave_type === 'EL') {
           elDays += app.current_recommended_days;
+        } else {
+          otherDays += app.current_recommended_days;
         }
       }
     }
 
-    return { clDays, elDays, totalYearApps, overstayCount };
+    return { clDays, elDays, otherDays, totalYearApps, overstayCount };
   }, [applications, currentYear]);
 
-  const displayPhone = profile.mobile || profile.cug_number || '—';
+  const rawPhone = profile.mobile || profile.cug_number || '';
+  const displayPhone = rawPhone || '—';
 
   return (
     <div
@@ -208,18 +246,37 @@ export function PersonnelLeaveProfileDrawer({
                     </span>
                   )}
                   <span className="font-medium text-slate-700">
-                    · {profile.unit ? profile.unit.name_en : 'Unassigned Unit'}
+                    · {profile.unit ? (language === 'hi' ? profile.unit.name_hi : profile.unit.name_en) : 'Unassigned Unit'}
                   </span>
-                  <span className="inline-flex items-center gap-1 font-mono text-slate-600">
-                    · <Phone className="h-3 w-3 text-slate-400" />
-                    {displayPhone}
-                  </span>
+                  {rawPhone ? (
+                    <a
+                      href={`tel:${rawPhone}`}
+                      className="inline-flex items-center gap-1 font-mono font-semibold text-[#0F2744] hover:underline"
+                    >
+                      · <Phone className="h-3 w-3 text-emerald-600" />
+                      {displayPhone}
+                    </a>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 font-mono text-slate-500">
+                      · <Phone className="h-3 w-3 text-slate-400" />—
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {showAdminUserMgmtLink && (
+              <Link
+                href={`/admin/users?search=${encodeURIComponent(profile.pno_number || profile.full_name)}`}
+                onClick={onClose}
+                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>{language === 'hi' ? 'प्रोफ़ाइल / यूज़र' : 'User Mgmt'}</span>
+              </Link>
+            )}
             {applications.length > 0 && (
               <>
                 <button
@@ -306,10 +363,15 @@ export function PersonnelLeaveProfileDrawer({
 
               <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                  EL Taken (Days)
+                  EL / CCL / Med (Days)
                 </p>
                 <p className="mt-1 text-2xl font-bold text-indigo-700">
                   {summary.elDays}
+                  {summary.otherDays > 0 && (
+                    <span className="ml-1.5 text-xs font-semibold text-slate-500">
+                      +{summary.otherDays}d
+                    </span>
+                  )}
                 </p>
               </div>
 
@@ -478,15 +540,25 @@ export function PersonnelLeaveProfileDrawer({
                                   </p>
                                 </div>
                               ) : isSanctioned ? (
-                                <div>
-                                  <p className="font-semibold text-slate-900">
-                                    {approvedSeatTitle || 'Sanctioning Authority'}
-                                  </p>
-                                  {approvedDateYmd && (
-                                    <p className="text-[11px] text-slate-500">
-                                      {formatDisplayDate(approvedDateYmd, language)}
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <p className="font-semibold text-slate-900">
+                                      {approvedSeatTitle || 'Sanctioning Authority'}
                                     </p>
-                                  )}
+                                    {approvedDateYmd && (
+                                      <p className="text-[11px] text-slate-500">
+                                        {formatDisplayDate(approvedDateYmd, language)}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPassAppId(app.id)}
+                                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                                  >
+                                    <Printer className="h-3 w-3" />
+                                    <span>Pass</span>
+                                  </button>
                                 </div>
                               ) : (
                                 <span className="text-slate-400">
@@ -505,6 +577,13 @@ export function PersonnelLeaveProfileDrawer({
           </div>
         </div>
       </div>
+
+      {passAppId && (
+        <LeavePassModal
+          applicationId={passAppId}
+          onClose={() => setPassAppId(null)}
+        />
+      )}
     </div>
   );
 }

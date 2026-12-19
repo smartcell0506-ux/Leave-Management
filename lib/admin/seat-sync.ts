@@ -129,17 +129,25 @@ export async function syncProfileSeatLink(
   for (const holderId of nextHolders) {
     const { data: nextProfile, error: nextErr } = await supabase
       .from('profiles')
-      .select('seat_id, role')
+      .select('seat_id, role, duty_post_code')
       .eq('id', holderId)
       .maybeSingle();
 
     if (nextErr) throw nextErr;
 
+    const isPrimaryForThisSeat = holderId === nextUserId;
+    const nextSeatIdForProfile = isPrimaryForThisSeat
+      ? nextProfile?.seat_id ?? seatId
+      : nextProfile?.seat_id ?? null;
+
     const { error: linkErr } = await supabase
       .from('profiles')
       .update({
         ...(nextProfile?.role === 'SUPER_ADMIN' ? {} : { role: 'AUTHORITY' }),
-        seat_id: nextProfile?.seat_id ?? seatId,
+        seat_id: nextSeatIdForProfile,
+        ...(nextProfile?.role === 'MUNSHI' && nextProfile?.duty_post_code === 'GD_OFFICE'
+          ? { duty_post_code: null }
+          : {}),
       })
       .eq('id', holderId);
     if (linkErr) throw linkErr;

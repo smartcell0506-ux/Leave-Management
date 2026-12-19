@@ -59,7 +59,8 @@ interface RawOfficerProfileRow {
 
 function normalizeRow(
   row: RawOfficerProfileRow,
-  emailById: Map<string, string>
+  emailById: Map<string, string>,
+  heldSeatsByUserId: Map<string, string[]>
 ) {
   const rank = Array.isArray(row.rank) ? row.rank[0] ?? null : row.rank ?? null;
   const unit = Array.isArray(row.unit) ? row.unit[0] ?? null : row.unit ?? null;
@@ -73,6 +74,7 @@ function normalizeRow(
     email: emailById.get(row.id) ?? null,
     role: row.role,
     seat_id: row.seat_id ?? null,
+    held_seat_codes: heldSeatsByUserId.get(row.id) ?? [],
     is_active: Boolean(row.is_active),
     rank,
     unit,
@@ -119,9 +121,10 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const rawQuery = (url.searchParams.get('q') ?? '').trim();
     const cleaned = rawQuery.replace(/[(),]/g, ' ').trim();
+    const escaped = cleaned.replace(/[\\%_]/g, '\\$&');
     const authorityLevel = Number(url.searchParams.get('level') ?? '1');
 
-    // Only scan auth.users when searching by email; otherwise resolve emails only for matched <=60 rows
+    // Only scan auth.users when searching by email; otherwise resolve emails only for non-PNO (Gazetted/Seat) rows
     const emailById = cleaned.includes('@')
       ? await fetchAuthEmailMap(adminClient)
       : new Map<string, string>();
@@ -176,14 +179,34 @@ export async function GET(request: Request) {
         }
       }
 
+      // Also match seat_code / seat title (e.g. "co_city", "sho_kotwali")
+      const { data: matchedSeats } = await adminClient
+        .from('seats')
+        .select('user_id, acting_user_id')
+        .or(`seat_code.ilike.%${escaped}%,title_en.ilike.%${escaped}%`)
+        .or('user_id.not.is.null,acting_user_id.not.is.null')
+        .limit(30);
+
+      const seatHolderIds = Array.from(
+        new Set(
+          (matchedSeats ?? [])
+            .flatMap((s: { user_id: string | null; acting_user_id: string | null }) => [
+              s.user_id,
+              s.acting_user_id,
+            ])
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+      const idMatched = Array.from(new Set([...emailMatchedIds, ...seatHolderIds]));
+
       const orParts = [
-        `full_name.ilike.%${cleaned}%`,
-        `pno_number.ilike.%${cleaned}%`,
-        `mobile.ilike.%${cleaned}%`,
-        `cug_number.ilike.%${cleaned}%`,
+        `full_name.ilike.%${escaped}%`,
+        `pno_number.ilike.%${escaped}%`,
+        `mobile.ilike.%${escaped}%`,
+        `cug_number.ilike.%${escaped}%`,
       ];
-      if (emailMatchedIds.length > 0) {
-        orParts.push(`id.in.(${emailMatchedIds.join(',')})`);
+      if (idMatched.length > 0) {
+        orParts.push(`id.in.(${idMatched.slice(0, 60).join(',')})`);
       }
 
       const { data, error } = await adminClient
@@ -202,8 +225,10 @@ export async function GET(request: Request) {
     }
 
     if (rows.length > 0 && emailById.size === 0) {
+      // Only fetch auth email for Gazetted / seat-based rows without PNO (eliminates 60 N+1 auth calls on PNO lookups)
+      const gazettedRows = rows.filter((r) => !r.pno_number);
       await Promise.all(
-        rows.map(async (r) => {
+        gazettedRows.map(async (r) => {
           const { data: authData } = await adminClient.auth.admin.getUserById(
             r.id
           );
@@ -214,7 +239,37 @@ export async function GET(request: Request) {
       );
     }
 
-    const normalized = rows.map((r) => normalizeRow(r, emailById));
+    const heldSeatsByUserId = new Map<string, string[]>();
+    if (rows.length > 0) {
+      const matchedIds = rows.map((r) => r.id);
+      const idList = matchedIds.join(',');
+      const { data: holderSeats } = await adminClient
+        .from('seats')
+        .select('seat_code, user_id, acting_user_id')
+        .or(`user_id.in.(${idList}),acting_user_id.in.(${idList})`);
+
+      for (const s of (holderSeats ?? []) as Array<{
+        seat_code: string;
+        user_id: string | null;
+        acting_user_id: string | null;
+      }>) {
+        if (s.user_id && matchedIds.includes(s.user_id)) {
+          const arr = heldSeatsByUserId.get(s.user_id) ?? [];
+          if (!arr.includes(s.seat_code)) arr.push(s.seat_code);
+          heldSeatsByUserId.set(s.user_id, arr);
+        }
+        if (s.acting_user_id && matchedIds.includes(s.acting_user_id)) {
+          const arr = heldSeatsByUserId.get(s.acting_user_id) ?? [];
+          const tagged = `${s.seat_code} (Acting)`;
+          if (!arr.includes(tagged)) arr.push(tagged);
+          heldSeatsByUserId.set(s.acting_user_id, arr);
+        }
+      }
+    }
+
+    const normalized = rows.map((r) =>
+      normalizeRow(r, emailById, heldSeatsByUserId)
+    );
 
     // When Level 2+ (CO / Addl. SP / SSP), surface Gazetted (pno_number === null / is_gazetted) first
     if (authorityLevel >= 2) {

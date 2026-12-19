@@ -3,18 +3,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  AlertCircle,
   ArrowLeftRight,
   Building2,
   ChevronDown,
   Edit2,
   Loader2,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   UserCheck,
   X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { fetchAllRange } from '@/lib/supabase/pagination';
+import { recordAdminAuditLog } from '@/lib/admin/audit-log-client';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
@@ -26,15 +30,48 @@ import {
   normalizeOfficerRow,
   type OfficerOption,
 } from '@/components/admin/OfficerSearchCombobox';
-import type { AuthorityLevel, Seat, Unit } from '@/types/database';
+import type { AuthorityLevel, RoutingMatrix, Seat, Unit } from '@/types/database';
 
 type LevelFilter = 'ALL' | AuthorityLevel;
+type SeatStatusFilter =
+  | 'ALL'
+  | 'ASSIGNED'
+  | 'VACANT'
+  | 'ACTING'
+  | 'MISSING_PHONE'
+  | 'MULTI_CHARGE';
+type SeatCategoryFilter = 'ALL' | 'THANA' | 'INCHARGE' | 'SENIOR';
+type SeatSortMode = 'SMART' | 'LEVEL_ASC' | 'LEVEL_DESC' | 'CODE_ASC';
 
-const AUTHORITY_LEVEL_LABELS: Record<AuthorityLevel, string> = {
-  1: '1: SHO / Incharge',
-  2: '2: CO',
-  3: '3: Addl. SP',
-  4: '4: SSP',
+function getReadableError(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    const msg = String((err as { message?: unknown }).message ?? '').trim();
+    if (msg) return msg;
+  }
+  return fallback;
+}
+
+function normalizeOptionalPhone10(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const digits = trimmed.replace(/\D/g, '');
+  const normalized = digits.length === 12 && digits.startsWith('91')
+    ? digits.slice(2)
+    : digits.length === 11 && digits.startsWith('0')
+      ? digits.slice(1)
+      : digits;
+  if (normalized.length !== 10) {
+    throw new Error('Official CUG / Mobile number must be exactly 10 digits (or leave blank).');
+  }
+  return normalized;
+}
+
+const AUTHORITY_LEVEL_LABELS: Record<AuthorityLevel, { en: string; hi: string }> = {
+  1: { en: '1: SHO / Incharge', hi: '1: थानाध्यक्ष / प्रभारी' },
+  2: { en: '2: CO', hi: '2: क्षेत्राधिकारी (CO)' },
+  3: { en: '3: Addl. SP', hi: '3: अपर पु०अ० (Addl. SP)' },
+  4: { en: '4: SSP', hi: '4: एसएसपी (SSP)' },
 };
 
 const LEVEL_BADGE_STYLES: Record<AuthorityLevel, string> = {
@@ -56,28 +93,31 @@ async function fetchSeatsAndOfficers(): Promise<{
   seats: Seat[];
   officers: OfficerOption[];
   units: Unit[];
+  routingRows: RoutingMatrix[];
 }> {
   const supabase = createClient();
-  const [seatsRes, unitsRes] = await Promise.all([
-    supabase
-      .from('seats')
-      .select('*')
-      .order('authority_level', { ascending: true })
-      .order('seat_code', { ascending: true })
-      .range(0, 999),
-    supabase
-      .from('units')
-      .select('*')
-      .eq('is_active', true)
-      .order('unit_type', { ascending: true })
-      .order('name_en', { ascending: true })
-      .range(0, 999),
+  const [seats, units, routingRows] = await Promise.all([
+    fetchAllRange<Seat>((from, to) =>
+      supabase
+        .from('seats')
+        .select('*')
+        .order('authority_level', { ascending: true })
+        .order('seat_code', { ascending: true })
+        .range(from, to)
+    ),
+    fetchAllRange<Unit>((from, to) =>
+      supabase
+        .from('units')
+        .select('*')
+        .eq('is_active', true)
+        .order('unit_type', { ascending: true })
+        .order('name_en', { ascending: true })
+        .range(from, to)
+    ),
+    fetchAllRange<RoutingMatrix>((from, to) =>
+      supabase.from('routing_matrix').select('*').range(from, to)
+    ),
   ]);
-
-  if (seatsRes.error) throw seatsRes.error;
-  if (unitsRes.error) throw unitsRes.error;
-  const seats = (seatsRes.data ?? []) as Seat[];
-  const units = (unitsRes.data ?? []) as Unit[];
 
   const linkedIds = Array.from(
     new Set(
@@ -87,47 +127,50 @@ async function fetchSeatsAndOfficers(): Promise<{
     )
   );
 
-  const [authorityRes, linkedRes] = await Promise.all([
-    supabase
-      .from('profiles')
-      .select(
-        `
-        id, pno_number, full_name, mobile, cug_number, role, seat_id, is_active,
-        rank:ranks (id, name_en, name_hi, code),
-        unit:units!profiles_unit_id_fkey (id, name_en, name_hi)
-      `
-      )
-      .eq('is_active', true)
-      .eq('role', 'AUTHORITY')
-      .order('full_name', { ascending: true })
-      .range(0, 999),
-    linkedIds.length > 0
-      ? supabase
-          .from('profiles')
-          .select(
-            `
-            id, pno_number, full_name, mobile, cug_number, role, seat_id, is_active,
-            rank:ranks (id, name_en, name_hi, code),
-            unit:units!profiles_unit_id_fkey (id, name_en, name_hi)
-          `
-          )
-          .in('id', linkedIds)
-      : Promise.resolve({ data: [], error: null }),
+  const linkedChunks: string[][] = [];
+  for (let i = 0; i < linkedIds.length; i += 250) {
+    linkedChunks.push(linkedIds.slice(i, i + 250));
+  }
+
+  const profileSelect = `
+    id, pno_number, full_name, mobile, cug_number, role, seat_id, is_active,
+    rank:ranks (id, name_en, name_hi, code),
+    unit:units!profiles_unit_id_fkey (id, name_en, name_hi)
+  `;
+
+  const [authorityOfficers, ...linkedBatchResults] = await Promise.all([
+    fetchAllRange<Record<string, unknown>>((from, to) =>
+      supabase
+        .from('profiles')
+        .select(profileSelect)
+        .eq('is_active', true)
+        .eq('role', 'AUTHORITY')
+        .order('full_name', { ascending: true })
+        .range(from, to)
+    ),
+    ...linkedChunks.map((chunk) =>
+      supabase.from('profiles').select(profileSelect).in('id', chunk)
+    ),
   ]);
 
-  if (authorityRes.error) throw authorityRes.error;
-  if (linkedRes.error) throw linkedRes.error;
-
   const byId = new Map<string, OfficerOption>();
-  for (const r of [...(authorityRes.data ?? []), ...(linkedRes.data ?? [])]) {
-    const normalized = normalizeOfficerRow(r as unknown as Record<string, unknown>);
+  for (const r of authorityOfficers) {
+    const normalized = normalizeOfficerRow(r);
     byId.set(normalized.id, normalized);
+  }
+  for (const res of linkedBatchResults) {
+    if (res.error) throw res.error;
+    for (const r of (res.data ?? []) as Record<string, unknown>[]) {
+      const normalized = normalizeOfficerRow(r);
+      byId.set(normalized.id, normalized);
+    }
   }
 
   return {
     seats,
     officers: Array.from(byId.values()),
     units,
+    routingRows,
   };
 }
 
@@ -155,9 +198,18 @@ export function SeatsManager({
   const [seats, setSeats] = useState<Seat[]>([]);
   const [officers, setOfficers] = useState<OfficerOption[]>([]);
   const [units, setUnits] = useState<Unit[]>([]);
+  const [routingRows, setRoutingRows] = useState<RoutingMatrix[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState(initialSearch ?? '');
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('ALL');
+  const [statusFilter, setStatusFilter] = useState<SeatStatusFilter>(() => {
+    const parsed = parseSeatsSpecialFilter(initialFilter);
+    return parsed === 'NONE' ? 'ALL' : parsed;
+  });
+  const [categoryFilter, setCategoryFilter] = useState<SeatCategoryFilter>('ALL');
+  const [sortMode, setSortMode] = useState<SeatSortMode>('SMART');
   const [specialFilter, setSpecialFilter] = useState<SeatsSpecialFilter>(() =>
     parseSeatsSpecialFilter(initialFilter)
   );
@@ -166,7 +218,9 @@ export function SeatsManager({
     queueMicrotask(() => {
       if (initialSearch !== undefined) setSearchQuery(initialSearch);
       if (initialFilter !== undefined) {
-        setSpecialFilter(parseSeatsSpecialFilter(initialFilter));
+        const parsed = parseSeatsSpecialFilter(initialFilter);
+        setSpecialFilter(parsed);
+        setStatusFilter(parsed === 'NONE' ? 'ALL' : parsed);
       }
     });
   }, [initialFilter, initialSearch]);
@@ -198,9 +252,11 @@ export function SeatsManager({
     useState<OfficerOption | null>(null);
   const [transferName, setTransferName] = useState('');
   const [transferMobile, setTransferMobile] = useState('');
+  const [transferClearActing, setTransferClearActing] = useState(false);
   const [isTransferring, setIsTransferring] = useState(false);
 
   // Gazetted Officers Provisioning state
+  const [isConfirmProvisionOpen, setIsConfirmProvisionOpen] = useState(false);
   const [isProvisioningGazetted, setIsProvisioningGazetted] = useState(false);
   const [gazettedProvisionResult, setGazettedProvisionResult] = useState<{
     createdCount: number;
@@ -217,38 +273,50 @@ export function SeatsManager({
     [toast]
   );
 
-  const loadData = useCallback(async () => {
-    try {
-      const data = await fetchSeatsAndOfficers();
-      setSeats(data.seats);
-      setOfficers(data.officers);
-      setUnits(data.units);
-    } catch (err) {
-      toast.error(
-        'Failed to load authority seats',
-        err instanceof Error ? err.message : 'Please try again.'
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, [toast]);
+  const loadData = useCallback(
+    async (manual = false) => {
+      if (manual) setIsRefreshing(true);
+      try {
+        const data = await fetchSeatsAndOfficers();
+        setLoadError(null);
+        setSeats(data.seats);
+        setOfficers(data.officers);
+        setUnits(data.units);
+        setRoutingRows(data.routingRows);
+        if (manual) {
+          toast.success(
+            language === 'hi' ? 'अधिकारी सीट सूची अपडेट हुई' : 'Authority seats refreshed'
+          );
+        }
+      } catch (err) {
+        const msg = getReadableError(err, 'Please try again.');
+        setLoadError(msg);
+        toast.error('Failed to load authority seats', msg);
+      } finally {
+        setIsLoading(false);
+        if (manual) setIsRefreshing(false);
+      }
+    },
+    [language, toast]
+  );
 
   useEffect(() => {
     let cancelled = false;
     fetchSeatsAndOfficers()
       .then((data) => {
         if (!cancelled) {
+          setLoadError(null);
           setSeats(data.seats);
           setOfficers(data.officers);
           setUnits(data.units);
+          setRoutingRows(data.routingRows);
         }
       })
       .catch((err) => {
         if (!cancelled) {
-          toast.error(
-            'Failed to load authority seats',
-            err instanceof Error ? err.message : 'Please try again.'
-          );
+          const msg = getReadableError(err, 'Please try again.');
+          setLoadError(msg);
+          toast.error('Failed to load authority seats', msg);
         }
       })
       .finally(() => {
@@ -304,6 +372,27 @@ export function SeatsManager({
     ? unitById.get(selectedAutoUnitId) ?? null
     : null;
 
+  const routedUnitsBySeatId = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const r of routingRows) {
+      const unit = unitById.get(r.unit_id);
+      if (!unit) continue;
+      const unitLabel = language === 'hi' ? unit.name_hi : unit.name_en;
+      const seatIds = [
+        r.level_1_seat_id,
+        r.level_2_seat_id,
+        r.level_3_seat_id,
+        r.level_4_seat_id,
+      ].filter((id): id is string => Boolean(id));
+      for (const sid of new Set(seatIds)) {
+        const list = map.get(sid) ?? [];
+        list.push(unitLabel);
+        map.set(sid, list);
+      }
+    }
+    return map;
+  }, [routingRows, unitById, language]);
+
   const officerById = useMemo(() => {
     const map = new Map<string, OfficerOption>();
     officers.forEach((o) => map.set(o.id, o));
@@ -311,37 +400,140 @@ export function SeatsManager({
   }, [officers]);
 
   const seatCountByUserId = useMemo(() => {
-    const counts = new Map<string, number>();
+    const holdings = new Map<string, Set<string>>();
     seats.forEach((s) => {
       if (s.user_id) {
-        counts.set(s.user_id, (counts.get(s.user_id) ?? 0) + 1);
+        const set = holdings.get(s.user_id) ?? new Set<string>();
+        set.add(s.id);
+        holdings.set(s.user_id, set);
+      }
+      if (s.acting_user_id) {
+        const set = holdings.get(s.acting_user_id) ?? new Set<string>();
+        set.add(s.id);
+        holdings.set(s.acting_user_id, set);
       }
     });
+    const counts = new Map<string, number>();
+    holdings.forEach((set, uid) => counts.set(uid, set.size));
     return counts;
   }, [seats]);
 
+  const seatStats = useMemo(() => {
+    const byLevel: Record<LevelFilter, number> = { ALL: seats.length, 1: 0, 2: 0, 3: 0, 4: 0 };
+    let assigned = 0;
+    let vacant = 0;
+    let acting = 0;
+    let missingPhone = 0;
+    let multiCharge = 0;
+
+    for (const s of seats) {
+      byLevel[s.authority_level] += 1;
+      if (s.user_id || s.acting_user_id) assigned += 1;
+      else vacant += 1;
+      if (s.acting_user_id) acting += 1;
+      if (!s.cug_number?.trim() && !s.current_officer_mobile?.trim()) missingPhone += 1;
+      const primaryHeld = s.user_id ? seatCountByUserId.get(s.user_id) ?? 0 : 0;
+      const actingHeld = s.acting_user_id ? seatCountByUserId.get(s.acting_user_id) ?? 0 : 0;
+      if (primaryHeld > 1 || actingHeld > 1) multiCharge += 1;
+    }
+
+    return { byLevel, assigned, vacant, acting, missingPhone, multiCharge };
+  }, [seats, seatCountByUserId]);
+
   const filteredSeats = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return seats.filter((seat) => {
+    const list = seats.filter((seat) => {
       if (levelFilter !== 'ALL' && seat.authority_level !== levelFilter) return false;
-      if (specialFilter === 'VACANT' && (seat.user_id || seat.acting_user_id)) {
+
+      if (categoryFilter === 'THANA' && !seat.seat_code.startsWith('SHO_')) return false;
+      if (categoryFilter === 'INCHARGE' && (seat.authority_level !== 1 || seat.seat_code.startsWith('SHO_'))) {
         return false;
       }
+      if (categoryFilter === 'SENIOR' && seat.authority_level < 2) return false;
+
+      if (statusFilter === 'ASSIGNED' && !seat.user_id && !seat.acting_user_id) return false;
+      if (statusFilter === 'VACANT' && (seat.user_id || seat.acting_user_id)) return false;
+      if (statusFilter === 'ACTING' && !seat.acting_user_id) return false;
       if (
-        specialFilter === 'MISSING_PHONE' &&
+        statusFilter === 'MISSING_PHONE' &&
         (Boolean(seat.cug_number?.trim()) || Boolean(seat.current_officer_mobile?.trim()))
       ) {
         return false;
       }
+      if (statusFilter === 'MULTI_CHARGE') {
+        const primaryHeld = seat.user_id ? seatCountByUserId.get(seat.user_id) ?? 0 : 0;
+        const actingHeld = seat.acting_user_id ? seatCountByUserId.get(seat.acting_user_id) ?? 0 : 0;
+        if (primaryHeld <= 1 && actingHeld <= 1) return false;
+      }
+
       if (!q) return true;
+      const linkedOfficer = seat.user_id ? officerById.get(seat.user_id) : undefined;
+      const actingOfficer = seat.acting_user_id
+        ? officerById.get(seat.acting_user_id)
+        : undefined;
+      const routedNames = (routedUnitsBySeatId.get(seat.id) ?? []).join(' ').toLowerCase();
+
       return (
         seat.seat_code.toLowerCase().includes(q) ||
         seat.title_en.toLowerCase().includes(q) ||
         seat.title_hi.toLowerCase().includes(q) ||
-        (seat.current_officer_name ?? '').toLowerCase().includes(q)
+        (seat.current_officer_name ?? '').toLowerCase().includes(q) ||
+        (seat.current_officer_mobile ?? '').toLowerCase().includes(q) ||
+        (seat.cug_number ?? '').toLowerCase().includes(q) ||
+        (linkedOfficer?.full_name ?? '').toLowerCase().includes(q) ||
+        (linkedOfficer?.pno_number ?? '').toLowerCase().includes(q) ||
+        (linkedOfficer?.mobile ?? '').toLowerCase().includes(q) ||
+        (linkedOfficer?.cug_number ?? '').toLowerCase().includes(q) ||
+        (actingOfficer?.full_name ?? '').toLowerCase().includes(q) ||
+        (actingOfficer?.pno_number ?? '').toLowerCase().includes(q) ||
+        routedNames.includes(q)
       );
     });
-  }, [seats, searchQuery, levelFilter, specialFilter]);
+
+    const getPriorityBucket = (s: Seat) => {
+      const hasHolder = Boolean(s.user_id || s.acting_user_id);
+      const isIncharge = s.authority_level === 1 && s.seat_code.startsWith('INCHARGE_');
+      if (hasHolder && !isIncharge) return 0;
+      if (hasHolder && isIncharge) return 1;
+      if (!hasHolder && !isIncharge) return 2;
+      return 3;
+    };
+
+    return [...list].sort((a, b) => {
+      if (sortMode === 'SMART') {
+        const ba = getPriorityBucket(a);
+        const bb = getPriorityBucket(b);
+        if (ba !== bb) return ba - bb;
+        if (a.authority_level !== b.authority_level) {
+          return b.authority_level - a.authority_level;
+        }
+        return a.seat_code.localeCompare(b.seat_code);
+      }
+      if (sortMode === 'LEVEL_DESC') {
+        if (a.authority_level !== b.authority_level) {
+          return b.authority_level - a.authority_level;
+        }
+        return a.seat_code.localeCompare(b.seat_code);
+      }
+      if (sortMode === 'CODE_ASC') {
+        return a.seat_code.localeCompare(b.seat_code);
+      }
+      if (a.authority_level !== b.authority_level) {
+        return a.authority_level - b.authority_level;
+      }
+      return a.seat_code.localeCompare(b.seat_code);
+    });
+  }, [
+    seats,
+    searchQuery,
+    levelFilter,
+    categoryFilter,
+    statusFilter,
+    sortMode,
+    seatCountByUserId,
+    officerById,
+    routedUnitsBySeatId,
+  ]);
 
   function openAddModal() {
     setEditingSeat(null);
@@ -468,7 +660,8 @@ export function SeatsManager({
     setTransferUserId(seat.user_id ?? '');
     setSelectedTransferOfficer(currentOfficer);
     setTransferName(seat.current_officer_name ?? currentOfficer?.full_name ?? '');
-    setTransferMobile(seat.current_officer_mobile ?? seat.cug_number ?? '');
+    setTransferMobile(seat.cug_number ?? seat.current_officer_mobile ?? '');
+    setTransferClearActing(false);
   }
 
   function handleSelectTransferOfficer(officer: OfficerOption) {
@@ -512,7 +705,7 @@ export function SeatsManager({
       let savedSeatId: string | null = null;
 
       if (editingSeat) {
-        const cleanSeatPhone = officerMobile.trim() || null;
+        const cleanSeatPhone = normalizeOptionalPhone10(officerMobile);
         const { error } = await supabase
           .from('seats')
           .update({
@@ -538,7 +731,7 @@ export function SeatsManager({
           nextActingUserId
         );
       } else {
-        const cleanSeatPhone = officerMobile.trim() || null;
+        const cleanSeatPhone = normalizeOptionalPhone10(officerMobile);
         const { data: inserted, error } = await supabase
           .from('seats')
           .insert({
@@ -597,6 +790,7 @@ export function SeatsManager({
         } else {
           const defaultSspSeat =
             seats.find((s) => s.seat_code === 'SSP_AYODHYA') ??
+            seats.find((s) => s.seat_code === 'SSP') ??
             seats.find((s) => s.authority_level === 4);
           if (defaultSspSeat) {
             const { error: routingInsertErr } = await supabase
@@ -614,6 +808,15 @@ export function SeatsManager({
           } else {
             routingWarning = 'No Level 4 (SSP) seat found to initialize routing matrix row.';
           }
+        }
+        if (routingUpdated && selectedAutoUnit) {
+          void recordAdminAuditLog({
+            actionType: 'ROUTING_UPDATED',
+            entityType: 'ROUTING',
+            entityId: selectedAutoUnitId,
+            targetLabel: selectedAutoUnit.name_en,
+            details: `Level 1 seat auto-assigned to ${normalizedCode}`,
+          });
         }
       }
 
@@ -637,7 +840,7 @@ export function SeatsManager({
     } catch (err) {
       toast.error(
         'Unable to save seat',
-        err instanceof Error ? err.message : 'Please verify Seat Code uniqueness.'
+        getReadableError(err, 'Please verify Seat Code / CUG uniqueness.')
       );
     } finally {
       setIsSavingSeat(false);
@@ -652,22 +855,36 @@ export function SeatsManager({
     try {
       const supabase = createClient();
       const nextUserId = transferUserId || null;
+      const cleanSeatPhone = normalizeOptionalPhone10(transferMobile);
+      const prevActingId = transferSeat.acting_user_id ?? null;
+      const nextActingId =
+        transferClearActing || (nextUserId && nextUserId === prevActingId)
+          ? null
+          : prevActingId;
 
       const { error } = await supabase
         .from('seats')
         .update({
           current_officer_name: transferName.trim() || null,
-          current_officer_mobile: transferMobile.trim() || null,
+          current_officer_mobile: cleanSeatPhone,
+          cug_number: cleanSeatPhone,
           user_id: nextUserId,
+          acting_user_id: nextActingId,
         })
         .eq('id', transferSeat.id);
 
       if (error) throw error;
 
-      await syncProfileSeatLink(transferSeat.id, transferSeat.user_id, nextUserId);
+      await syncProfileSeatLink(
+        transferSeat.id,
+        transferSeat.user_id,
+        nextUserId,
+        prevActingId,
+        nextActingId
+      );
 
       toast.success(
-        'Officer updated on seat',
+        language === 'hi' ? 'सीट अधिकारी अपडेट हो गए' : 'Officer updated on seat',
         `${transferSeat.seat_code} reassigned without altering pending leave routing.`
       );
       setTransferSeat(null);
@@ -675,7 +892,7 @@ export function SeatsManager({
     } catch (err) {
       toast.error(
         'Transfer update failed',
-        err instanceof Error ? err.message : 'Please try again.'
+        getReadableError(err, 'Please try again.')
       );
     } finally {
       setIsTransferring(false);
@@ -683,19 +900,26 @@ export function SeatsManager({
   }
 
   async function handleProvisionGazettedOfficers() {
+    setIsConfirmProvisionOpen(false);
     setIsProvisioningGazetted(true);
     try {
       const res = await fetch('/api/admin/seed-gazetted-officers', {
         method: 'POST',
       });
-      const data = (await res.json()) as {
+      const text = await res.text();
+      let data: {
         createdCount?: number;
         updatedCount?: number;
         linkedSeatsCount?: number;
         defaultPassword?: string;
         failed?: Array<{ seat_code: string; error: string }>;
         error?: string;
-      };
+      } = {};
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error('Unexpected response from server while provisioning officers.');
+      }
 
       if (!res.ok) {
         throw new Error(data.error || 'Failed to provision Gazetted Officers.');
@@ -734,11 +958,11 @@ export function SeatsManager({
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto max-w-7xl space-y-5">
       {/* Page Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0F2744] shadow-2xs">
             <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
@@ -753,11 +977,21 @@ export function SeatsManager({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+          <button
+            type="button"
+            disabled={isRefreshing || isLoading}
+            onClick={() => void loadData(true)}
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{language === 'hi' ? 'रिफ़्रेश' : 'Refresh'}</span>
+          </button>
+
           <button
             type="button"
             disabled={isProvisioningGazetted}
-            onClick={handleProvisionGazettedOfficers}
+            onClick={() => setIsConfirmProvisionOpen(true)}
             className="inline-flex min-h-[40px] items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 text-xs font-semibold text-indigo-800 shadow-2xs transition-colors hover:bg-indigo-100 disabled:opacity-60 sm:h-9 sm:min-h-0"
           >
             {isProvisioningGazetted ? (
@@ -766,7 +1000,7 @@ export function SeatsManager({
               <UserCheck className="h-4 w-4" />
             )}
             <span className="sm:hidden">
-              {language === 'hi' ? 'राजपत्रित खाते बनाएँ' : 'Provision Gazetted'}
+              {language === 'hi' ? 'राजपत्रित खाते' : 'Provision Gaz.'}
             </span>
             <span className="hidden sm:inline">
               {language === 'hi'
@@ -778,7 +1012,7 @@ export function SeatsManager({
           <button
             type="button"
             onClick={openAddModal}
-            className="inline-flex min-h-[40px] items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] sm:h-9 sm:min-h-0"
+            className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] sm:col-span-1 sm:h-9 sm:min-h-0"
           >
             <Plus className="h-4 w-4" />
             <span>{language === 'hi' ? 'नई सीट जोड़ें' : 'Add Seat'}</span>
@@ -786,48 +1020,148 @@ export function SeatsManager({
         </div>
       </div>
 
-      {/* Filters Bar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap gap-1.5">
-          {(['ALL', 1, 2, 3, 4] as const).map((lvl) => {
-            const active = levelFilter === lvl;
-            const label = lvl === 'ALL' ? 'All Levels' : AUTHORITY_LEVEL_LABELS[lvl];
+      {/* Filters & Smart Ordering Bar */}
+      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap gap-1.5">
+            {(['ALL', 1, 2, 3, 4] as const).map((lvl) => {
+              const active = levelFilter === lvl;
+              const label =
+                lvl === 'ALL'
+                  ? language === 'hi'
+                    ? 'सभी स्तर'
+                    : 'All Levels'
+                  : AUTHORITY_LEVEL_LABELS[lvl][language];
+              const count = seatStats.byLevel[lvl];
+              return (
+                <button
+                  key={String(lvl)}
+                  type="button"
+                  onClick={() => setLevelFilter(lvl)}
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
+                    active
+                      ? 'bg-[#0F2744] text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
+                  }`}
+                >
+                  <span>{label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                      active ? 'bg-white/20 text-white' : 'bg-white text-slate-700'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value as SeatCategoryFilter)}
+              aria-label="Filter seat category"
+              className="min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+            >
+              <option value="ALL">
+                {language === 'hi' ? 'सभी श्रेणियाँ' : 'All Categories'}
+              </option>
+              <option value="THANA">
+                {language === 'hi' ? 'थाना प्रभारी (SHO_*)' : 'Thana SHO (SHO_*)'}
+              </option>
+              <option value="INCHARGE">
+                {language === 'hi' ? 'शाखा / सेल प्रभारी (INCHARGE_*)' : 'Office / Cell Incharge'}
+              </option>
+              <option value="SENIOR">
+                {language === 'hi' ? 'वरिष्ठ अधिकारी (L2–L4)' : 'Senior Officers (L2–L4)'}
+              </option>
+            </select>
+
+            <select
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as SeatSortMode)}
+              aria-label="Sort seats"
+              className="min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+            >
+              <option value="SMART">
+                {language === 'hi' ? 'नियुक्त व प्रमुख सीटें पहले' : 'Assigned & Main Seats First'}
+              </option>
+              <option value="LEVEL_DESC">
+                {language === 'hi' ? 'स्तर: SSP → SHO' : 'Level: High (L4) → Low (L1)'}
+              </option>
+              <option value="LEVEL_ASC">
+                {language === 'hi' ? 'स्तर: SHO → SSP' : 'Level: Low (L1) → High (L4)'}
+              </option>
+              <option value="CODE_ASC">
+                {language === 'hi' ? 'कोड के अनुसार (A–Z)' : 'Seat Code (A–Z)'}
+              </option>
+            </select>
+
+            <div className="relative min-w-[200px] flex-1 sm:w-64 sm:flex-none">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  language === 'hi'
+                    ? 'कोड, नाम, पीएनओ, CUG या यूनिट खोजें...'
+                    : 'Search code, officer, PNO, CUG...'
+                }
+                className="min-h-[38px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-8 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Status / Occupancy Summary Filter Chips */}
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
+          {(
+            [
+              { key: 'ALL', en: 'All', hi: 'सभी', count: seats.length, tone: 'slate' },
+              { key: 'ASSIGNED', en: 'Assigned', hi: 'नियुक्त', count: seatStats.assigned, tone: 'emerald' },
+              { key: 'VACANT', en: 'Vacant', hi: 'रिक्त', count: seatStats.vacant, tone: 'amber' },
+              { key: 'ACTING', en: 'Has Acting', hi: 'अतिरिक्त प्रभार', count: seatStats.acting, tone: 'indigo' },
+              { key: 'MISSING_PHONE', en: 'Missing CUG', hi: 'CUG रहित', count: seatStats.missingPhone, tone: 'rose' },
+              { key: 'MULTI_CHARGE', en: 'Multi-Charge', hi: 'बहु-प्रभार', count: seatStats.multiCharge, tone: 'purple' },
+            ] as const
+          ).map((chip) => {
+            const active = statusFilter === chip.key;
             return (
               <button
-                key={String(lvl)}
+                key={chip.key}
                 type="button"
-                onClick={() => setLevelFilter(lvl)}
-                className={`inline-flex min-h-[36px] items-center whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
+                onClick={() => {
+                  setStatusFilter(chip.key);
+                  if (chip.key !== 'VACANT' && chip.key !== 'MISSING_PHONE' && specialFilter !== 'NONE') {
+                    setSpecialFilter('NONE');
+                    router.replace('/admin/seats', { scroll: false });
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                   active
-                    ? 'bg-[#0F2744] text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
+                    ? 'border-[#0F2744] bg-[#0F2744] text-white'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                 }`}
               >
-                {label}
+                <span>{language === 'hi' ? chip.hi : chip.en}</span>
+                <span className={active ? 'text-white/80' : 'text-slate-500'}>
+                  {chip.count}
+                </span>
               </button>
             );
           })}
-        </div>
-
-        <div className="relative w-full sm:w-72">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search seat code, title, or officer..."
-            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Clear search"
-              className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
         </div>
       </div>
 
@@ -842,12 +1176,13 @@ export function SeatsManager({
             type="button"
             onClick={() => {
               setSpecialFilter('NONE');
+              setStatusFilter('ALL');
               router.replace('/admin/seats', { scroll: false });
             }}
             className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
           >
             <X className="h-3 w-3" />
-            <span>Show All Seats</span>
+            <span>{language === 'hi' ? 'सभी सीटें दिखाएँ' : 'Show All Seats'}</span>
           </button>
         </div>
       )}
@@ -855,31 +1190,61 @@ export function SeatsManager({
       {/* Seats Table */}
       {isLoading ? (
         <TableSkeleton rows={6} columns={6} />
+      ) : loadError && seats.length === 0 ? (
+        <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center">
+          <AlertCircle className="mx-auto h-8 w-8 text-rose-600" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'अधिकारी सीट सूची लोड नहीं हो सकी'
+              : 'Could Not Load Authority Seats'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => void loadData(true)}
+            disabled={isRefreshing}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}</span>
+          </button>
+        </div>
       ) : filteredSeats.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <ShieldCheck className="mx-auto h-8 w-8 text-slate-400" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
             {seats.length === 0
-              ? 'No authority seats configured yet'
-              : 'No matching authority seats'}
+              ? language === 'hi'
+                ? 'अभी कोई अधिकारी सीट कॉन्फ़िगर नहीं है'
+                : 'No authority seats configured yet'
+              : language === 'hi'
+                ? 'फ़िल्टर से मेल खाती कोई सीट नहीं मिली'
+                : 'No matching authority seats'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             {seats.length === 0
               ? 'Add designation seats such as SHO_KOTWALI, CO_CITY, SP_CITY, and SSP_AYODHYA.'
-              : 'Try adjusting your authority level filter or search term.'}
+              : language === 'hi'
+                ? 'कृपया स्तर, स्थिति या खोज फ़िल्टर बदलकर देखें।'
+                : 'Try adjusting your level, category, status filter, or search term.'}
           </p>
         </div>
       ) : (
-        <div className="space-y-3 pb-24 md:pb-8">
+        <div className="space-y-3 pb-4">
           {/* Mobile Seats Cards (< 768px) */}
           <div className="space-y-3 md:hidden">
             {filteredSeats.map((seat) => {
               const linkedOfficer = seat.user_id
                 ? officerById.get(seat.user_id)
                 : undefined;
+              const heldCount = seat.user_id
+                ? seatCountByUserId.get(seat.user_id) ?? 0
+                : 0;
               const actingOfficer = seat.acting_user_id
                 ? officerById.get(seat.acting_user_id)
                 : undefined;
+              const routedUnits = routedUnitsBySeatId.get(seat.id) ?? [];
+              const phoneValue = seat.cug_number || seat.current_officer_mobile || '';
 
               return (
                 <div
@@ -887,46 +1252,74 @@ export function SeatsManager({
                   className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-semibold text-slate-800">
+                    <div className="min-w-0 flex-1">
+                      <span className="inline-flex max-w-full break-all rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-800">
                         {seat.seat_code}
                       </span>
-                      <p className="mt-1 text-sm font-semibold text-slate-900">
+                      <p className="mt-1 text-sm font-semibold text-slate-900 break-words">
                         {seat.title_en}
                       </p>
-                      <p className="text-xs text-slate-500">{seat.title_hi}</p>
+                      <p className="text-xs text-slate-500 break-words">{seat.title_hi}</p>
                     </div>
                     <span
                       className={`inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
                         LEVEL_BADGE_STYLES[seat.authority_level]
                       }`}
                     >
-                      {AUTHORITY_LEVEL_LABELS[seat.authority_level]}
+                      {AUTHORITY_LEVEL_LABELS[seat.authority_level][language]}
                     </span>
                   </div>
                   <div className="text-xs text-slate-600 space-y-1">
-                    <p>
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-medium text-slate-800">
                         {seat.current_officer_name ||
                           linkedOfficer?.full_name ||
                           (language === 'hi' ? 'रिक्त / अनियुक्त' : 'Vacant')}
                       </span>
-                      {linkedOfficer?.pno_number
-                        ? ` · PNO: ${linkedOfficer.pno_number}`
-                        : ''}
-                    </p>
-                    {actingOfficer && (
+                      {linkedOfficer && (
+                        <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                          {linkedOfficer.pno_number
+                            ? `PNO: ${linkedOfficer.pno_number}`
+                            : language === 'hi'
+                              ? 'लॉगिन लिंक'
+                              : 'Linked Login'}
+                        </span>
+                      )}
+                      {!seat.user_id && seat.current_officer_name && (
+                        <span className="inline-flex items-center rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          {language === 'hi' ? 'लॉगिन अनुपलब्ध' : 'No Login Linked'}
+                        </span>
+                      )}
+                      {linkedOfficer && !linkedOfficer.is_active && (
+                        <span className="inline-flex items-center rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
+                          {language === 'hi' ? 'निष्क्रिय यूज़र' : 'Inactive'}
+                        </span>
+                      )}
+                      {heldCount > 1 && (
+                        <span className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                          {language === 'hi' ? `${heldCount} पद प्रभार` : `${heldCount} Charges`}
+                        </span>
+                      )}
+                    </div>
+                    {seat.acting_user_id && (
                       <p className="text-[11px] font-medium text-indigo-700">
-                        Addl. Charge: {actingOfficer.full_name}
+                        {language === 'hi' ? 'अतिरिक्त प्रभार:' : 'Addl. Charge:'}{' '}
+                        {actingOfficer?.full_name || 'Officer Linked'}
                       </p>
                     )}
                     <p className="font-mono text-[11px] text-slate-500">
-                      CUG/Mob:{' '}
-                      {seat.current_officer_mobile ||
-                        linkedOfficer?.mobile ||
-                        seat.cug_number ||
-                        '—'}
+                      CUG: {phoneValue || '—'}
+                      {linkedOfficer?.mobile && linkedOfficer.mobile !== phoneValue
+                        ? ` · Pers: ${linkedOfficer.mobile}`
+                        : ''}
                     </p>
+                    {routedUnits.length > 0 && (
+                      <p className="text-[11px] text-slate-500">
+                        {language === 'hi' ? 'राउटेड इकाइयाँ:' : 'Routes:'}{' '}
+                        {routedUnits.slice(0, 2).join(', ')}
+                        {routedUnits.length > 2 ? ` +${routedUnits.length - 2}` : ''}
+                      </p>
+                    )}
                   </div>
                   <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-2.5">
                     <button
@@ -935,7 +1328,7 @@ export function SeatsManager({
                       className="inline-flex min-h-[40px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-[#0F2744]/20 bg-[#0F2744]/5 px-3 text-xs font-semibold text-[#0F2744]"
                     >
                       <ArrowLeftRight className="h-3.5 w-3.5" />
-                      <span>Transfer</span>
+                      <span>{language === 'hi' ? 'स्थानान्तरण' : 'Transfer'}</span>
                     </button>
                     <button
                       type="button"
@@ -943,7 +1336,7 @@ export function SeatsManager({
                       className="inline-flex min-h-[40px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
                     >
                       <Edit2 className="h-3.5 w-3.5" />
-                      <span>Edit</span>
+                      <span>{language === 'hi' ? 'संपादित' : 'Edit'}</span>
                     </button>
                   </div>
                 </div>
@@ -951,78 +1344,100 @@ export function SeatsManager({
             })}
           </div>
 
-          <div className="hidden -mx-3.5 overflow-x-auto px-3.5 sm:mx-0 sm:px-0 md:block">
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-              <div className="overflow-x-auto">
-                <table className="min-w-[760px] w-full divide-y divide-slate-200 text-left text-sm">
+          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs md:block">
+            <div className="overflow-x-auto">
+              <table className="w-full divide-y divide-slate-200 text-left text-sm">
                 <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
-                    <th className="sticky left-0 z-10 bg-slate-50 px-5 py-3.5 md:static">
+                    <th className="px-4 py-3.5">
                       {language === 'hi' ? 'सीट कोड' : 'Seat Code'}
                     </th>
-                  <th className="px-5 py-3.5">
-                    {language === 'hi' ? 'पद नाम (EN / HI)' : 'Title (EN / HI)'}
-                  </th>
-                  <th className="px-5 py-3.5">
-                    {language === 'hi' ? 'अधिकार स्तर' : 'Authority Level'}
-                  </th>
-                  <th className="px-5 py-3.5">
-                    {language === 'hi' ? 'वर्तमान अधिकारी' : 'Current Officer'}
-                  </th>
-                  <th className="px-5 py-3.5">
-                    {language === 'hi' ? 'मोबाइल' : 'Mobile'}
-                  </th>
-                  <th className="px-5 py-3.5 text-right">
-                    {language === 'hi' ? 'कार्रवाई' : 'Actions'}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredSeats.map((seat) => {
-                  const linkedOfficer = seat.user_id
-                    ? officerById.get(seat.user_id)
-                    : undefined;
-                  const heldCount = seat.user_id
-                    ? seatCountByUserId.get(seat.user_id) ?? 0
-                    : 0;
-                  const actingOfficer = seat.acting_user_id
-                    ? officerById.get(seat.acting_user_id)
-                    : undefined;
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'पद नाम (EN / HI)' : 'Title (EN / HI)'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'अधिकार स्तर' : 'Level'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'वर्तमान अधिकारी' : 'Current Officer'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'आधिकारिक CUG' : 'Official CUG'}
+                    </th>
+                    <th className="px-4 py-3.5 text-right">
+                      {language === 'hi' ? 'कार्रवाई' : 'Actions'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredSeats.map((seat) => {
+                    const linkedOfficer = seat.user_id
+                      ? officerById.get(seat.user_id)
+                      : undefined;
+                    const heldCount = seat.user_id
+                      ? seatCountByUserId.get(seat.user_id) ?? 0
+                      : 0;
+                    const actingOfficer = seat.acting_user_id
+                      ? officerById.get(seat.acting_user_id)
+                      : undefined;
+                    const routedUnits = routedUnitsBySeatId.get(seat.id) ?? [];
+                    const phoneValue = seat.cug_number || seat.current_officer_mobile || '';
 
-                  return (
-                    <tr key={seat.id} className="transition-colors hover:bg-slate-50/70">
-                      <td className="sticky left-0 z-10 bg-white px-5 py-3.5 md:static md:bg-transparent">
-                        <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-semibold text-slate-800">
-                          {seat.seat_code}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <p className="font-medium text-slate-900">{seat.title_en}</p>
-                        <p className="text-xs text-slate-500">{seat.title_hi}</p>
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <span
-                          className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-semibold ${
-                            LEVEL_BADGE_STYLES[seat.authority_level]
-                          }`}
-                        >
-                          {AUTHORITY_LEVEL_LABELS[seat.authority_level]}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3.5">
-                        {seat.current_officer_name || linkedOfficer ? (
-                          <div>
-                            <p className="font-medium text-slate-900">
-                              {seat.current_officer_name || linkedOfficer?.full_name}
+                    return (
+                      <tr key={seat.id} className="transition-colors hover:bg-slate-50/70">
+                        <td className="px-4 py-3">
+                          <span className="inline-flex max-w-[200px] break-all rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-800">
+                            {seat.seat_code}
+                          </span>
+                          {routedUnits.length > 0 && (
+                            <p
+                              title={routedUnits.join(', ')}
+                              className="mt-1 max-w-[200px] truncate text-[10px] text-slate-500"
+                            >
+                              {language === 'hi' ? 'यूनिट:' : 'Routes:'} {routedUnits.slice(0, 2).join(', ')}
+                              {routedUnits.length > 2 ? ` +${routedUnits.length - 2}` : ''}
                             </p>
-                            {linkedOfficer && (
-                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                                <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
-                                  <UserCheck className="h-3 w-3" />
-                                  {linkedOfficer.pno_number
-                                    ? `PNO: ${linkedOfficer.pno_number}`
-                                    : `Linked Login: ${linkedOfficer.full_name}`}
-                                </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-slate-900">{seat.title_en}</p>
+                          <p className="text-xs text-slate-500">{seat.title_hi}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex items-center whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-semibold ${
+                              LEVEL_BADGE_STYLES[seat.authority_level]
+                            }`}
+                          >
+                            {AUTHORITY_LEVEL_LABELS[seat.authority_level][language]}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          {seat.current_officer_name || linkedOfficer ? (
+                            <div>
+                              <p className="font-medium text-slate-900">
+                                {seat.current_officer_name || linkedOfficer?.full_name}
+                              </p>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                                {linkedOfficer ? (
+                                  <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                                    <UserCheck className="h-3 w-3" />
+                                    {linkedOfficer.pno_number
+                                      ? `PNO: ${linkedOfficer.pno_number}`
+                                      : language === 'hi'
+                                        ? 'लॉगिन लिंक'
+                                        : 'Linked Login'}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                    {language === 'hi' ? 'लॉगिन लिंक नहीं' : 'Name Only (No Login)'}
+                                  </span>
+                                )}
+                                {linkedOfficer && !linkedOfficer.is_active && (
+                                  <span className="inline-flex items-center rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
+                                    {language === 'hi' ? 'निष्क्रिय यूज़र' : 'Inactive User'}
+                                  </span>
+                                )}
                                 {heldCount > 1 && (
                                   <span className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
                                     {language === 'hi'
@@ -1031,52 +1446,57 @@ export function SeatsManager({
                                   </span>
                                 )}
                               </div>
-                            )}
+                            </div>
+                          ) : (
+                            <span className="text-xs italic text-slate-400">
+                              {language === 'hi' ? 'रिक्त / अनियुक्त' : 'Vacant / Unassigned'}
+                            </span>
+                          )}
+                          {seat.acting_user_id && (
+                            <p className="mt-1 inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                              {language === 'hi' ? 'अतिरिक्त प्रभार:' : 'Addl. Charge:'}{' '}
+                              {actingOfficer?.full_name || 'Officer Linked'}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs text-slate-600">
+                          <div>{phoneValue || '—'}</div>
+                          {linkedOfficer?.mobile && linkedOfficer.mobile !== phoneValue && (
+                            <div className="mt-0.5 text-[10px] text-slate-400">
+                              Pers: {linkedOfficer.mobile}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => openTransferModal(seat)}
+                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-[#0F2744]/20 bg-[#0F2744]/5 px-2.5 text-xs font-semibold text-[#0F2744] transition-colors hover:bg-[#0F2744]/10"
+                            >
+                              <ArrowLeftRight className="h-3.5 w-3.5" />
+                              <span className="xl:hidden">
+                                {language === 'hi' ? 'बदलें' : 'Transfer'}
+                              </span>
+                              <span className="hidden xl:inline">
+                                {language === 'hi' ? 'अधिकारी बदलें' : 'Transfer / Change Officer'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(seat)}
+                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                              <span>{language === 'hi' ? 'संपादित' : 'Edit'}</span>
+                            </button>
                           </div>
-                        ) : (
-                          <span className="text-xs italic text-slate-400">
-                            {language === 'hi' ? 'रिक्त / अनियुक्त' : 'Vacant / Unassigned'}
-                          </span>
-                        )}
-                        {actingOfficer && (
-                          <p className="mt-1 inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                            {language === 'hi' ? 'अतिरिक्त प्रभार:' : 'Addl. Charge:'}{' '}
-                            {actingOfficer.full_name}
-                          </p>
-                        )}
-                      </td>
-                      <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
-                        {seat.current_officer_mobile ||
-                          linkedOfficer?.mobile ||
-                          seat.cug_number ||
-                          '—'}
-                      </td>
-                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => openTransferModal(seat)}
-                            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#0F2744]/20 bg-[#0F2744]/5 px-2.5 text-xs font-semibold text-[#0F2744] transition-colors hover:bg-[#0F2744]/10"
-                          >
-                            <ArrowLeftRight className="h-3.5 w-3.5" />
-                            <span>Transfer / Change Officer</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(seat)}
-                            className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
-                          >
-                            <Edit2 className="h-3.5 w-3.5" />
-                            <span>Edit</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
               </table>
-              </div>
             </div>
           </div>
         </div>
@@ -1319,8 +1739,8 @@ export function SeatsManager({
             selectedOfficer={selectedSeatOfficer}
             fallbackName={officerName}
             unlinkLabel="Clear / Unlink"
-            helperText="Search any active personnel by Name, PNO, CUG/Mobile, or Seat Email. Level 2–4 seats pre-load Gazetted Officers."
-            defaultDropdownOpen={authorityLevel >= 2}
+            helperText="Search any active personnel by Name, PNO, CUG/Mobile, or Seat Code (e.g. co_city). Level 2–4 seats pre-load Gazetted Officers."
+            defaultDropdownOpen={false}
             onSelect={handleSelectSeatOfficer}
             onClear={handleClearSeatOfficer}
             onSearchError={handlePersonnelSearchError}
@@ -1384,12 +1804,34 @@ export function SeatsManager({
             selectedOfficer={selectedTransferOfficer}
             fallbackName={transferName}
             unlinkLabel="Unlink / Mark Seat Vacant"
-            helperText="Search any active personnel across all 3,559+ records. Confirming automatically sets their role to AUTHORITY and links this seat."
-            defaultDropdownOpen
+            helperText="Search active personnel by Name, PNO, CUG, or Seat Code. Confirming automatically sets role to AUTHORITY and updates this seat."
+            defaultDropdownOpen={false}
             onSelect={handleSelectTransferOfficer}
             onClear={handleUnlinkTransferOfficer}
             onSearchError={handlePersonnelSearchError}
           />
+
+          {transferSeat?.acting_user_id && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 text-xs text-indigo-900 space-y-1.5">
+              <p className="font-semibold">
+                {language === 'hi' ? 'अतिरिक्त प्रभार सक्रिय:' : 'Current Addl. Charge Holder:'}{' '}
+                {officerById.get(transferSeat.acting_user_id)?.full_name || 'Officer Linked'}
+              </p>
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] font-medium">
+                <input
+                  type="checkbox"
+                  checked={transferClearActing}
+                  onChange={(e) => setTransferClearActing(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-indigo-300 text-[#0F2744]"
+                />
+                <span>
+                  {language === 'hi'
+                    ? 'नए अधिकारी की नियुक्ति पर अतिरिक्त प्रभार हटाएँ'
+                    : 'Clear Additional Charge / Acting officer on this transfer'}
+                </span>
+              </label>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
@@ -1512,6 +1954,44 @@ export function SeatsManager({
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={isConfirmProvisionOpen}
+        onClose={() => !isProvisioningGazetted && setIsConfirmProvisionOpen(false)}
+        title={
+          language === 'hi'
+            ? 'राजपत्रित अधिकारी खाते बनाने की पुष्टि'
+            : 'Confirm Gazetted Officers Provisioning'
+        }
+        maxWidthClass="max-w-md"
+      >
+        <div className="space-y-4 text-xs text-slate-700">
+          <p>
+            {language === 'hi'
+              ? 'यह कार्रवाई सभी बिना लिंक वाले CO एवं Addl. SP राजपत्रित पदों के लिए स्वचालित लॉगिन खाते बनाएगी या मौजूदा खातों को सिंक करेगी।'
+              : 'This will idempotently create or synchronize auth login accounts for Addl. SP / CO Gazetted seats across the district.'}
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={isProvisioningGazetted}
+              onClick={() => setIsConfirmProvisionOpen(false)}
+              className="rounded-xl border border-slate-200 px-3.5 py-2 font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              disabled={isProvisioningGazetted}
+              onClick={() => void handleProvisionGazettedOfficers()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 font-semibold text-white hover:bg-[#16365C]"
+            >
+              {isProvisioningGazetted && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>{language === 'hi' ? 'पुष्टि करें' : 'Proceed'}</span>
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

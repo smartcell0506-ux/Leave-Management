@@ -25,6 +25,7 @@ import { registerEscapeHandler } from '@/lib/ui/escape-stack';
 interface HeaderAlertItem {
   id: string;
   severity: 'critical' | 'warning' | 'info';
+  count?: number;
   titleEn: string;
   titleHi: string;
   detailEn: string;
@@ -94,6 +95,7 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'admin-overstay',
         severity: 'critical',
+        count: overstayCount,
         titleEn: `${overstayCount} Overstay Personnel Alert`,
         titleHi: `${overstayCount} ओवरस्टे कार्मिक अलर्ट`,
         detailEn: 'Personnel past return deadline requiring action',
@@ -105,6 +107,7 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'admin-overdue',
         severity: 'warning',
+        count: overdueCount,
         titleEn: `${overdueCount} Overdue SLA File(s) (L1–L3)`,
         titleHi: `${overdueCount} SLA समय-सीमा से अधिक लंबित फ़ाइलें`,
         detailEn: 'Review & send officer reminder in Control Room',
@@ -116,6 +119,7 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'admin-transfers',
         severity: 'info',
+        count: pendingTransfers,
         titleEn: `${pendingTransfers} Transfer Ravanagi Request(s)`,
         titleHi: `${pendingTransfers} स्थानान्तरण रवानगी अनुरोध`,
         detailEn: 'Submitted by Unit Munshi awaiting approval',
@@ -127,6 +131,7 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'admin-discrepancies',
         severity: 'warning',
+        count: openReports,
         titleEn: `${openReports} Unit Force Discrepancy Report(s)`,
         titleHi: `${openReports} बल विसंगति रिपोर्ट (SHO)`,
         detailEn: 'Reported by SHO / Unit Incharge',
@@ -138,6 +143,7 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'admin-password-resets',
         severity: 'warning',
+        count: openPwdTickets,
         titleEn: `${openPwdTickets} Open Password Reset Ticket(s)`,
         titleHi: `${openPwdTickets} लंबित पासवर्ड रीसेट अनुरोध`,
         detailEn: 'Personnel requesting 1-click password reset',
@@ -206,6 +212,7 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'auth-pending',
         severity: overdueCount > 0 ? 'critical' : warningCount > 0 ? 'warning' : 'info',
+        count: rows.length,
         titleEn: `${rows.length} Pending Leave Approval(s)`,
         titleHi: `${rows.length} लंबित अवकाश आवेदन`,
         detailEn:
@@ -246,6 +253,7 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'auth-reminders',
         severity: 'warning',
+        count: 0,
         titleEn: `${activeReminderCount} Follow-Up Reminder(s)`,
         titleHi: `${activeReminderCount} अनुवर्ती रिमाइंडर`,
         detailEn: 'Reminders logged on active pending applications',
@@ -295,6 +303,7 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'munshi-overstay',
         severity: 'critical',
+        count: overstay,
         titleEn: `${overstay} Overstay Alert(s)`,
         titleHi: `${overstay} ओवरस्टे कार्मिक`,
         detailEn: 'Unit personnel past return deadline',
@@ -306,6 +315,7 @@ async function loadRoleAlerts(
       alerts.push({
         id: 'munshi-dep',
         severity: 'info',
+        count: readyDep,
         titleEn: `${readyDep} Ready for GD Departure`,
         titleHi: `${readyDep} रवानगी हेतु स्वीकृत`,
         detailEn: 'Approved leaves awaiting GD Departure entry',
@@ -439,6 +449,11 @@ export function HeaderNotifications() {
   if (!profile || !profile.is_active) return null;
 
   const hasCritical = alerts.some((a) => a.severity === 'critical');
+  const totalAlertCount = alerts.reduce(
+    (sum, item) => sum + (item.count !== undefined ? item.count : 1),
+    0
+  );
+  const bellBadgeLabel = totalAlertCount > 99 ? '99+' : totalAlertCount;
 
   return (
     <div ref={containerRef} className="relative">
@@ -447,19 +462,22 @@ export function HeaderNotifications() {
         onClick={() => {
           const next = !isOpen;
           setIsOpen(next);
-          if (next) void refreshAlerts();
+          if (next) {
+            void refreshAlerts();
+            window.dispatchEvent(new CustomEvent('ayodhya:sync-sidebar-badges'));
+          }
         }}
         aria-label="Notifications"
         className="relative inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-slate-200 bg-white p-1.5 text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 md:h-9 md:min-h-0 md:min-w-[36px] md:rounded-lg"
       >
         <Bell className="h-4 w-4" />
-        {alerts.length > 0 && (
+        {totalAlertCount > 0 && (
           <span
             className={`absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white ${
               hasCritical ? 'bg-red-600' : 'bg-amber-600'
             }`}
           >
-            {alerts.length}
+            {bellBadgeLabel}
           </span>
         )}
       </button>
@@ -472,7 +490,10 @@ export function HeaderNotifications() {
             </span>
             <button
               type="button"
-              onClick={() => void refreshAlerts()}
+              onClick={() => {
+                void refreshAlerts();
+                window.dispatchEvent(new CustomEvent('ayodhya:sync-sidebar-badges'));
+              }}
               className="rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
               aria-label="Refresh notifications"
             >

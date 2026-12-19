@@ -527,10 +527,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       fetchAdminPendingCounts().catch(() => undefined);
     };
     window.addEventListener('ayodhya:refresh-admin-badges', handleRefresh);
+    window.addEventListener('ayodhya:sync-sidebar-badges', handleRefresh);
 
     return () => {
       cancelled = true;
       window.removeEventListener('ayodhya:refresh-admin-badges', handleRefresh);
+      window.removeEventListener('ayodhya:sync-sidebar-badges', handleRefresh);
     };
   }, [profile?.id, profile?.role, profile?.is_active]);
 
@@ -583,6 +585,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       fetchAuthorityPendingBadge().catch(() => undefined);
     };
     window.addEventListener('ayodhya:refresh-authority-badges', handleRefresh);
+    window.addEventListener('ayodhya:sync-sidebar-badges', handleRefresh);
 
     return () => {
       cancelled = true;
@@ -874,7 +877,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       setPendingSidebarNav({ href: targetHref, fromPath: pathname });
                     }
                   }}
-                      title={isCollapsed ? label : undefined}
+                      title={label}
                       className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
                         isCollapsed ? 'lg:justify-center lg:px-2' : ''
                       } ${

@@ -1,16 +1,20 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   GitBranch,
   Loader2,
+  RefreshCw,
+  RotateCcw,
   Save,
   Search,
   X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
@@ -18,11 +22,21 @@ import { recordAdminAuditLog, recordAdminAuditLogs } from '@/lib/admin/audit-log
 import type { RoutingMatrix, Seat, Unit } from '@/types/database';
 
 type RoutingUnitFilter = 'ALL' | 'THANA' | 'OFFICE' | 'SSP_OFFICE';
-type RoutingStatusFilter = 'ALL' | 'UNCONFIGURED';
+type RoutingStatusFilter = 'ALL' | 'UNCONFIGURED' | 'CONFLICT';
+
+function getReadableError(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    const msg = String((err as { message?: unknown }).message ?? '').trim();
+    if (msg) return msg;
+  }
+  return fallback;
+}
 
 function parseRoutingStatusFilter(val?: string): RoutingStatusFilter {
   const upper = (val ?? '').trim().toUpperCase();
   if (upper === 'UNCONFIGURED' || upper === 'MISSING') return 'UNCONFIGURED';
+  if (upper === 'CONFLICT') return 'CONFLICT';
   return 'ALL';
 }
 
@@ -39,30 +53,28 @@ async function fetchRoutingData(): Promise<{
   initialMap: Record<string, RoutingDraft>;
 }> {
   const supabase = createClient();
-  const [unitsRes, seatsRes, matrixRes] = await Promise.all([
-    supabase
-      .from('units')
-      .select('*')
-      .eq('is_active', true)
-      .order('unit_type', { ascending: true })
-      .order('name_en', { ascending: true })
-      .range(0, 999),
-    supabase
-      .from('seats')
-      .select('*')
-      .order('authority_level', { ascending: true })
-      .order('title_en', { ascending: true })
-      .range(0, 999),
-    supabase.from('routing_matrix').select('*').range(0, 999),
+  const [activeUnits, allSeats, matrixRows] = await Promise.all([
+    fetchAllRange<Unit>((from, to) =>
+      supabase
+        .from('units')
+        .select('*')
+        .eq('is_active', true)
+        .order('unit_type', { ascending: true })
+        .order('name_en', { ascending: true })
+        .range(from, to)
+    ),
+    fetchAllRange<Seat>((from, to) =>
+      supabase
+        .from('seats')
+        .select('*')
+        .order('authority_level', { ascending: true })
+        .order('title_en', { ascending: true })
+        .range(from, to)
+    ),
+    fetchAllRange<RoutingMatrix>((from, to) =>
+      supabase.from('routing_matrix').select('*').range(from, to)
+    ),
   ]);
-
-  if (unitsRes.error) throw unitsRes.error;
-  if (seatsRes.error) throw seatsRes.error;
-  if (matrixRes.error) throw matrixRes.error;
-
-  const activeUnits = (unitsRes.data ?? []) as Unit[];
-  const allSeats = (seatsRes.data ?? []) as Seat[];
-  const matrixRows = (matrixRes.data ?? []) as RoutingMatrix[];
 
   const matrixByUnit = new Map<string, RoutingMatrix>();
   matrixRows.forEach((row) => matrixByUnit.set(row.unit_id, row));
@@ -81,6 +93,46 @@ async function fetchRoutingData(): Promise<{
   return { units: activeUnits, seats: allSeats, initialMap };
 }
 
+function getDraftConflictMessage(
+  draft: RoutingDraft,
+  seatById: Map<string, Seat>,
+  language: 'en' | 'hi'
+): string | null {
+  const chain: Array<{ stage: number; seat: Seat }> = [];
+  const entries: Array<[number, string]> = [
+    [1, draft.level_1_seat_id],
+    [2, draft.level_2_seat_id],
+    [3, draft.level_3_seat_id],
+    [4, draft.level_4_seat_id],
+  ];
+  const seen = new Map<string, number>();
+
+  for (const [stage, seatId] of entries) {
+    if (!seatId) continue;
+    const seat = seatById.get(seatId);
+    if (!seat) continue;
+    const prevStage = seen.get(seatId);
+    if (prevStage !== undefined) {
+      return language === 'hi'
+        ? `डुप्लिकेट सीट: ${seat.seat_code} (L${prevStage} व L${stage})`
+        : `Duplicate seat: ${seat.seat_code} in L${prevStage} & L${stage}`;
+    }
+    seen.set(seatId, stage);
+    chain.push({ stage, seat });
+  }
+
+  for (let i = 1; i < chain.length; i += 1) {
+    const prev = chain[i - 1];
+    const curr = chain[i];
+    if (curr.seat.authority_level <= prev.seat.authority_level) {
+      return language === 'hi'
+        ? `क्रम त्रुटि: L${prev.stage} (${prev.seat.seat_code}) के बाद L${curr.stage} (${curr.seat.seat_code}) उच्च स्तर का होना चाहिए`
+        : `Invalid order: L${prev.stage} (${prev.seat.seat_code}) cannot route to L${curr.stage} (${curr.seat.seat_code})`;
+    }
+  }
+  return null;
+}
+
 export interface RoutingMatrixManagerProps {
   initialSearch?: string;
   initialFilter?: string;
@@ -97,12 +149,14 @@ export function RoutingMatrixManager({
   const [savedMatrix, setSavedMatrix] = useState<Record<string, RoutingDraft>>({});
   const [drafts, setDrafts] = useState<Record<string, RoutingDraft>>({});
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [unitFilter, setUnitFilter] = useState<RoutingUnitFilter>('ALL');
   const [statusFilter, setStatusFilter] = useState<RoutingStatusFilter>(() =>
     parseRoutingStatusFilter(initialFilter)
   );
   const [searchQuery, setSearchQuery] = useState(initialSearch);
-  const [savingUnitId, setSavingUnitId] = useState<string | null>(null);
+  const [savingUnitIds, setSavingUnitIds] = useState<Set<string>>(() => new Set());
   const [isBulkSaving, setIsBulkSaving] = useState(false);
 
   useEffect(() => {
@@ -114,11 +168,39 @@ export function RoutingMatrixManager({
     });
   }, [initialSearch, initialFilter]);
 
+  const loadData = useCallback(
+    async (manual = false) => {
+      if (manual) setIsRefreshing(true);
+      try {
+        const data = await fetchRoutingData();
+        setLoadError(null);
+        setUnits(data.units);
+        setSeats(data.seats);
+        setSavedMatrix(data.initialMap);
+        setDrafts(data.initialMap);
+        if (manual) {
+          toast.success(
+            language === 'hi' ? 'रूटिंग मैट्रिक्स अपडेट हुआ' : 'Routing matrix refreshed'
+          );
+        }
+      } catch (err) {
+        const msg = getReadableError(err, 'Please try again.');
+        setLoadError(msg);
+        toast.error('Failed to load routing matrix', msg);
+      } finally {
+        setIsLoading(false);
+        if (manual) setIsRefreshing(false);
+      }
+    },
+    [language, toast]
+  );
+
   useEffect(() => {
     let cancelled = false;
     fetchRoutingData()
       .then((data) => {
         if (!cancelled) {
+          setLoadError(null);
           setUnits(data.units);
           setSeats(data.seats);
           setSavedMatrix(data.initialMap);
@@ -127,10 +209,9 @@ export function RoutingMatrixManager({
       })
       .catch((err) => {
         if (!cancelled) {
-          toast.error(
-            'Failed to load routing matrix',
-            err instanceof Error ? err.message : 'Please try again.'
-          );
+          const msg = getReadableError(err, 'Please try again.');
+          setLoadError(msg);
+          toast.error('Failed to load routing matrix', msg);
         }
       })
       .finally(() => {
@@ -140,6 +221,12 @@ export function RoutingMatrixManager({
       cancelled = true;
     };
   }, [toast]);
+
+  const seatById = useMemo(() => {
+    const map = new Map<string, Seat>();
+    seats.forEach((s) => map.set(s.id, s));
+    return map;
+  }, [seats]);
 
   const seatsByLevel = useMemo(() => {
     return {
@@ -160,13 +247,41 @@ export function RoutingMatrixManager({
     [seats]
   );
 
-  const unitHasVacantSeat = (draft: RoutingDraft) =>
-    [
-      draft.level_1_seat_id,
-      draft.level_2_seat_id,
-      draft.level_3_seat_id,
-      draft.level_4_seat_id,
-    ].some((id) => Boolean(id) && vacantSeatIds.has(id));
+  const getVacantLevels = (draft: RoutingDraft): string[] => {
+    const out: string[] = [];
+    if (draft.level_1_seat_id && vacantSeatIds.has(draft.level_1_seat_id)) out.push('L1');
+    if (draft.level_2_seat_id && vacantSeatIds.has(draft.level_2_seat_id)) out.push('L2');
+    if (draft.level_3_seat_id && vacantSeatIds.has(draft.level_3_seat_id)) out.push('L3');
+    if (draft.level_4_seat_id && vacantSeatIds.has(draft.level_4_seat_id)) out.push('L4');
+    return out;
+  };
+
+  const getSeatSelectTooltip = (seatId: string): string => {
+    if (!seatId) return '';
+    const s = seatById.get(seatId);
+    if (!s) return '';
+    const title = language === 'hi' ? s.title_hi : s.title_en;
+    const vacantText = vacantSeatIds.has(s.id)
+      ? language === 'hi'
+        ? ' — रिक्त'
+        : ' — VACANT'
+      : s.current_officer_name
+        ? ` — ${s.current_officer_name}`
+        : '';
+    return `${title} (${s.seat_code})${vacantText}`;
+  };
+
+  const conflictUnitIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const unit of units) {
+      const draft = drafts[unit.id] ?? savedMatrix[unit.id];
+      if (!draft) continue;
+      if (getDraftConflictMessage(draft, seatById, language)) {
+        set.add(unit.id);
+      }
+    }
+    return set;
+  }, [units, drafts, savedMatrix, seatById, language]);
 
   const unitCounts = useMemo(() => {
     const counts: Record<RoutingUnitFilter, number> = {
@@ -190,40 +305,62 @@ export function RoutingMatrixManager({
       if (statusFilter === 'UNCONFIGURED' && savedMatrix[unit.id]?.level_4_seat_id) {
         return false;
       }
+      if (statusFilter === 'CONFLICT' && !conflictUnitIds.has(unit.id)) {
+        return false;
+      }
       if (!q) return true;
       return (
         unit.name_en.toLowerCase().includes(q) ||
         unit.name_hi.toLowerCase().includes(q)
       );
     });
-  }, [units, unitFilter, statusFilter, savedMatrix, searchQuery]);
+  }, [units, unitFilter, statusFilter, savedMatrix, conflictUnitIds, searchQuery]);
 
-  function isRowDirty(unitId: string): boolean {
-    const saved = savedMatrix[unitId];
-    const draft = drafts[unitId];
-    if (!saved || !draft) return false;
-    return (
-      saved.level_1_seat_id !== draft.level_1_seat_id ||
-      saved.level_2_seat_id !== draft.level_2_seat_id ||
-      saved.level_3_seat_id !== draft.level_3_seat_id ||
-      saved.level_4_seat_id !== draft.level_4_seat_id
-    );
-  }
+  const isRowDirty = useCallback(
+    (unitId: string): boolean => {
+      const saved = savedMatrix[unitId];
+      const draft = drafts[unitId];
+      if (!saved || !draft) return false;
+      return (
+        saved.level_1_seat_id !== draft.level_1_seat_id ||
+        saved.level_2_seat_id !== draft.level_2_seat_id ||
+        saved.level_3_seat_id !== draft.level_3_seat_id ||
+        saved.level_4_seat_id !== draft.level_4_seat_id
+      );
+    },
+    [drafts, savedMatrix]
+  );
 
   const dirtyUnitIds = useMemo(
     () => units.filter((u) => isRowDirty(u.id)).map((u) => u.id),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [units, drafts, savedMatrix]
+    [units, isRowDirty]
   );
+
+  useEffect(() => {
+    if (dirtyUnitIds.length === 0) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirtyUnitIds.length]);
 
   const unconfiguredUnits = useMemo(
     () => units.filter((u) => !savedMatrix[u.id]?.level_4_seat_id),
     [units, savedMatrix]
   );
 
+  function handleDiscardChanges() {
+    setDrafts(savedMatrix);
+    toast.info(
+      language === 'hi' ? 'असहेजे बदलाव रद्द किए गए' : 'Unsaved changes discarded'
+    );
+  }
+
   function handleAutoFillUnconfigured() {
     const defaultSspSeat =
       seatsByLevel[4].find((s) => s.seat_code === 'SSP_AYODHYA') ??
+      seatsByLevel[4].find((s) => s.seat_code === 'SSP') ??
       seatsByLevel[4][0];
     if (!defaultSspSeat) {
       toast.error(
@@ -239,64 +376,102 @@ export function RoutingMatrixManager({
     const aspRuralSeat = seatsByLevel[3].find(
       (s) => s.seat_code === 'ASP_RURAL' || s.seat_code === 'SP_RURAL'
     );
+    const aspSecuritySeat = seatsByLevel[3].find(
+      (s) => s.seat_code === 'ASP_SECURITY' || s.seat_code === 'SP_SECURITY'
+    );
+    const aspTrafficSeat = seatsByLevel[3].find(
+      (s) => s.seat_code === 'ASP_TRAFFIC' || s.seat_code === 'ASP_PROTOCOL_TRAFFIC'
+    );
     const coOfficeSeat = seatsByLevel[2].find((s) => s.seat_code === 'CO_OFFICE');
-    const headClerkSeat = seatsByLevel[1].find((s) => s.seat_code === 'HEAD_CLERK');
+    const headClerkSeat = seatsByLevel[1].find(
+      (s) => s.seat_code === 'INCHARGE_HEAD_CLERK_OFFICE' || s.seat_code === 'HEAD_CLERK'
+    );
 
+    const next = { ...drafts };
     let filledCount = 0;
-    setDrafts((prev) => {
-      const next = { ...prev };
-      for (const unit of unconfiguredUnits) {
-        if (next[unit.id]?.level_4_seat_id) continue;
-        const unitNameLower = unit.name_en.toLowerCase();
-        const unitSlug = unit.name_en
-          .trim()
-          .toUpperCase()
-          .replace(/[^A-Z0-9]+/g, '_')
-          .replace(/^_+|_+$/g, '');
 
-        const matchingL1 =
-          seatsByLevel[1].find(
-            (s) =>
-              s.seat_code === `SHO_${unitSlug}` ||
-              s.seat_code === `INCHARGE_${unitSlug}` ||
-              s.title_en.toLowerCase().includes(unitNameLower)
-          ) ??
-          (unit.unit_type === 'SSP_OFFICE' ? headClerkSeat : undefined);
+    for (const unit of unconfiguredUnits) {
+      const currentDraft = next[unit.id] ?? {
+        level_1_seat_id: '',
+        level_2_seat_id: '',
+        level_3_seat_id: '',
+        level_4_seat_id: '',
+      };
+      if (currentDraft.level_4_seat_id) continue;
 
-        const matchingL2 =
-          seatsByLevel[2].find((s) =>
-            unitNameLower.includes('traffic')
-              ? s.seat_code === 'CO_TRAFFIC'
-              : unitNameLower.includes('line')
-                ? s.seat_code === 'CO_LINES'
-                : unitNameLower.includes('cyber')
-                  ? s.seat_code === 'CO_CYBER_CRIME'
-                  : unitNameLower.includes('crime')
-                    ? s.seat_code === 'CO_CRIME'
-                    : false
-          ) ?? (unit.unit_type !== 'THANA' ? coOfficeSeat : undefined);
+      const unitNameLower = unit.name_en.toLowerCase();
+      const unitSlug = unit.name_en
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
 
-        const matchingL3 = unitNameLower.includes('rural')
-          ? aspRuralSeat
-          : aspCitySeat ?? aspRuralSeat;
+      const isCoOfficeUnit = unitNameLower.startsWith('co ');
+      const isAspOfficeUnit =
+        unitNameLower.startsWith('addl. sp') || unitNameLower.startsWith('sp ');
 
-        next[unit.id] = {
-          level_1_seat_id: matchingL1?.id ?? '',
-          level_2_seat_id: matchingL2?.id ?? '',
-          level_3_seat_id: matchingL3?.id ?? '',
-          level_4_seat_id: defaultSspSeat.id,
-        };
-        filledCount += 1;
-      }
-      return next;
-    });
+      const matchingL1 =
+        isCoOfficeUnit || isAspOfficeUnit
+          ? undefined
+          : seatsByLevel[1].find(
+              (s) =>
+                s.seat_code === `SHO_${unitSlug}` ||
+                s.seat_code === `INCHARGE_${unitSlug}`
+            ) ?? (unit.unit_type === 'SSP_OFFICE' ? headClerkSeat : undefined);
 
-    if (filledCount > 0) {
-      toast.info(
-        `Pre-filled ${filledCount} unconfigured unit(s)`,
-        'Review the Level 1–4 assignments below and click "Save All Modified" to commit.'
-      );
+      const matchingL2 = isAspOfficeUnit
+        ? undefined
+        : seatsByLevel[2].find((s) => {
+            if (unitNameLower.includes('parisar')) return s.seat_code === 'CO_PARISAR';
+            if (unitNameLower.includes('rudauli')) return s.seat_code === 'CO_RUDAULI';
+            if (unitNameLower.includes('sadar')) return s.seat_code === 'CO_SADAR';
+            if (unitNameLower.includes('bikapur')) return s.seat_code === 'CO_BIKAPUR';
+            if (unitNameLower.includes('milkipur')) return s.seat_code === 'CO_MILKIPUR';
+            if (unitNameLower.includes('ayodhya')) return s.seat_code === 'CO_AYODHYA';
+            if (unitNameLower.includes('city')) return s.seat_code === 'CO_CITY';
+            if (unitNameLower.includes('traffic')) return s.seat_code === 'CO_TRAFFIC';
+            if (unitNameLower.includes('line')) return s.seat_code === 'CO_LINES';
+            if (unitNameLower.includes('cyber')) return s.seat_code === 'CO_CYBER_CRIME';
+            if (unitNameLower.includes('crime')) return s.seat_code === 'CO_CRIME';
+            if (unitNameLower.includes('liu')) return s.seat_code === 'CO_LIU';
+            return false;
+          }) ?? (unit.unit_type !== 'THANA' ? coOfficeSeat : undefined);
+
+      const matchingL3 = unitNameLower.includes('traffic') || unitNameLower.includes('protocol')
+        ? aspTrafficSeat ?? aspCitySeat
+        : unitNameLower.includes('parisar') || unitNameLower.includes('security')
+          ? aspSecuritySeat ?? aspCitySeat
+          : unitNameLower.includes('rural') ||
+              unitNameLower.includes('bikapur') ||
+              unitNameLower.includes('milkipur') ||
+              unitNameLower.includes('rudauli') ||
+              unitNameLower.includes('sadar')
+            ? aspRuralSeat ?? aspCitySeat
+            : aspCitySeat ?? aspRuralSeat;
+
+      next[unit.id] = {
+        level_1_seat_id: currentDraft.level_1_seat_id || matchingL1?.id || '',
+        level_2_seat_id: currentDraft.level_2_seat_id || matchingL2?.id || '',
+        level_3_seat_id: currentDraft.level_3_seat_id || matchingL3?.id || '',
+        level_4_seat_id: defaultSspSeat.id,
+      };
+      filledCount += 1;
     }
+
+    if (filledCount === 0) {
+      toast.info(
+        language === 'hi'
+          ? 'सभी अपूर्ण इकाइयों में पहले से ड्राफ़्ट भरा है'
+          : 'All unconfigured units already have Level 4 selected in drafts'
+      );
+      return;
+    }
+
+    setDrafts(next);
+    toast.info(
+      `Pre-filled ${filledCount} unconfigured unit(s)`,
+      'Review the Level 1–4 assignments below and click "Save All Modified" to commit.'
+    );
   }
 
   function updateDraft(
@@ -304,41 +479,32 @@ export function RoutingMatrixManager({
     field: keyof RoutingDraft,
     value: string
   ) {
-    setDrafts((prev) => ({
-      ...prev,
-      [unitId]: {
-        ...(prev[unitId] ?? {
-          level_1_seat_id: '',
-          level_2_seat_id: '',
-          level_3_seat_id: '',
-          level_4_seat_id: '',
-        }),
-        [field]: value,
-      },
-    }));
+    setDrafts((prev) => {
+      const current = prev[unitId] ?? {
+        level_1_seat_id: '',
+        level_2_seat_id: '',
+        level_3_seat_id: '',
+        level_4_seat_id: '',
+      };
+      const updated: RoutingDraft = { ...current, [field]: value };
+
+      // Auto-clear skipped intermediate levels when Level 1 uses Direct Senior Mode (L2 or L3)
+      if (field === 'level_1_seat_id' && value) {
+        const pickedSeat = seatById.get(value);
+        if (pickedSeat && pickedSeat.authority_level >= 2) {
+          updated.level_2_seat_id = '';
+          if (pickedSeat.authority_level >= 3) {
+            updated.level_3_seat_id = '';
+          }
+        }
+      }
+
+      return { ...prev, [unitId]: updated };
+    });
   }
 
-  const findDuplicateSeatLabel = (draft: RoutingDraft): string | null => {
-    const selected = [
-      draft.level_1_seat_id,
-      draft.level_2_seat_id,
-      draft.level_3_seat_id,
-      draft.level_4_seat_id,
-    ].filter(Boolean);
-    if (new Set(selected).size === selected.length) return null;
-    const seen = new Set<string>();
-    for (const id of selected) {
-      if (seen.has(id)) {
-        const s = seats.find((x) => x.id === id);
-        return s ? `${s.title_en} (${s.seat_code})` : id;
-      }
-      seen.add(id);
-    }
-    return null;
-  };
-
-  async function saveUnitRouting(unit: Unit) {
-    const draft = drafts[unit.id];
+  async function saveUnitRouting(unit: Unit, overrideDraft?: RoutingDraft) {
+    const draft = overrideDraft ?? drafts[unit.id];
     if (!draft) return;
 
     if (!draft.level_4_seat_id) {
@@ -349,16 +515,13 @@ export function RoutingMatrixManager({
       return;
     }
 
-    const dupSeat = findDuplicateSeatLabel(draft);
-    if (dupSeat) {
-      toast.error(
-        'Duplicate authority seat',
-        `${dupSeat} cannot be assigned to multiple levels in ${unit.name_en}.`
-      );
+    const conflictErr = getDraftConflictMessage(draft, seatById, language);
+    if (conflictErr) {
+      toast.error('Routing conflict detected', `${unit.name_en}: ${conflictErr}`);
       return;
     }
 
-    setSavingUnitId(unit.id);
+    setSavingUnitIds((prev) => new Set(prev).add(unit.id));
     try {
       const supabase = createClient();
       const payload = {
@@ -376,7 +539,7 @@ export function RoutingMatrixManager({
       if (error) throw error;
 
       const seatTitle = (seatId: string) =>
-        seats.find((s) => s.id === seatId)?.title_en ?? null;
+        seatById.get(seatId)?.title_en ?? null;
       const chainParts = [
         payload.level_1_seat_id ? `L1: ${seatTitle(payload.level_1_seat_id) ?? 'Custom'}` : null,
         payload.level_2_seat_id ? `L2: ${seatTitle(payload.level_2_seat_id) ?? 'CO'}` : null,
@@ -392,6 +555,7 @@ export function RoutingMatrixManager({
         details: chainParts.join(' -> '),
       });
 
+      setDrafts((prev) => ({ ...prev, [unit.id]: { ...draft } }));
       setSavedMatrix((prev) => ({
         ...prev,
         [unit.id]: { ...draft },
@@ -401,43 +565,74 @@ export function RoutingMatrixManager({
     } catch (err) {
       toast.error(
         'Failed to save routing',
-        err instanceof Error ? err.message : 'Please try again.'
+        getReadableError(err, 'Please try again.')
       );
     } finally {
-      setSavingUnitId(null);
+      setSavingUnitIds((prev) => {
+        const next = new Set(prev);
+        next.delete(unit.id);
+        return next;
+      });
     }
+  }
+
+  async function handleFixConflictRow(unit: Unit) {
+    const draft = drafts[unit.id];
+    if (!draft) return;
+    const l1Seat = draft.level_1_seat_id ? seatById.get(draft.level_1_seat_id) : null;
+    const fixed: RoutingDraft = {
+      ...draft,
+      level_2_seat_id:
+        draft.level_2_seat_id === draft.level_1_seat_id ||
+        (l1Seat && l1Seat.authority_level >= 2)
+          ? ''
+          : draft.level_2_seat_id,
+      level_3_seat_id:
+        draft.level_3_seat_id === draft.level_1_seat_id ||
+        (l1Seat && l1Seat.authority_level >= 3)
+          ? ''
+          : draft.level_3_seat_id,
+    };
+    await saveUnitRouting(unit, fixed);
   }
 
   async function handleSaveAllDirty() {
     const invalidUnits = dirtyUnitIds.filter((id) => !drafts[id]?.level_4_seat_id);
     if (invalidUnits.length > 0) {
+      const names = invalidUnits
+        .slice(0, 3)
+        .map((id) => units.find((u) => u.id === id)?.name_en || id)
+        .join(', ');
       toast.error(
         'Missing Level 4 (SSP) seat',
-        'Every modified unit must have a Level 4 (SSP) seat selected.'
+        `Required on: ${names}${invalidUnits.length > 3 ? ` (+${invalidUnits.length - 3})` : ''}`
       );
       return;
     }
 
-    const dupUnitId = dirtyUnitIds.find((id) => Boolean(findDuplicateSeatLabel(drafts[id])));
-    if (dupUnitId) {
-      const dupUnit = units.find((u) => u.id === dupUnitId);
-      const dupLabel = findDuplicateSeatLabel(drafts[dupUnitId]);
-      toast.error(
-        'Duplicate authority seat',
-        `${dupLabel ?? 'A seat'} appears more than once in ${dupUnit?.name_en ?? 'selected unit'}.`
-      );
-      return;
+    for (const id of dirtyUnitIds) {
+      const conflictMsg = getDraftConflictMessage(drafts[id], seatById, language);
+      if (conflictMsg) {
+        const uName = units.find((u) => u.id === id)?.name_en ?? 'selected unit';
+        toast.error('Routing conflict', `${uName}: ${conflictMsg}`);
+        return;
+      }
     }
+
+    const targetsSnapshot = dirtyUnitIds.map((unitId) => ({
+      unitId,
+      draftSnapshot: { ...drafts[unitId] },
+    }));
 
     setIsBulkSaving(true);
     try {
       const supabase = createClient();
-      const rows = dirtyUnitIds.map((unitId) => ({
+      const rows = targetsSnapshot.map(({ unitId, draftSnapshot }) => ({
         unit_id: unitId,
-        level_1_seat_id: drafts[unitId].level_1_seat_id || null,
-        level_2_seat_id: drafts[unitId].level_2_seat_id || null,
-        level_3_seat_id: drafts[unitId].level_3_seat_id || null,
-        level_4_seat_id: drafts[unitId].level_4_seat_id,
+        level_1_seat_id: draftSnapshot.level_1_seat_id || null,
+        level_2_seat_id: draftSnapshot.level_2_seat_id || null,
+        level_3_seat_id: draftSnapshot.level_3_seat_id || null,
+        level_4_seat_id: draftSnapshot.level_4_seat_id,
       }));
 
       const { error } = await supabase
@@ -447,7 +642,7 @@ export function RoutingMatrixManager({
       if (error) throw error;
 
       const seatTitle = (seatId: string) =>
-        seats.find((s) => s.id === seatId)?.title_en ?? null;
+        seatById.get(seatId)?.title_en ?? null;
       const auditEntries = rows.map((row) => {
         const targetUnit = units.find((u) => u.id === row.unit_id);
         const chainParts = [
@@ -464,12 +659,14 @@ export function RoutingMatrixManager({
           details: chainParts.join(' -> '),
         };
       });
-      void recordAdminAuditLogs(auditEntries);
+      for (let i = 0; i < auditEntries.length; i += 100) {
+        void recordAdminAuditLogs(auditEntries.slice(i, i + 100));
+      }
 
       setSavedMatrix((prev) => {
         const next = { ...prev };
-        dirtyUnitIds.forEach((id) => {
-          next[id] = { ...drafts[id] };
+        targetsSnapshot.forEach(({ unitId, draftSnapshot }) => {
+          next[unitId] = draftSnapshot;
         });
         return next;
       });
@@ -481,7 +678,7 @@ export function RoutingMatrixManager({
     } catch (err) {
       toast.error(
         'Bulk save failed',
-        err instanceof Error ? err.message : 'Please try again.'
+        getReadableError(err, 'Please try again.')
       );
     } finally {
       setIsBulkSaving(false);
@@ -508,7 +705,17 @@ export function RoutingMatrixManager({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+          <button
+            type="button"
+            disabled={isRefreshing || isLoading || isBulkSaving}
+            onClick={() => void loadData(true)}
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{language === 'hi' ? 'रिफ़्रेश' : 'Refresh'}</span>
+          </button>
+
           {!isLoading && unconfiguredUnits.length > 0 && (
             <button
               type="button"
@@ -517,28 +724,74 @@ export function RoutingMatrixManager({
               className="inline-flex min-h-[40px] items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-amber-300 bg-amber-50 px-3.5 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-70 sm:h-9 sm:min-h-0"
             >
               <span>
-                Auto-Fill Unconfigured ({unconfiguredUnits.length})
+                {language === 'hi'
+                  ? `अपूर्ण स्वतः भरें (${unconfiguredUnits.length})`
+                  : `Auto-Fill Unconfigured (${unconfiguredUnits.length})`}
               </span>
             </button>
           )}
 
           {dirtyUnitIds.length > 0 && (
-            <button
-              type="button"
-              disabled={isBulkSaving}
-              onClick={handleSaveAllDirty}
-              className="inline-flex min-h-[40px] items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-70 sm:h-9 sm:min-h-0"
-            >
-              {isBulkSaving ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Save className="h-4 w-4" />
-              )}
-              <span>Save All Modified ({dirtyUnitIds.length})</span>
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={isBulkSaving}
+                onClick={handleDiscardChanges}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-70 sm:h-9 sm:min-h-0"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{language === 'hi' ? 'बदलाव रद्द करें' : 'Discard'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isBulkSaving}
+                onClick={handleSaveAllDirty}
+                className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-70 sm:col-span-1 sm:h-9 sm:min-h-0"
+              >
+                {isBulkSaving ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Save className="h-4 w-4" />
+                )}
+                <span>
+                  {language === 'hi'
+                    ? `सभी बदलाव सेव करें (${dirtyUnitIds.length})`
+                    : `Save All Modified (${dirtyUnitIds.length})`}
+                </span>
+              </button>
+            </>
           )}
         </div>
       </div>
+
+      {/* Conflict Alert Banner */}
+      {!isLoading && conflictUnitIds.size > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+            <span>
+              {language === 'hi'
+                ? `${conflictUnitIds.size} इकाई में दोहरी/स्व-रूटिंग या क्रम त्रुटि मिली है। नीचे "स्वतः ठीक करें" से सुधारें।`
+                : `${conflictUnitIds.size} unit(s) have duplicate/self-routing or invalid hierarchy order.`}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setStatusFilter((prev) => (prev === 'CONFLICT' ? 'ALL' : 'CONFLICT'))
+            }
+            className="rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+          >
+            {statusFilter === 'CONFLICT'
+              ? language === 'hi'
+                ? 'सभी दिखाएँ'
+                : 'Show All Units'
+              : language === 'hi'
+                ? `त्रुटियाँ देखें (${conflictUnitIds.size})`
+                : `View Conflicts (${conflictUnitIds.size})`}
+          </button>
+        </div>
+      )}
 
       {/* Missing Level 4 Warning */}
       {!isLoading && seatsByLevel[4].length === 0 && (
@@ -613,6 +866,32 @@ export function RoutingMatrixManager({
               {unconfiguredUnits.length}
             </span>
           </button>
+          {conflictUnitIds.size > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setStatusFilter((prev) =>
+                  prev === 'CONFLICT' ? 'ALL' : 'CONFLICT'
+                )
+              }
+              className={`inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
+                statusFilter === 'CONFLICT'
+                  ? 'border-rose-600 bg-rose-600 text-white'
+                  : 'border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100'
+              }`}
+            >
+              <span>{language === 'hi' ? 'त्रुटि / स्व-रूटिंग' : 'Conflicts'}</span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
+                  statusFilter === 'CONFLICT'
+                    ? 'bg-white/25 text-white'
+                    : 'bg-white text-rose-800'
+                }`}
+              >
+                {conflictUnitIds.size}
+              </span>
+            </button>
+          )}
         </div>
 
         <div className="relative w-full lg:w-72">
@@ -621,7 +900,7 @@ export function RoutingMatrixManager({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search active unit..."
+            placeholder={language === 'hi' ? 'सक्रिय इकाई खोजें...' : 'Search active unit...'}
             className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
           />
           {searchQuery && (
@@ -640,20 +919,58 @@ export function RoutingMatrixManager({
       {/* Routing Matrix Table */}
       {isLoading ? (
         <TableSkeleton rows={6} columns={6} />
+      ) : loadError && units.length === 0 ? (
+        <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center">
+          <AlertCircle className="mx-auto h-8 w-8 text-rose-600" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'रूटिंग मैट्रिक्स लोड नहीं हो सका'
+              : 'Could Not Load Routing Matrix'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => void loadData(true)}
+            disabled={isRefreshing}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}</span>
+          </button>
+        </div>
       ) : filteredUnits.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <GitBranch className="mx-auto h-8 w-8 text-slate-400" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
-            {units.length === 0 ? 'No active units found' : 'No matching units'}
+            {units.length === 0
+              ? language === 'hi'
+                ? 'कोई सक्रिय इकाई नहीं मिली'
+                : 'No active units found'
+              : language === 'hi'
+                ? 'फ़िल्टर से मेल खाती कोई इकाई नहीं मिली'
+                : 'No matching units'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             {units.length === 0
               ? 'Add and activate units in Units & Thanas first to configure their routing chain.'
               : 'Try changing the unit filter or search term.'}
           </p>
+          {(unitFilter !== 'ALL' || statusFilter !== 'ALL' || searchQuery) && (
+            <button
+              type="button"
+              onClick={() => {
+                setUnitFilter('ALL');
+                setStatusFilter('ALL');
+                setSearchQuery('');
+              }}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <span>{language === 'hi' ? 'सभी इकाइयाँ दिखाएँ' : 'Show All Units'}</span>
+            </button>
+          )}
         </div>
       ) : (
-        <div className="space-y-3 pb-24 md:pb-8">
+        <div className="space-y-3 pb-6">
           {/* Mobile Routing Cards (< 768px) */}
           <div className="space-y-3 md:hidden">
             {filteredUnits.map((unit) => {
@@ -665,39 +982,65 @@ export function RoutingMatrixManager({
               };
               const dirty = isRowDirty(unit.id);
               const isConfigured = Boolean(savedMatrix[unit.id]?.level_4_seat_id);
-              const isRowSaving = savingUnitId === unit.id;
+              const isRowSaving = savingUnitIds.has(unit.id);
+              const vacantLvls = getVacantLevels(draft);
+              const conflictMsg = getDraftConflictMessage(draft, seatById, language);
+
               return (
                 <div
                   key={unit.id}
                   className={`rounded-2xl border p-4 shadow-2xs space-y-2.5 text-xs ${
-                    dirty ? 'border-amber-300 bg-amber-50/30' : 'border-slate-200 bg-white'
+                    conflictMsg
+                      ? 'border-rose-300 bg-rose-50/40'
+                      : dirty
+                        ? 'border-amber-300 bg-amber-50/30'
+                        : 'border-slate-200 bg-white'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="text-sm font-semibold text-slate-900">{unit.name_en}</p>
+                      <p className="text-sm font-semibold text-slate-900">
+                        {language === 'hi' ? unit.name_hi : unit.name_en}
+                      </p>
                       <p className="text-[11px] text-slate-500">{unit.unit_type}</p>
                     </div>
-                    {dirty ? (
+                    {conflictMsg ? (
+                      <span className="rounded bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-800">
+                        {language === 'hi' ? 'त्रुटि' : 'Conflict'}
+                      </span>
+                    ) : dirty ? (
                       <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                        Unsaved
+                        {language === 'hi' ? 'असहेजा' : 'Unsaved'}
                       </span>
                     ) : isConfigured ? (
                       <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700">
                         <Check className="h-3 w-3" />
-                        Configured
+                        {language === 'hi' ? 'सहेजा गया' : 'Configured'}
                       </span>
                     ) : (
                       <span className="text-[10px] font-medium text-slate-400">
-                        Not set
+                        {language === 'hi' ? 'अपूर्ण' : 'Not set'}
                       </span>
                     )}
                   </div>
-                  {unitHasVacantSeat(draft) && (
+                  {conflictMsg && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-800">
+                      <span>{conflictMsg}</span>
+                      <button
+                        type="button"
+                        disabled={isRowSaving || isBulkSaving}
+                        onClick={() => void handleFixConflictRow(unit)}
+                        className="rounded border border-rose-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-rose-800"
+                      >
+                        {language === 'hi' ? 'सुधारें व सेव करें' : 'Fix & Save'}
+                      </button>
+                    </div>
+                  )}
+                  {vacantLvls.length > 0 && (
                     <span className="inline-flex rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
                       {language === 'hi'
-                        ? 'चयनित सीट में से कोई रिक्त है'
-                        : 'Assigned seat currently vacant'}
+                        ? `रिक्त सीट: ${vacantLvls.join(', ')}`
+                        : `Vacant seat: ${vacantLvls.join(', ')}`}
                     </span>
                   )}
                   <div className="space-y-2">
@@ -712,31 +1055,64 @@ export function RoutingMatrixManager({
                               : 'level_4_seat_id';
                       const label =
                         lvl === 1
-                          ? 'Level 1 (SHO)'
+                          ? 'Level 1 (SHO / Incharge)'
                           : lvl === 2
                             ? 'Level 2 (CO)'
                             : lvl === 3
                               ? 'Level 3 (Addl. SP)'
                               : 'Level 4 (SSP) *';
+                      const selectId = `mob-${unit.id}-l${lvl}`;
                       return (
                         <div key={lvl}>
-                          <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                          <label
+                            htmlFor={selectId}
+                            className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500"
+                          >
                             {label}
                           </label>
                           <select
+                            id={selectId}
+                            aria-label={`${unit.name_en} ${label}`}
+                            disabled={isRowSaving || isBulkSaving}
                             value={draft[field]}
+                            title={getSeatSelectTooltip(draft[field])}
                             onChange={(e) => updateDraft(unit.id, field, e.target.value)}
-                            className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
+                            className={`mt-1 min-h-[38px] w-full rounded-xl border px-2.5 text-xs text-slate-800 disabled:opacity-60 ${
+                              lvl === 4 && !draft[field]
+                                ? 'border-amber-300 bg-amber-50/40'
+                                : 'border-slate-200 bg-white'
+                            }`}
                           >
                             <option value="">
                               {lvl === 4 ? 'Select SSP (Required)' : 'Skip / None'}
                             </option>
-                            {seatsByLevel[lvl].map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.title_en} ({s.seat_code})
-                                {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
-                              </option>
-                            ))}
+                            {lvl === 1 ? (
+                              <>
+                                <optgroup label="Level 1 Seats (SHO / Incharge)">
+                                  {seatsByLevel[1].map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {language === 'hi' ? s.title_hi : s.title_en} ({s.seat_code})
+                                      {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                                <optgroup label="Direct Senior Mode (Level 2–3)">
+                                  {[...seatsByLevel[2], ...seatsByLevel[3]].map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      L{s.authority_level}: {language === 'hi' ? s.title_hi : s.title_en} ({s.seat_code})
+                                      {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              </>
+                            ) : (
+                              seatsByLevel[lvl].map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {language === 'hi' ? s.title_hi : s.title_en} ({s.seat_code})
+                                  {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
+                                </option>
+                              ))
+                            )}
                           </select>
                         </div>
                       );
@@ -744,10 +1120,10 @@ export function RoutingMatrixManager({
                   </div>
                   <button
                     type="button"
-                    disabled={isRowSaving || isBulkSaving || (!dirty && isConfigured)}
-                    onClick={() => saveUnitRouting(unit)}
+                    disabled={isRowSaving || isBulkSaving || (!dirty && isConfigured && !conflictMsg)}
+                    onClick={() => void saveUnitRouting(unit)}
                     className={`inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-semibold ${
-                      dirty
+                      dirty || conflictMsg
                         ? 'bg-[#0F2744] text-white'
                         : 'border border-slate-200 bg-white text-slate-600 disabled:opacity-50'
                     }`}
@@ -757,7 +1133,7 @@ export function RoutingMatrixManager({
                     ) : (
                       <Save className="h-3.5 w-3.5" />
                     )}
-                    <span>Save Routing</span>
+                    <span>{language === 'hi' ? 'रूटिंग सेव करें' : 'Save Routing'}</span>
                   </button>
                 </div>
               );
@@ -765,198 +1141,295 @@ export function RoutingMatrixManager({
           </div>
 
           <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs md:block">
-            <div className="overflow-x-auto">
+            <div className="max-h-[72vh] overflow-auto">
               <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-              <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="min-w-[200px] px-4 py-3.5">
-                    {language === 'hi' ? 'इकाई' : 'Unit'}
-                  </th>
-                  <th className="min-w-[190px] px-3 py-3.5">
-                    Level 1 (SHO / Incharge)
-                  </th>
-                  <th className="min-w-[180px] px-3 py-3.5">Level 2 (CO)</th>
-                  <th className="min-w-[180px] px-3 py-3.5">Level 3 (Addl. SP)</th>
-                  <th className="min-w-[190px] px-3 py-3.5">
-                    Level 4 (SSP) <span className="text-red-500">*</span>
-                  </th>
-                  <th className="px-4 py-3.5 text-right">
-                    {language === 'hi' ? 'कार्रवाई' : 'Action'}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredUnits.map((unit) => {
-                  const draft = drafts[unit.id] ?? {
-                    level_1_seat_id: '',
-                    level_2_seat_id: '',
-                    level_3_seat_id: '',
-                    level_4_seat_id: '',
-                  };
-                  const dirty = isRowDirty(unit.id);
-                  const isConfigured = Boolean(savedMatrix[unit.id]?.level_4_seat_id);
-                  const isRowSaving = savingUnitId === unit.id;
+                <thead className="sticky top-0 z-20 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500 shadow-2xs">
+                  <tr>
+                    <th className="sticky left-0 z-30 min-w-[205px] bg-slate-50 px-3.5 py-3">
+                      {language === 'hi' ? 'इकाई' : 'Unit'}
+                    </th>
+                    <th className="min-w-[185px] px-2.5 py-3">
+                      Level 1 (SHO / Incharge)
+                    </th>
+                    <th className="min-w-[175px] px-2.5 py-3">Level 2 (CO)</th>
+                    <th className="min-w-[175px] px-2.5 py-3">Level 3 (Addl. SP)</th>
+                    <th className="min-w-[175px] px-2.5 py-3">
+                      Level 4 (SSP) <span className="text-red-500">*</span>
+                    </th>
+                    <th className="sticky right-0 z-30 bg-slate-50 px-3.5 py-3 text-right">
+                      {language === 'hi' ? 'कार्रवाई' : 'Action'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredUnits.map((unit) => {
+                    const draft = drafts[unit.id] ?? {
+                      level_1_seat_id: '',
+                      level_2_seat_id: '',
+                      level_3_seat_id: '',
+                      level_4_seat_id: '',
+                    };
+                    const dirty = isRowDirty(unit.id);
+                    const isConfigured = Boolean(savedMatrix[unit.id]?.level_4_seat_id);
+                    const isRowSaving = savingUnitIds.has(unit.id);
+                    const vacantLvls = getVacantLevels(draft);
+                    const conflictMsg = getDraftConflictMessage(draft, seatById, language);
 
-                  return (
-                    <tr
-                      key={unit.id}
-                      className={`transition-colors ${
-                        dirty ? 'bg-amber-50/40' : 'hover:bg-slate-50/70'
-                      }`}
-                    >
-                      <td className="px-4 py-3.5">
-                        <p className="font-medium text-slate-900">{unit.name_en}</p>
-                        <div className="mt-0.5 flex items-center gap-2">
-                          <span className="text-[11px] font-semibold text-slate-500">
-                            {unit.unit_type}
-                          </span>
-                          {dirty ? (
-                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                              Unsaved
-                            </span>
-                          ) : isConfigured ? (
-                            <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700">
-                              <Check className="h-3 w-3" />
-                              Configured
-                            </span>
-                          ) : (
-                            <span className="text-[10px] font-medium text-slate-400">
-                              Not set
-                            </span>
-                          )}
-                          {unitHasVacantSeat(draft) && (
-                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                              {language === 'hi' ? 'सीट रिक्त' : 'Vacant seat'}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Level 1 */}
-                      <td className="px-3 py-3.5">
-                        <select
-                          aria-label={`${unit.name_en} Level 1 Seat`}
-                          value={draft.level_1_seat_id}
-                          onChange={(e) =>
-                            updateDraft(unit.id, 'level_1_seat_id', e.target.value)
-                          }
-                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0F2744] focus:outline-none"
+                    return (
+                      <tr
+                        key={unit.id}
+                        className={`transition-colors ${
+                          conflictMsg
+                            ? 'bg-rose-50/40'
+                            : dirty
+                              ? 'bg-amber-50/40'
+                              : 'hover:bg-slate-50/70'
+                        }`}
+                      >
+                        <td
+                          className={`sticky left-0 z-10 px-3.5 py-3 ${
+                            conflictMsg
+                              ? 'bg-rose-50'
+                              : dirty
+                                ? 'bg-amber-50'
+                                : 'bg-white'
+                          }`}
                         >
-                          <option value="">Skip / None</option>
-                          <optgroup label="Level 1 Seats (SHO / Incharge)">
-                            {seatsByLevel[1].map((s) => (
+                          <p className="font-medium text-slate-900">
+                            {language === 'hi' ? unit.name_hi : unit.name_en}
+                          </p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              {unit.unit_type}
+                            </span>
+                            {conflictMsg ? (
+                              <span
+                                title={conflictMsg}
+                                className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800"
+                              >
+                                {language === 'hi' ? 'त्रुटि' : 'Conflict'}
+                              </span>
+                            ) : dirty ? (
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                {language === 'hi' ? 'असहेजा' : 'Unsaved'}
+                              </span>
+                            ) : isConfigured ? (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700">
+                                <Check className="h-3 w-3" />
+                                {language === 'hi' ? 'सहेजा गया' : 'Configured'}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-medium text-slate-400">
+                                {language === 'hi' ? 'अपूर्ण' : 'Not set'}
+                              </span>
+                            )}
+                            {vacantLvls.length > 0 && (
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                {language === 'hi'
+                                  ? `रिक्त: ${vacantLvls.join(',')}`
+                                  : `Vacant: ${vacantLvls.join(',')}`}
+                              </span>
+                            )}
+                          </div>
+                          {conflictMsg && (
+                            <p className="mt-1 text-[10px] font-medium text-rose-700">
+                              {conflictMsg}
+                            </p>
+                          )}
+                        </td>
+
+                        {/* Level 1 */}
+                        <td className="px-2.5 py-3">
+                          <select
+                            aria-label={`${unit.name_en} Level 1 Seat`}
+                            disabled={isRowSaving || isBulkSaving}
+                            value={draft.level_1_seat_id}
+                            title={getSeatSelectTooltip(draft.level_1_seat_id)}
+                            onChange={(e) =>
+                              updateDraft(unit.id, 'level_1_seat_id', e.target.value)
+                            }
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800 focus:border-[#0F2744] focus:outline-none disabled:opacity-60"
+                          >
+                            <option value="">Skip / None</option>
+                            <optgroup label="Level 1 Seats (SHO / Incharge)">
+                              {seatsByLevel[1].map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {language === 'hi' ? s.title_hi : s.title_en} ({s.seat_code})
+                                  {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
+                                </option>
+                              ))}
+                            </optgroup>
+                            <optgroup label="Direct Senior Mode (Level 2–3)">
+                              {[...seatsByLevel[2], ...seatsByLevel[3]].map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  L{s.authority_level}: {language === 'hi' ? s.title_hi : s.title_en} ({s.seat_code})
+                                  {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
+                                </option>
+                              ))}
+                            </optgroup>
+                          </select>
+                        </td>
+
+                        {/* Level 2 */}
+                        <td className="px-2.5 py-3">
+                          <select
+                            aria-label={`${unit.name_en} Level 2 Seat`}
+                            disabled={isRowSaving || isBulkSaving}
+                            value={draft.level_2_seat_id}
+                            title={getSeatSelectTooltip(draft.level_2_seat_id)}
+                            onChange={(e) =>
+                              updateDraft(unit.id, 'level_2_seat_id', e.target.value)
+                            }
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800 focus:border-[#0F2744] focus:outline-none disabled:opacity-60"
+                          >
+                            <option value="">Skip / None</option>
+                            {seatsByLevel[2].map((s) => (
                               <option key={s.id} value={s.id}>
-                                {s.title_en} ({s.seat_code})
+                                {language === 'hi' ? s.title_hi : s.title_en} ({s.seat_code})
                                 {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
                               </option>
                             ))}
-                          </optgroup>
-                          <optgroup label="Direct Senior Mode (Level 2–4)">
-                            {[
-                              ...seatsByLevel[2],
-                              ...seatsByLevel[3],
-                              ...seatsByLevel[4],
-                            ].map((s) => (
+                          </select>
+                        </td>
+
+                        {/* Level 3 */}
+                        <td className="px-2.5 py-3">
+                          <select
+                            aria-label={`${unit.name_en} Level 3 Seat`}
+                            disabled={isRowSaving || isBulkSaving}
+                            value={draft.level_3_seat_id}
+                            title={getSeatSelectTooltip(draft.level_3_seat_id)}
+                            onChange={(e) =>
+                              updateDraft(unit.id, 'level_3_seat_id', e.target.value)
+                            }
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800 focus:border-[#0F2744] focus:outline-none disabled:opacity-60"
+                          >
+                            <option value="">Skip / None</option>
+                            {seatsByLevel[3].map((s) => (
                               <option key={s.id} value={s.id}>
-                                L{s.authority_level}: {s.title_en} ({s.seat_code})
+                                {language === 'hi' ? s.title_hi : s.title_en} ({s.seat_code})
                                 {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
                               </option>
                             ))}
-                          </optgroup>
-                        </select>
-                      </td>
+                          </select>
+                        </td>
 
-                      {/* Level 2 */}
-                      <td className="px-3 py-3.5">
-                        <select
-                          aria-label={`${unit.name_en} Level 2 Seat`}
-                          value={draft.level_2_seat_id}
-                          onChange={(e) =>
-                            updateDraft(unit.id, 'level_2_seat_id', e.target.value)
-                          }
-                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0F2744] focus:outline-none"
-                        >
-                          <option value="">Skip / None</option>
-                          {seatsByLevel[2].map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.title_en} ({s.seat_code})
-                              {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
+                        {/* Level 4 (Required) */}
+                        <td className="px-2.5 py-3">
+                          <select
+                            aria-label={`${unit.name_en} Level 4 Seat`}
+                            disabled={isRowSaving || isBulkSaving}
+                            value={draft.level_4_seat_id}
+                            title={getSeatSelectTooltip(draft.level_4_seat_id)}
+                            onChange={(e) =>
+                              updateDraft(unit.id, 'level_4_seat_id', e.target.value)
+                            }
+                            className={`w-full rounded-lg border px-2 py-1.5 text-xs text-slate-800 focus:border-[#0F2744] focus:outline-none disabled:opacity-60 ${
+                              !draft.level_4_seat_id
+                                ? 'border-amber-300 bg-amber-50/40'
+                                : 'border-slate-200 bg-white'
+                            }`}
+                          >
+                            <option value="">Select SSP (Required)</option>
+                            {seatsByLevel[4].map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {language === 'hi' ? s.title_hi : s.title_en} ({s.seat_code})
+                                {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
 
-                      {/* Level 3 */}
-                      <td className="px-3 py-3.5">
-                        <select
-                          aria-label={`${unit.name_en} Level 3 Seat`}
-                          value={draft.level_3_seat_id}
-                          onChange={(e) =>
-                            updateDraft(unit.id, 'level_3_seat_id', e.target.value)
-                          }
-                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0F2744] focus:outline-none"
-                        >
-                          <option value="">Skip / None</option>
-                          {seatsByLevel[3].map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.title_en} ({s.seat_code})
-                              {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-
-                      {/* Level 4 (Required) */}
-                      <td className="px-3 py-3.5">
-                        <select
-                          aria-label={`${unit.name_en} Level 4 Seat`}
-                          value={draft.level_4_seat_id}
-                          onChange={(e) =>
-                            updateDraft(unit.id, 'level_4_seat_id', e.target.value)
-                          }
-                          className={`w-full rounded-lg border px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0F2744] focus:outline-none ${
-                            !draft.level_4_seat_id
-                              ? 'border-amber-300 bg-amber-50/40'
-                              : 'border-slate-200 bg-white'
+                        {/* Save Action */}
+                        <td
+                          className={`sticky right-0 z-10 px-3.5 py-3 text-right whitespace-nowrap ${
+                            conflictMsg
+                              ? 'bg-rose-50'
+                              : dirty
+                                ? 'bg-amber-50'
+                                : 'bg-white'
                           }`}
                         >
-                          <option value="">Select SSP (Required)</option>
-                          {seatsByLevel[4].map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.title_en} ({s.seat_code})
-                              {vacantSeatIds.has(s.id) ? ' — VACANT' : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-
-                      {/* Save Action */}
-                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          disabled={isRowSaving || isBulkSaving || (!dirty && isConfigured)}
-                          onClick={() => saveUnitRouting(unit)}
-                          className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors ${
-                            dirty
-                              ? 'bg-[#0F2744] text-white hover:bg-[#16365C]'
-                              : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50'
-                          }`}
-                        >
-                          {isRowSaving ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Save className="h-3.5 w-3.5" />
-                          )}
-                          <span>Save Routing</span>
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
+                          <div className="inline-flex items-center gap-1.5">
+                            {conflictMsg && (
+                              <button
+                                type="button"
+                                disabled={isRowSaving || isBulkSaving}
+                                onClick={() => void handleFixConflictRow(unit)}
+                                className="inline-flex h-8 items-center rounded-lg border border-rose-300 bg-white px-2.5 text-xs font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+                              >
+                                {language === 'hi' ? 'सुधारें' : 'Fix'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={
+                                isRowSaving ||
+                                isBulkSaving ||
+                                (!dirty && isConfigured && !conflictMsg)
+                              }
+                              onClick={() => void saveUnitRouting(unit)}
+                              className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors ${
+                                dirty
+                                  ? 'bg-[#0F2744] text-white hover:bg-[#16365C]'
+                                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50'
+                              }`}
+                            >
+                              {isRowSaving ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Save className="h-3.5 w-3.5" />
+                              )}
+                              <span>{language === 'hi' ? 'सेव' : 'Save'}</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
               </table>
             </div>
           </div>
+
+          {/* Sticky Unsaved Floating Bar */}
+          {dirtyUnitIds.length > 0 && (
+            <div className="sticky bottom-[68px] z-30 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50/95 px-4 py-2.5 shadow-lg backdrop-blur md:bottom-4">
+              <span className="text-xs font-semibold text-amber-950">
+                {language === 'hi'
+                  ? `${dirtyUnitIds.length} इकाई में असहेजे बदलाव हैं`
+                  : `${dirtyUnitIds.length} modified unit(s) awaiting save`}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isBulkSaving}
+                  onClick={handleDiscardChanges}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>{language === 'hi' ? 'रद्द करें' : 'Discard'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isBulkSaving}
+                  onClick={handleSaveAllDirty}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0F2744] px-3.5 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-70"
+                >
+                  {isBulkSaving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {language === 'hi'
+                      ? `सभी सेव करें (${dirtyUnitIds.length})`
+                      : `Save All (${dirtyUnitIds.length})`}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

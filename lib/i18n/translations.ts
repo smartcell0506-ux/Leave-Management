@@ -75,7 +75,7 @@ export interface Translations {
 export const translations: Record<Language, Translations> = {
   en: {
     portalName: 'Smart Police',
-    portalSubtitle: 'Ayodhya Police · Leave Management Portal',
+    portalSubtitle: 'Ayodhya Police Portal',
     footerText: '© Smart Police · Ayodhya Police | Design & Developed by Smart Cell Ayodhya',
     login: {
       heading: 'Smart Police — Ayodhya Police Leave Portal',
@@ -114,7 +114,7 @@ export const translations: Record<Language, Translations> = {
       tvBoard: 'Live TV Command Board',
       forceStrength: 'Force & Duty Strength',
       masterLeaves: 'Master Leave Tracker',
-      transferRequests: 'Transfer & Force Requests',
+      transferRequests: 'Transfer & Requests',
       notices: 'HQ Notices & Orders',
       auditLogs: 'Security Audit Logs',
       hobRegister: 'HOB / EL Register',
@@ -151,7 +151,7 @@ export const translations: Record<Language, Translations> = {
   },
   hi: {
     portalName: 'Smart Police',
-    portalSubtitle: 'अयोध्या पुलिस · अवकाश प्रबंधन पोर्टल',
+    portalSubtitle: 'अयोध्या पुलिस पोर्टल',
     footerText: '© Smart Police · अयोध्या पुलिस | स्मार्ट सेल अयोध्या द्वारा डिज़ाइन एवं विकसित',
     login: {
       heading: 'Smart Police — अयोध्या पुलिस अवकाश पोर्टल',
@@ -189,7 +189,7 @@ export const translations: Record<Language, Translations> = {
       tvBoard: 'लाइव टीवी कमांड बोर्ड',
       forceStrength: 'बल एवं ड्यूटी स्थिति',
       masterLeaves: 'मास्टर अवकाश ट्रैकर',
-      transferRequests: 'स्थानान्तरण एवं फोर्स अनुरोध',
+      transferRequests: 'स्थानान्तरण व अनुरोध',
       notices: 'मुख्यालय आदेश एवं सूचनाएं',
       auditLogs: 'सुरक्षा ऑडिट लॉग',
       hobRegister: 'एचओबी / ईएल रजिस्टर',

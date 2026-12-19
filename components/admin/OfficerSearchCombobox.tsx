@@ -17,6 +17,7 @@ export type OfficerOption = Pick<
   | 'is_active'
 > & {
   email?: string | null;
+  held_seat_codes?: string[];
   rank?: Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'> | null;
   unit?: Pick<Unit, 'id' | 'name_en' | 'name_hi'> | null;
 };
@@ -30,6 +31,7 @@ export function normalizeOfficerRow(row: Record<string, unknown>): OfficerOption
     | OfficerOption['unit']
     | OfficerOption['unit'][]
     | undefined;
+  const heldRaw = row.held_seat_codes;
   return {
     id: row.id as string,
     pno_number: (row.pno_number as string | null) ?? null,
@@ -39,6 +41,7 @@ export function normalizeOfficerRow(row: Record<string, unknown>): OfficerOption
     email: (row.email as string | null) ?? null,
     role: row.role as OfficerOption['role'],
     seat_id: (row.seat_id as string | null) ?? null,
+    held_seat_codes: Array.isArray(heldRaw) ? (heldRaw as string[]) : [],
     is_active: Boolean(row.is_active),
     rank: Array.isArray(rankRaw) ? rankRaw[0] ?? null : rankRaw ?? null,
     unit: Array.isArray(unitRaw) ? unitRaw[0] ?? null : unitRaw ?? null,
@@ -281,11 +284,17 @@ export function OfficerSearchCombobox({
                       }`}
                     >
                       <div className="min-w-0">
-                        <p className="truncate font-semibold text-slate-900">
-                          {off.full_name}
+                        <p className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900">
+                          <span className="truncate">{off.full_name}</span>
                           {!off.pno_number && (
-                            <span className="ml-1.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
                               Gazetted
+                            </span>
+                          )}
+                          {off.held_seat_codes && off.held_seat_codes.length > 0 && (
+                            <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-800">
+                              Holds: {off.held_seat_codes.slice(0, 2).join(', ')}
+                              {off.held_seat_codes.length > 2 ? ` +${off.held_seat_codes.length - 2}` : ''}
                             </span>
                           )}
                         </p>

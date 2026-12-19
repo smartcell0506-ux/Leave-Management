@@ -7,6 +7,8 @@ import {
   AlertCircle,
   ArrowRightLeft,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Download,
   Edit2,
@@ -17,6 +19,7 @@ import {
   Loader2,
   Lock,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   StopCircle,
@@ -47,6 +50,17 @@ import type {
 } from '@/types/database';
 
 type RoleFilter = 'ALL' | UserRole;
+type StatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE';
+type UserSortOrder = 'NEWEST' | 'NAME_ASC' | 'RANK' | 'UNIT';
+
+function getReadableError(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    const msg = String((err as { message?: unknown }).message ?? '').trim();
+    if (msg) return msg;
+  }
+  return fallback;
+}
 
 const ROLE_OPTIONS: UserRole[] = [
   'APPLICANT',
@@ -190,23 +204,27 @@ async function fetchAllProfiles(
 
 async function fetchPersonnelDirectory(): Promise<{
   profiles: ProfileWithDetails[];
+  allRanks: Rank[];
   activeRanks: Rank[];
+  allUnits: Unit[];
   units: Unit[];
   seats: Seat[];
 }> {
   const supabase = createClient();
-  const [rawProfiles, ranksRes, unitsRes, allSeats] = await Promise.all([
+  const [rawProfiles, ranksRes, allUnits, allSeats] = await Promise.all([
     fetchAllProfiles(supabase),
     supabase
       .from('ranks')
       .select('*')
       .order('is_gazetted', { ascending: true })
       .order('created_at', { ascending: true }),
-    supabase
-      .from('units')
-      .select('*')
-      .order('name_en', { ascending: true })
-      .range(0, 999),
+    fetchAllRange<Unit>((from, to) =>
+      supabase
+        .from('units')
+        .select('*')
+        .order('name_en', { ascending: true })
+        .range(from, to)
+    ),
     fetchAllRange<Seat>((from, to) =>
       supabase
         .from('seats')
@@ -218,10 +236,8 @@ async function fetchPersonnelDirectory(): Promise<{
   ]);
 
   if (ranksRes.error) throw ranksRes.error;
-  if (unitsRes.error) throw unitsRes.error;
 
   const allRanks = (ranksRes.data ?? []) as Rank[];
-  const allUnits = (unitsRes.data ?? []) as Unit[];
 
   const ranksById = new Map<string, Rank>();
   allRanks.forEach((r) => ranksById.set(r.id, r));
@@ -230,18 +246,34 @@ async function fetchPersonnelDirectory(): Promise<{
   allUnits.forEach((u) => unitsById.set(u.id, u));
 
   const seatsById = new Map<string, Seat>();
-  allSeats.forEach((s) => seatsById.set(s.id, s));
+  const seatsByHolderId = new Map<string, Seat[]>();
+  allSeats.forEach((s) => {
+    seatsById.set(s.id, s);
+    if (s.user_id) {
+      const list = seatsByHolderId.get(s.user_id) ?? [];
+      list.push(s);
+      seatsByHolderId.set(s.user_id, list);
+    }
+    if (s.acting_user_id && s.acting_user_id !== s.user_id) {
+      const list = seatsByHolderId.get(s.acting_user_id) ?? [];
+      list.push(s);
+      seatsByHolderId.set(s.acting_user_id, list);
+    }
+  });
 
   const normalizedProfiles: ProfileWithDetails[] = rawProfiles.map((row) => ({
     ...row,
     rank: row.rank_id ? ranksById.get(row.rank_id) ?? null : null,
     unit: row.unit_id ? unitsById.get(row.unit_id) ?? null : null,
     seat: row.seat_id ? seatsById.get(row.seat_id) ?? null : null,
+    held_seats: seatsByHolderId.get(row.id) ?? [],
   }));
 
   return {
     profiles: normalizedProfiles,
+    allRanks,
     activeRanks: allRanks.filter((r) => r.is_active),
+    allUnits,
     units: allUnits.filter((u) => u.is_active),
     seats: allSeats,
   };
@@ -258,18 +290,27 @@ export function UsersManager({
   const toast = useToast();
   const router = useRouter();
   const [profiles, setProfiles] = useState<ProfileWithDetails[]>([]);
+  const [allRanks, setAllRanks] = useState<Rank[]>([]);
   const [activeRanks, setActiveRanks] = useState<Rank[]>([]);
   const [units, setUnits] = useState<Unit[]>([]);
   const [seats, setSeats] = useState<Seat[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [unitFilter, setUnitFilter] = useState(initialUnit || 'ALL');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [sortOrder, setSortOrder] = useState<UserSortOrder>('NAME_ASC');
   const [missingMobileOnly, setMissingMobileOnly] = useState(
     initialFilter.toLowerCase() === 'missing_mobile'
   );
-  const [displayLimit, setDisplayLimit] = useState(100);
+  const [browseAllMode, setBrowseAllMode] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize] = useState(50);
+  const [confirmToggleTarget, setConfirmToggleTarget] =
+    useState<ProfileWithDetails | null>(null);
   const autoOpenedResetRef = useRef<string | null>(null);
 
   // Add / Edit Modal state
@@ -280,6 +321,7 @@ export function UsersManager({
   const [pnoNumber, setPnoNumber] = useState('');
   const [fullName, setFullName] = useState('');
   const [mobile, setMobile] = useState('');
+  const [cugNumber, setCugNumber] = useState('');
   const [rankId, setRankId] = useState('');
   const [unitId, setUnitId] = useState('');
   const [role, setRole] = useState<UserRole>('APPLICANT');
@@ -348,29 +390,44 @@ export function UsersManager({
     [seats]
   );
 
-  const loadData = useCallback(async () => {
-    try {
-      const data = await fetchPersonnelDirectory();
-      setProfiles(data.profiles);
-      setActiveRanks(data.activeRanks);
-      setUnits(data.units);
-      setSeats(data.seats);
-    } catch (err) {
-      toast.error(
-        'Failed to load personnel directory',
-        err instanceof Error ? err.message : 'Please try again.'
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, [toast]);
+  const loadData = useCallback(
+    async (manual = false) => {
+      if (manual) setIsRefreshing(true);
+      try {
+        const data = await fetchPersonnelDirectory();
+        setLoadError(null);
+        setProfiles(data.profiles);
+        setAllRanks(data.allRanks);
+        setActiveRanks(data.activeRanks);
+        setUnits(data.units);
+        setSeats(data.seats);
+        if (manual) {
+          toast.success(
+            language === 'hi'
+              ? 'कार्मिक निर्देशिका अपडेट हुई'
+              : 'Personnel directory refreshed'
+          );
+        }
+      } catch (err) {
+        const msg = getReadableError(err, 'Please try again.');
+        setLoadError(msg);
+        toast.error('Failed to load personnel directory', msg);
+      } finally {
+        setIsLoading(false);
+        if (manual) setIsRefreshing(false);
+      }
+    },
+    [language, toast]
+  );
 
   useEffect(() => {
     let cancelled = false;
     fetchPersonnelDirectory()
       .then((data) => {
         if (!cancelled) {
+          setLoadError(null);
           setProfiles(data.profiles);
+          setAllRanks(data.allRanks);
           setActiveRanks(data.activeRanks);
           setUnits(data.units);
           setSeats(data.seats);
@@ -378,10 +435,9 @@ export function UsersManager({
       })
       .catch((err) => {
         if (!cancelled) {
-          toast.error(
-            'Failed to load personnel directory',
-            err instanceof Error ? err.message : 'Please try again.'
-          );
+          const msg = getReadableError(err, 'Please try again.');
+          setLoadError(msg);
+          toast.error('Failed to load personnel directory', msg);
         }
       })
       .finally(() => {
@@ -397,8 +453,10 @@ export function UsersManager({
     queueMicrotask(() => {
       setSearchQuery(initialSearch);
       setUnitFilter(initialUnit || 'ALL');
+      setRoleFilter('ALL');
+      setStatusFilter('ALL');
       setMissingMobileOnly(initialFilter.toLowerCase() === 'missing_mobile');
-      setDisplayLimit(100);
+      setCurrentPage(1);
     });
   }, [initialSearch, initialUnit, initialFilter]);
 
@@ -420,14 +478,19 @@ export function UsersManager({
     searchQuery.trim() !== '' ||
     unitFilter !== 'ALL' ||
     roleFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
     missingMobileOnly;
+
+  const showDirectoryResults = hasActiveFilters || browseAllMode || Boolean(initialResetUserId);
 
   function handleClearAllFilters() {
     setSearchQuery('');
     setUnitFilter('ALL');
     setRoleFilter('ALL');
+    setStatusFilter('ALL');
     setMissingMobileOnly(false);
-    setDisplayLimit(100);
+    setBrowseAllMode(false);
+    setCurrentPage(1);
     if (initialSearch || initialUnit || initialFilter || initialResetUserId) {
       router.replace('/admin/users', { scroll: false });
     }
@@ -436,37 +499,93 @@ export function UsersManager({
   const unprovisionedCugSeats = useMemo(
     () =>
       seats.filter(
-        (s) => Boolean(s.cug_number && s.cug_number.trim()) && !s.user_id
+        (s) =>
+          Boolean(s.cug_number && s.cug_number.trim()) &&
+          !s.user_id &&
+          !s.acting_user_id
       ),
     [seats]
   );
 
+  const directoryStats = useMemo(() => {
+    let active = 0;
+    let missingMob = 0;
+    for (const p of profiles) {
+      if (p.is_active) active += 1;
+      if (p.is_active && !p.mobile?.trim() && !p.cug_number?.trim()) missingMob += 1;
+    }
+    return { total: profiles.length, active, missingMob };
+  }, [profiles]);
+
   const filteredProfiles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return profiles.filter((p) => {
+    const list = profiles.filter((p) => {
       if (roleFilter !== 'ALL' && p.role !== roleFilter) return false;
-      if (unitFilter !== 'ALL' && p.unit_id !== unitFilter) return false;
+      if (unitFilter === 'SEAT_BASED') {
+        if (p.unit_id !== null) return false;
+      } else if (unitFilter !== 'ALL' && p.unit_id !== unitFilter) {
+        return false;
+      }
+      if (statusFilter === 'ACTIVE' && !p.is_active) return false;
+      if (statusFilter === 'INACTIVE' && p.is_active) return false;
       if (missingMobileOnly && (Boolean(p.mobile?.trim()) || Boolean(p.cug_number?.trim()))) {
         return false;
       }
       if (!q) return true;
+      const heldMatches = (p.held_seats ?? []).some(
+        (hs) =>
+          hs.seat_code.toLowerCase().includes(q) ||
+          hs.title_en.toLowerCase().includes(q) ||
+          hs.title_hi.toLowerCase().includes(q)
+      );
       return (
         (p.pno_number ?? '').toLowerCase().includes(q) ||
         p.full_name.toLowerCase().includes(q) ||
         (p.mobile ?? '').toLowerCase().includes(q) ||
         (p.cug_number ?? '').toLowerCase().includes(q) ||
-        (p.seat?.seat_code ?? '').toLowerCase().includes(q)
+        (p.seat?.seat_code ?? '').toLowerCase().includes(q) ||
+        (p.seat?.title_en ?? '').toLowerCase().includes(q) ||
+        (p.unit?.name_en ?? '').toLowerCase().includes(q) ||
+        (p.unit?.name_hi ?? '').toLowerCase().includes(q) ||
+        (p.rank?.name_en ?? '').toLowerCase().includes(q) ||
+        (p.rank?.code ?? '').toLowerCase().includes(q) ||
+        heldMatches
       );
     });
-  }, [profiles, searchQuery, unitFilter, roleFilter, missingMobileOnly]);
+
+    const sorted = [...list];
+    if (sortOrder === 'NAME_ASC') {
+      sorted.sort((a, b) => a.full_name.localeCompare(b.full_name));
+    } else if (sortOrder === 'RANK') {
+      sorted.sort((a, b) =>
+        (a.rank?.name_en ?? 'zzz').localeCompare(b.rank?.name_en ?? 'zzz') ||
+        a.full_name.localeCompare(b.full_name)
+      );
+    } else if (sortOrder === 'UNIT') {
+      sorted.sort((a, b) =>
+        (a.unit?.name_en ?? a.seat?.title_en ?? 'zzz').localeCompare(
+          b.unit?.name_en ?? b.seat?.title_en ?? 'zzz'
+        ) || a.full_name.localeCompare(b.full_name)
+      );
+    }
+    return sorted;
+  }, [profiles, searchQuery, unitFilter, roleFilter, statusFilter, missingMobileOnly, sortOrder]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProfiles.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedProfiles = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredProfiles.slice(start, start + pageSize);
+  }, [filteredProfiles, safePage, pageSize]);
 
   function openAddModal() {
     setEditingProfile(null);
     setPnoNumber('');
     setFullName('');
     setMobile('');
+    setCugNumber('');
     setRankId(activeRanks[0]?.id ?? '');
-    setUnitId(units[0]?.id ?? '');
+    setUnitId(unitFilter !== 'ALL' && unitFilter !== 'SEAT_BASED' ? unitFilter : '');
     setRole('APPLICANT');
     setSeatId('');
     setPassword('');
@@ -482,6 +601,7 @@ export function UsersManager({
     setPnoNumber(profile.pno_number ?? '');
     setFullName(profile.full_name);
     setMobile(profile.mobile ?? '');
+    setCugNumber(profile.cug_number ?? '');
     setRankId(profile.rank_id ?? '');
     setUnitId(profile.unit_id ?? '');
     setRole(profile.role);
@@ -494,7 +614,8 @@ export function UsersManager({
     setIsModalOpen(true);
   }
 
-  const selectedRankObj = activeRanks.find((r) => r.id === rankId) ?? null;
+  const selectedRankObj =
+    allRanks.find((r) => r.id === rankId) ?? activeRanks.find((r) => r.id === rankId) ?? null;
   const isGazettedRank = Boolean(
     selectedRankObj?.is_gazetted ||
       ['SSP', 'ADDL_SP', 'ADDL. SP', 'ASP', 'CO', 'DYSP', 'DSP'].includes(
@@ -514,6 +635,8 @@ export function UsersManager({
     const mobileDigits = mobile.replace(/\D/g, '');
     const normalizedMobile =
       mobileDigits.length >= 10 ? mobileDigits.slice(-10) : '';
+    const cugDigits = cugNumber.replace(/\D/g, '');
+    const normalizedCug = cugDigits.length >= 10 ? cugDigits.slice(-10) : '';
 
     if (!trimmedName) {
       toast.error('Validation error', 'Full Name is required.');
@@ -536,6 +659,14 @@ export function UsersManager({
       return;
     }
 
+    if (cugNumber.trim() && !normalizedCug) {
+      toast.error(
+        'Invalid CUG number',
+        'Please enter a valid 10-digit official CUG number.'
+      );
+      return;
+    }
+
     setIsSaving(true);
     try {
       if (editingProfile) {
@@ -552,7 +683,12 @@ export function UsersManager({
         }
 
         const supabase = createClient();
-        const nextSeatId = role === 'AUTHORITY' && seatId ? seatId : null;
+        const nextSeatId =
+          editingProfile.role === 'SUPER_ADMIN'
+            ? editingProfile.seat_id
+            : role === 'AUTHORITY' && seatId
+              ? seatId
+              : null;
 
         const { error } = await supabase
           .from('profiles')
@@ -560,6 +696,7 @@ export function UsersManager({
             pno_number: normalizedPno,
             full_name: trimmedName,
             mobile: normalizedMobile || null,
+            cug_number: normalizedCug || null,
             rank_id: rankId || null,
             unit_id: unitId || null,
             role,
@@ -576,7 +713,7 @@ export function UsersManager({
           editingProfile.seat_id,
           nextSeatId,
           trimmedName,
-          normalizedMobile || null
+          normalizedCug || normalizedMobile || null
         );
 
         const { error: cleanupErr } = await supabase.rpc(
@@ -671,7 +808,7 @@ export function UsersManager({
             pno_number: normalizedPno,
             full_name: trimmedName,
             mobile: normalizedMobile || undefined,
-            cug_number: resolvedCugNumber,
+            cug_number: resolvedCugNumber || normalizedCug || undefined,
             rank_id: rankId || null,
             unit_id: unitId || null,
             role,
@@ -703,7 +840,7 @@ export function UsersManager({
     }
   }
 
-  async function handleToggleActive(profile: ProfileWithDetails) {
+  async function executeToggleActive(profile: ProfileWithDetails) {
     if (profile.role === 'SUPER_ADMIN') {
       toast.error(
         'Protected account',
@@ -734,6 +871,7 @@ export function UsersManager({
         if (cleanupErr) throw cleanupErr;
       }
 
+      setConfirmToggleTarget(null);
       await loadData();
       toast.success(
         nextState ? 'Account activated' : 'Account deactivated',
@@ -742,10 +880,25 @@ export function UsersManager({
     } catch (err) {
       toast.error(
         'Status update failed',
-        err instanceof Error ? err.message : 'Please try again.'
+        getReadableError(err, 'Please try again.')
       );
     } finally {
       setTogglingId(null);
+    }
+  }
+
+  function handleToggleActiveRequest(profile: ProfileWithDetails) {
+    if (profile.role === 'SUPER_ADMIN') {
+      toast.error(
+        'Protected account',
+        'SUPER_ADMIN account cannot be deactivated.'
+      );
+      return;
+    }
+    if (profile.is_active) {
+      setConfirmToggleTarget(profile);
+    } else {
+      void executeToggleActive(profile);
     }
   }
 
@@ -907,6 +1060,7 @@ export function UsersManager({
 
   async function handleImportFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     setImportFileName(file.name);
@@ -1272,6 +1426,16 @@ export function UsersManager({
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
+            disabled={isRefreshing || isLoading}
+            onClick={() => void loadData(true)}
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{language === 'hi' ? 'रिफ़्रेश' : 'Refresh'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={openImportStaffModal}
             className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50 sm:h-9 sm:min-h-0 sm:px-3.5"
           >
@@ -1305,7 +1469,7 @@ export function UsersManager({
           <button
             type="button"
             onClick={openAddModal}
-            className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] sm:col-span-1 sm:h-9 sm:min-h-0"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] sm:h-9 sm:min-h-0"
           >
             <Plus className="h-4 w-4" />
             <span>{language === 'hi' ? 'नया उपयोगकर्ता जोड़ें' : 'Add User'}</span>
@@ -1315,7 +1479,7 @@ export function UsersManager({
 
       {/* Filters & Search */}
       <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
           <div className="relative sm:col-span-2">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
@@ -1323,12 +1487,12 @@ export function UsersManager({
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
-                setDisplayLimit(100);
+                setCurrentPage(1);
               }}
               placeholder={
                 language === 'hi'
-                  ? 'पीएनओ, नाम या मोबाइल से खोजें...'
-                  : 'Search by PNO, Name, or Mobile...'
+                  ? 'पीएनओ, नाम, मोबाइल, सीट या यूनिट खोजें...'
+                  : 'Search PNO, Name, Mobile, CUG, Unit, Seat...'
               }
               className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-9 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
             />
@@ -1337,7 +1501,7 @@ export function UsersManager({
                 type="button"
                 onClick={() => {
                   setSearchQuery('');
-                  setDisplayLimit(100);
+                  setCurrentPage(1);
                 }}
                 aria-label={language === 'hi' ? 'खोज साफ़ करें' : 'Clear search'}
                 className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
@@ -1352,14 +1516,17 @@ export function UsersManager({
             value={unitFilter}
             onChange={(e) => {
               setUnitFilter(e.target.value);
-              setDisplayLimit(100);
+              setCurrentPage(1);
             }}
             className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
           >
-            <option value="ALL">All Units</option>
+            <option value="ALL">{language === 'hi' ? 'सभी इकाइयाँ' : 'All Units'}</option>
+            <option value="SEAT_BASED">
+              {language === 'hi' ? 'मुख्यालय / सीट आधारित (GAZ)' : 'District / Seat-Based (No Unit)'}
+            </option>
             {units.map((u) => (
               <option key={u.id} value={u.id}>
-                {u.name_en}
+                {language === 'hi' ? u.name_hi : u.name_en}
               </option>
             ))}
           </select>
@@ -1369,86 +1536,248 @@ export function UsersManager({
             value={roleFilter}
             onChange={(e) => {
               setRoleFilter(e.target.value as RoleFilter);
-              setDisplayLimit(100);
+              setCurrentPage(1);
             }}
             className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
           >
-            <option value="ALL">All Roles</option>
+            <option value="ALL">{language === 'hi' ? 'सभी भूमिकाएँ' : 'All Roles'}</option>
             {ROLE_OPTIONS.map((r) => (
               <option key={r} value={r}>
                 {r}
               </option>
             ))}
           </select>
+
+          <select
+            aria-label="Filter by Status"
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as StatusFilter);
+              setCurrentPage(1);
+            }}
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+          >
+            <option value="ALL">{language === 'hi' ? 'सभी स्थिति' : 'All Status'}</option>
+            <option value="ACTIVE">{language === 'hi' ? 'सक्रिय' : 'Active Only'}</option>
+            <option value="INACTIVE">{language === 'hi' ? 'निष्क्रिय' : 'Inactive Only'}</option>
+          </select>
+
+          <select
+            aria-label="Sort Personnel"
+            value={sortOrder}
+            onChange={(e) => {
+              setSortOrder(e.target.value as UserSortOrder);
+              setCurrentPage(1);
+            }}
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+          >
+            <option value="NAME_ASC">{language === 'hi' ? 'नाम (A–Z)' : 'Sort: Name (A–Z)'}</option>
+            <option value="UNIT">{language === 'hi' ? 'इकाई के अनुसार' : 'Sort: Unit'}</option>
+            <option value="RANK">{language === 'hi' ? 'पद के अनुसार' : 'Sort: Rank'}</option>
+            <option value="NEWEST">{language === 'hi' ? 'नवीनतम पहले' : 'Sort: Newest First'}</option>
+          </select>
         </div>
 
-        {hasActiveFilters && !isLoading && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/60 px-3 py-2 text-xs text-indigo-950">
-            <span>
-              {missingMobileOnly
-                ? language === 'hi'
-                  ? `मोबाइल/सीयूजी रिक्त फ़िल्टर: ${filteredProfiles.length} कार्मिक`
-                  : `Missing Mobile / CUG filter active: ${filteredProfiles.length} personnel`
-                : language === 'hi' ? (
-                <>
-                  फ़िल्टर सक्रिय: <strong>{filteredProfiles.length}</strong> /{' '}
-                  {profiles.length} कार्मिक दिख रहे हैं
-                </>
-              ) : (
-                <>
-                  Filter active: showing <strong>{filteredProfiles.length}</strong> of{' '}
-                  {profiles.length} personnel
-                </>
-              )}
-            </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={handleClearAllFilters}
-              className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-300 bg-white px-2.5 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100"
+              onClick={() => {
+                setMissingMobileOnly((prev) => !prev);
+                setCurrentPage(1);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                missingMobileOnly
+                  ? 'border-amber-500 bg-amber-500 text-white'
+                  : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+              }`}
             >
-              <X className="h-3 w-3" />
               <span>
-                {language === 'hi' ? 'फ़िल्टर हटाएँ / सभी देखें' : 'Show All Personnel'}
+                {language === 'hi' ? 'केवल बिना मोबाइल / CUG' : 'Missing Mobile / CUG'}
+              </span>
+              <span className={missingMobileOnly ? 'text-white/90' : 'text-amber-700'}>
+                ({directoryStats.missingMob})
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setBrowseAllMode((prev) => !prev);
+                setCurrentPage(1);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                browseAllMode
+                  ? 'border-[#0F2744] bg-[#0F2744] text-white'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <span>
+                {browseAllMode
+                  ? language === 'hi'
+                    ? 'पूरी सूची खुली है'
+                    : 'Browsing Directory'
+                  : language === 'hi'
+                    ? `सभी देखें (${directoryStats.total})`
+                    : `Browse All (${directoryStats.total})`}
               </span>
             </button>
           </div>
-        )}
+
+          {showDirectoryResults && !isLoading && (
+            <div className="flex items-center gap-2 text-xs text-slate-600">
+              <span>
+                {language === 'hi'
+                  ? `परिणाम: ${filteredProfiles.length} / ${profiles.length}`
+                  : `Showing ${filteredProfiles.length} of ${profiles.length}`}
+              </span>
+              {(hasActiveFilters || browseAllMode) && (
+                <button
+                  type="button"
+                  onClick={handleClearAllFilters}
+                  className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <X className="h-3 w-3" />
+                  <span>{language === 'hi' ? 'रीसेट' : 'Reset'}</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Personnel Table */}
       {isLoading ? (
-        <TableSkeleton rows={6} columns={7} />
+        <TableSkeleton rows={6} columns={8} />
+      ) : loadError && profiles.length === 0 ? (
+        <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center">
+          <AlertCircle className="mx-auto h-8 w-8 text-rose-600" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'कार्मिक निर्देशिका लोड नहीं हो सकी'
+              : 'Could Not Load Personnel Directory'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => void loadData(true)}
+            disabled={isRefreshing}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}</span>
+          </button>
+        </div>
+      ) : !showDirectoryResults ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-2xs space-y-5">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0F2744]/5 text-[#0F2744]">
+            <Search className="h-6 w-6" />
+          </div>
+          <div className="mx-auto max-w-md space-y-1.5">
+            <h2 className="text-base font-semibold text-slate-900">
+              {language === 'hi'
+                ? 'खोजें या यूनिट / भूमिका चुनें'
+                : 'Search Personnel or Select a Unit / Role'}
+            </h2>
+            <p className="text-xs text-slate-500">
+              {language === 'hi'
+                ? `जिले में कुल ${directoryStats.total} कार्मिक (${directoryStats.active} सक्रिय) पंजीकृत हैं। त्वरित परिणाम के लिए ऊपर PNO, नाम, मोबाइल सर्च करें या यूनिट चुनें।`
+                : `${directoryStats.total} personnel records (${directoryStats.active} active) loaded cleanly. Search by PNO/Name/Mobile above or choose a Unit/Role to view records immediately.`}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setRoleFilter('AUTHORITY');
+                setCurrentPage(1);
+              }}
+              className="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+            >
+              {language === 'hi' ? 'केवल अधिकारी (AUTHORITY)' : 'View Officers (AUTHORITY)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRoleFilter('MUNSHI');
+                setCurrentPage(1);
+              }}
+              className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+            >
+              {language === 'hi' ? 'केवल मुंशी (MUNSHI)' : 'View GD Munshis (MUNSHI)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBrowseAllMode(true);
+                setCurrentPage(1);
+              }}
+              className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C]"
+            >
+              {language === 'hi'
+                ? `पूरी निर्देशिका खोलें (${directoryStats.total})`
+                : `Browse All Records (${directoryStats.total})`}
+            </button>
+          </div>
+        </div>
       ) : filteredProfiles.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
           <Users className="mx-auto h-8 w-8 text-slate-400" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
             {profiles.length === 0
-              ? 'No personnel profiles found'
-              : 'No matching personnel'}
+              ? language === 'hi'
+                ? 'कोई कार्मिक प्रोफ़ाइल नहीं मिली'
+                : 'No personnel profiles found'
+              : language === 'hi'
+                ? 'फ़िल्टर से मेल खाने वाला कोई कार्मिक नहीं मिला'
+                : 'No matching personnel'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             {profiles.length === 0
               ? 'Add police personnel to assign ranks, units, and roles.'
-              : 'Try adjusting your PNO/name search or role/unit filters.'}
+              : language === 'hi'
+                ? 'कृपया खोज शब्द, यूनिट, भूमिका या स्थिति फ़िल्टर बदलकर देखें।'
+                : 'Try adjusting your PNO/name search or role/unit filters.'}
           </p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleClearAllFilters}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>{language === 'hi' ? 'फ़िल्टर हटाएँ' : 'Clear Filters'}</span>
+            </button>
+          )}
         </div>
       ) : (
-        <div className="space-y-3 pb-24 md:pb-8">
+        <div className="space-y-3 pb-4">
           {/* Mobile Personnel Cards (< 768px) */}
           <div className="space-y-3 md:hidden">
-            {filteredProfiles.slice(0, displayLimit).map((p) => {
+            {paginatedProfiles.map((p) => {
               const isSuperAdminAccount = p.role === 'SUPER_ADMIN';
+              const unitLabel = p.unit
+                ? language === 'hi'
+                  ? p.unit.name_hi
+                  : p.unit.name_en
+                : p.seat
+                  ? language === 'hi'
+                    ? p.seat.title_hi
+                    : p.seat.title_en
+                  : language === 'hi'
+                    ? 'मुख्यालय / सीट आधारित'
+                    : 'District HQ / Seat-Based';
               return (
                 <div
                   key={p.id}
                   className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <button
                         type="button"
                         onClick={() => setLeaveProfileTarget(p)}
-                        className="text-left text-sm font-semibold text-slate-900 underline-offset-2 hover:underline"
+                        className="max-w-full truncate text-left text-sm font-semibold text-slate-900 underline-offset-2 hover:underline"
                       >
                         {p.full_name}
                       </button>
@@ -1457,282 +1786,333 @@ export function UsersManager({
                           ? `PNO: ${p.pno_number}`
                           : p.seat?.seat_code
                             ? `SEAT: ${p.seat.seat_code}`
-                            : 'Gazetted (No PNO)'}
+                            : language === 'hi'
+                              ? 'राजपत्रित (बिना PNO)'
+                              : 'Gazetted (No PNO)'}
                       </p>
                     </div>
-                    <span
-                      className={`inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
-                        ROLE_BADGE_STYLES[p.role]
-                      }`}
-                    >
-                      {p.role}
-                    </span>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <span
+                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                          ROLE_BADGE_STYLES[p.role]
+                        }`}
+                      >
+                        {p.role}
+                      </span>
+                      <span
+                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          isSuperAdminAccount
+                            ? 'bg-amber-100 text-amber-800'
+                            : p.is_active
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {isSuperAdminAccount
+                          ? language === 'hi'
+                            ? 'सुरक्षित'
+                            : 'Protected'
+                          : p.is_active
+                            ? language === 'hi'
+                              ? 'सक्रिय'
+                              : 'Active'
+                            : language === 'hi'
+                              ? 'निष्क्रिय'
+                              : 'Inactive'}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="text-xs text-slate-600 space-y-1">
                     <p>
-                      {p.rank ? `${p.rank.name_en} (${p.rank.code})` : '—'} ·{' '}
-                      {p.unit ? p.unit.name_en : '—'}
+                      {p.rank
+                        ? `${language === 'hi' ? p.rank.name_hi : p.rank.name_en} (${p.rank.code})`
+                        : '—'}{' '}
+                      · {unitLabel}
                     </p>
                     <p className="font-mono text-[11px] text-slate-500">
-                      {p.cug_number ? `CUG: ${p.cug_number}` : p.mobile || '—'}
-                      {p.role === 'AUTHORITY' && p.seat ? ` · ${p.seat.seat_code}` : ''}
+                      {p.cug_number ? `CUG: ${p.cug_number}` : ''}
+                      {p.cug_number && p.mobile && p.mobile !== p.cug_number ? ' · ' : ''}
+                      {p.mobile && p.mobile !== p.cug_number ? `Mob: ${p.mobile}` : !p.cug_number ? p.mobile || '—' : ''}
                     </p>
                   </div>
 
-                  <div className="space-y-1.5 border-t border-slate-100 pt-2.5">
-                    <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-2 gap-1.5 border-t border-slate-100 pt-2.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(p)}
+                      className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700"
+                    >
+                      <Edit2 className="h-3.5 w-3.5" />
+                      <span>{language === 'hi' ? 'संपादित' : 'Edit'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openTransferModal(p)}
+                      className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-2.5 text-xs font-medium text-sky-800"
+                    >
+                      <ArrowRightLeft className="h-3.5 w-3.5" />
+                      <span>{language === 'hi' ? 'स्थानान्तरण' : 'Transfer'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canCreateAuthUsers}
+                      onClick={() => openResetPasswordModal(p)}
+                      className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 disabled:opacity-50"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      <span>{language === 'hi' ? 'पासवर्ड' : 'Password'}</span>
+                    </button>
+                    {isSuperAdminAccount ? (
                       <button
                         type="button"
                         onClick={() => setLeaveProfileTarget(p)}
-                        className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-[#0F2744]/20 bg-[#0F2744]/5 px-2.5 text-xs font-semibold text-[#0F2744]"
+                        className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-[#0F2744]/20 bg-[#0F2744]/5 px-2 text-xs font-semibold text-[#0F2744]"
                       >
                         <ClipboardList className="h-3.5 w-3.5" />
-                        <span>{language === 'hi' ? 'प्रोफ़ाइल' : 'Leave Profile'}</span>
+                        <span>{language === 'hi' ? 'अवकाश प्रोफ़ाइल' : 'Leave Profile'}</span>
                       </button>
+                    ) : (
                       <button
                         type="button"
-                        onClick={() => openTransferModal(p)}
-                        className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-2.5 text-xs font-medium text-sky-800"
+                        disabled={togglingId === p.id}
+                        onClick={() => handleToggleActiveRequest(p)}
+                        className={`inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border px-2 text-xs font-medium disabled:opacity-50 ${
+                          p.is_active
+                            ? 'border-rose-200 bg-rose-50 text-rose-700'
+                            : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        }`}
                       >
-                        <ArrowRightLeft className="h-3.5 w-3.5" />
-                        <span>{language === 'hi' ? 'स्थानान्तरण' : 'Transfer'}</span>
+                        {togglingId === p.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : p.is_active ? (
+                          <UserX className="h-3.5 w-3.5" />
+                        ) : (
+                          <UserCheck className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {p.is_active
+                            ? language === 'hi'
+                              ? 'निष्क्रिय'
+                              : 'Deactivate'
+                            : language === 'hi'
+                              ? 'सक्रिय'
+                              : 'Activate'}
+                        </span>
                       </button>
-                    </div>
-                    <div
-                      className={`grid gap-1.5 ${
-                        !isSuperAdminAccount ? 'grid-cols-3' : 'grid-cols-2'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(p)}
-                        className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700"
-                      >
-                        <Edit2 className="h-3.5 w-3.5" />
-                        <span>{language === 'hi' ? 'संपादित' : 'Edit'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!canCreateAuthUsers}
-                        onClick={() => openResetPasswordModal(p)}
-                        className="inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 disabled:opacity-50"
-                      >
-                        <KeyRound className="h-3.5 w-3.5" />
-                        <span>{language === 'hi' ? 'पासवर्ड' : 'Password'}</span>
-                      </button>
-                      {!isSuperAdminAccount && (
-                        <button
-                          type="button"
-                          disabled={togglingId === p.id}
-                          onClick={() => handleToggleActive(p)}
-                          className={`inline-flex min-h-[38px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border px-2 text-xs font-medium ${
-                            p.is_active
-                              ? 'border-rose-200 bg-rose-50 text-rose-700'
-                              : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                          }`}
-                        >
-                          <span>
-                            {p.is_active
-                              ? language === 'hi'
-                                ? 'निष्क्रिय'
-                                : 'Deactivate'
-                              : language === 'hi'
-                                ? 'सक्रिय'
-                                : 'Activate'}
-                          </span>
-                        </button>
-                      )}
-                    </div>
+                    )}
                   </div>
                 </div>
               );
             })}
           </div>
 
-          <div className="hidden -mx-3.5 overflow-x-auto px-3.5 sm:mx-0 sm:px-0 md:block">
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-              <div className="overflow-x-auto">
-                <table className="min-w-[820px] w-full divide-y divide-slate-200 text-left text-sm">
+          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs md:block">
+            <div className="overflow-x-auto">
+              <table className="w-full divide-y divide-slate-200 text-left text-sm">
                 <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
-                    <th className="sticky left-0 z-10 bg-slate-50 px-4 py-3.5 md:static">
-                      {language === 'hi' ? 'पीएनओ संख्या' : 'PNO Number'}
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'पीएनओ / आईडी' : 'PNO / ID'}
                     </th>
-                  <th className="px-4 py-3.5">
-                    {language === 'hi' ? 'पूरा नाम' : 'Full Name'}
-                  </th>
-                  <th className="px-4 py-3.5">
-                    {language === 'hi' ? 'मोबाइल' : 'Mobile'}
-                  </th>
-                  <th className="px-4 py-3.5">
-                    {language === 'hi' ? 'पद' : 'Rank'}
-                  </th>
-                  <th className="px-4 py-3.5">
-                    {language === 'hi' ? 'इकाई' : 'Unit'}
-                  </th>
-                  <th className="px-4 py-3.5">
-                    {language === 'hi' ? 'भूमिका / सीट' : 'Role / Seat'}
-                  </th>
-                  <th className="px-4 py-3.5">
-                    {language === 'hi' ? 'स्थिति' : 'Status'}
-                  </th>
-                  <th className="px-4 py-3.5 text-right">
-                    {language === 'hi' ? 'कार्रवाई' : 'Actions'}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredProfiles.slice(0, displayLimit).map((p) => {
-                  const isSuperAdminAccount = p.role === 'SUPER_ADMIN';
-                  return (
-                    <tr key={p.id} className="transition-colors hover:bg-slate-50/70">
-                      <td className="sticky left-0 z-10 bg-white px-4 py-3.5 font-mono text-xs font-semibold text-slate-800 md:static md:bg-transparent">
-                        <button
-                          type="button"
-                          onClick={() => setLeaveProfileTarget(p)}
-                          title="View Personnel Leave Profile"
-                          className="rounded px-1 py-0.5 text-left text-[#0F2744] underline-offset-2 hover:bg-slate-100 hover:underline"
-                        >
-                          {p.pno_number ? (
-                            p.pno_number
-                          ) : (
-                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">
-                              {p.seat?.seat_code ? `SEAT: ${p.seat.seat_code}` : 'Gazetted (No PNO)'}
-                            </span>
-                          )}
-                        </button>
-                      </td>
-                      <td className="px-4 py-3.5 font-medium text-slate-900">
-                        <button
-                          type="button"
-                          onClick={() => setLeaveProfileTarget(p)}
-                          title="View Personnel Leave Profile"
-                          className="text-left font-medium text-slate-900 underline-offset-2 hover:text-[#0F2744] hover:underline"
-                        >
-                          {p.full_name}
-                        </button>
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-xs text-slate-600">
-                        {p.cug_number ? (
-                          <span className="inline-flex items-center gap-1.5">
-                            <span>{p.cug_number}</span>
-                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                              CUG
-                            </span>
-                          </span>
-                        ) : (
-                          p.mobile || '—'
-                        )}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs text-slate-700">
-                        {p.rank ? `${p.rank.name_en} (${p.rank.code})` : '—'}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs text-slate-700">
-                        {p.unit ? (
-                          <Link
-                            href={`/admin/units?search=${encodeURIComponent(p.unit.name_en)}`}
-                            className="underline-offset-2 hover:text-[#0F2744] hover:underline"
-                          >
-                            {p.unit.name_en}
-                          </Link>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <div className="flex flex-col items-start gap-1">
-                          <span
-                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
-                              ROLE_BADGE_STYLES[p.role]
-                            }`}
-                          >
-                            {p.role}
-                          </span>
-                          {isSuperAdminAccount && (
-                            <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                              <Lock className="h-2.5 w-2.5" />
-                              <span>Protected</span>
-                            </span>
-                          )}
-                          {p.role === 'AUTHORITY' && p.seat && (
-                            <Link
-                              href={`/admin/seats?search=${encodeURIComponent(p.seat.seat_code)}`}
-                              className="font-mono text-[11px] text-[#0F2744] underline-offset-2 hover:underline"
-                            >
-                              {p.seat.seat_code}
-                            </Link>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        {isSuperAdminAccount ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
-                            <ShieldCheck className="h-3.5 w-3.5" />
-                            <span>
-                              {language === 'hi' ? 'सुरक्षित (सक्रिय)' : 'Protected'}
-                            </span>
-                          </span>
-                        ) : (
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'पूरा नाम' : 'Full Name'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'मोबाइल / CUG' : 'Mobile / CUG'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'पद' : 'Rank'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'इकाई / कार्यक्षेत्र' : 'Unit / Posting'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'भूमिका / सीट' : 'Role / Seat'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {language === 'hi' ? 'स्थिति' : 'Status'}
+                    </th>
+                    <th className="px-4 py-3.5 text-right">
+                      {language === 'hi' ? 'कार्रवाई' : 'Actions'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {paginatedProfiles.map((p) => {
+                    const isSuperAdminAccount = p.role === 'SUPER_ADMIN';
+                    const heldSeats = p.held_seats ?? [];
+                    return (
+                      <tr key={p.id} className="transition-colors hover:bg-slate-50/70">
+                        <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-800">
                           <button
                             type="button"
-                            disabled={togglingId === p.id}
-                            onClick={() => handleToggleActive(p)}
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors ${
-                              p.is_active
-                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                                : 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200'
-                            }`}
+                            onClick={() => setLeaveProfileTarget(p)}
+                            title={
+                              language === 'hi'
+                                ? 'अवकाश प्रोफ़ाइल देखें'
+                                : 'View Personnel Leave Profile'
+                            }
+                            className="rounded px-1 py-0.5 text-left text-[#0F2744] underline-offset-2 hover:bg-slate-100 hover:underline"
                           >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                p.is_active ? 'bg-emerald-500' : 'bg-slate-400'
-                              }`}
-                            />
-                            <span>
-                              {p.is_active
-                                ? language === 'hi'
-                                  ? 'सक्रिय'
-                                  : 'Active'
-                                : language === 'hi'
-                                  ? 'निष्क्रिय'
-                                  : 'Inactive'}
-                            </span>
+                            {p.pno_number ? (
+                              p.pno_number
+                            ) : (
+                              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">
+                                {p.seat?.seat_code
+                                  ? `SEAT: ${p.seat.seat_code}`
+                                  : language === 'hi'
+                                    ? 'राजपत्रित (बिना PNO)'
+                                    : 'Gazetted (No PNO)'}
+                              </span>
+                            )}
                           </button>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
-                        <div className="inline-flex flex-col items-end gap-1.5">
-                          <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                        </td>
+                        <td className="px-4 py-3 font-medium text-slate-900">
+                          <button
+                            type="button"
+                            onClick={() => setLeaveProfileTarget(p)}
+                            title={
+                              language === 'hi'
+                                ? 'अवकाश प्रोफ़ाइल देखें'
+                                : 'View Personnel Leave Profile'
+                            }
+                            className="text-left font-medium text-slate-900 underline-offset-2 hover:text-[#0F2744] hover:underline"
+                          >
+                            {p.full_name}
+                          </button>
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs text-slate-600">
+                          {p.cug_number ? (
+                            <div className="space-y-0.5">
+                              <span className="inline-flex items-center gap-1.5">
+                                <span>{p.cug_number}</span>
+                                <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                  CUG
+                                </span>
+                              </span>
+                              {p.mobile && p.mobile !== p.cug_number && (
+                                <p className="text-[10px] text-slate-400">
+                                  Pers: {p.mobile}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            p.mobile || '—'
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-700">
+                          {p.rank
+                            ? `${language === 'hi' ? p.rank.name_hi : p.rank.name_en} (${p.rank.code})`
+                            : '—'}
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-700">
+                          {p.unit ? (
+                            <Link
+                              href={`/admin/units?search=${encodeURIComponent(p.unit.name_en)}`}
+                              className="underline-offset-2 hover:text-[#0F2744] hover:underline"
+                            >
+                              {language === 'hi' ? p.unit.name_hi : p.unit.name_en}
+                            </Link>
+                          ) : p.seat ? (
+                            <span className="text-slate-500">
+                              {language === 'hi' ? p.seat.title_hi : p.seat.title_en}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">
+                              {language === 'hi' ? 'मुख्यालय / सीट आधारित' : 'District / Seat'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                ROLE_BADGE_STYLES[p.role]
+                              }`}
+                            >
+                              {p.role}
+                            </span>
+                            {p.role === 'AUTHORITY' && p.seat && (
+                              <Link
+                                href={`/admin/seats?search=${encodeURIComponent(p.seat.seat_code)}`}
+                                className="font-mono text-[11px] text-[#0F2744] underline-offset-2 hover:underline"
+                              >
+                                {p.seat.seat_code}
+                                {heldSeats.length > 1 ? ` (+${heldSeats.length - 1})` : ''}
+                              </Link>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          {isSuperAdminAccount ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                              <ShieldCheck className="h-3.5 w-3.5" />
+                              <span>
+                                {language === 'hi' ? 'सुरक्षित' : 'Protected'}
+                              </span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={togglingId === p.id}
+                              onClick={() => handleToggleActiveRequest(p)}
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                                p.is_active
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                  : 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200'
+                              }`}
+                            >
+                              {togglingId === p.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    p.is_active ? 'bg-emerald-500' : 'bg-slate-400'
+                                  }`}
+                                />
+                              )}
+                              <span>
+                                {p.is_active
+                                  ? language === 'hi'
+                                    ? 'सक्रिय'
+                                    : 'Active'
+                                  : language === 'hi'
+                                    ? 'निष्क्रिय'
+                                    : 'Inactive'}
+                              </span>
+                            </button>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1 whitespace-nowrap">
                             <button
                               type="button"
                               onClick={() => setLeaveProfileTarget(p)}
-                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-medium text-indigo-800 transition-colors hover:bg-indigo-100"
+                              title={
+                                language === 'hi' ? 'अवकाश प्रोफ़ाइल' : 'Leave Profile'
+                              }
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-800 transition-colors hover:bg-indigo-100"
                             >
                               <ClipboardList className="h-3.5 w-3.5" />
-                              <span>
-                                {language === 'hi' ? 'अवकाश प्रोफ़ाइल' : 'Leave Profile'}
-                              </span>
                             </button>
                             <button
                               type="button"
                               onClick={() => openTransferModal(p)}
-                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-xs font-medium text-sky-800 transition-colors hover:bg-sky-100"
+                              title={
+                                language === 'hi' ? 'यूनिट बदलें' : 'Transfer Unit'
+                              }
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-sky-200 bg-sky-50 text-sky-800 transition-colors hover:bg-sky-100"
                             >
                               <ArrowRightLeft className="h-3.5 w-3.5" />
-                              <span>
-                                {language === 'hi' ? 'यूनिट बदलें' : 'Transfer Unit'}
-                              </span>
                             </button>
-                          </div>
-                          <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                             <button
                               type="button"
                               onClick={() => openEditModal(p)}
                               className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
                             >
                               <Edit2 className="h-3.5 w-3.5" />
-                              <span>{language === 'hi' ? 'संपादित करें' : 'Edit'}</span>
+                              <span>{language === 'hi' ? 'संपादित' : 'Edit'}</span>
                             </button>
                             <button
                               type="button"
@@ -1740,30 +2120,30 @@ export function UsersManager({
                               onClick={() => openResetPasswordModal(p)}
                               title={
                                 canCreateAuthUsers
-                                  ? 'Reset user password'
+                                  ? language === 'hi'
+                                    ? 'पासवर्ड रीसेट'
+                                    : 'Reset password'
                                   : 'Requires SUPABASE_SERVICE_ROLE_KEY'
                               }
-                              className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               <KeyRound className="h-3.5 w-3.5" />
-                              <span>
-                                {language === 'hi' ? 'पासवर्ड रीसेट' : 'Password'}
-                              </span>
                             </button>
-                            {isSuperAdminAccount ? (
-                              <span
-                                title="Protected: SUPER_ADMIN account cannot be deactivated or deleted."
-                                className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-amber-200 bg-amber-50 px-2.5 text-xs font-semibold text-amber-800"
-                              >
-                                <Lock className="h-3.5 w-3.5" />
-                                <span>Protected</span>
-                              </span>
-                            ) : (
+                            {!isSuperAdminAccount && (
                               <button
                                 type="button"
                                 disabled={togglingId === p.id}
-                                onClick={() => handleToggleActive(p)}
-                                className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                                onClick={() => handleToggleActiveRequest(p)}
+                                title={
+                                  p.is_active
+                                    ? language === 'hi'
+                                      ? 'निष्क्रिय करें'
+                                      : 'Deactivate'
+                                    : language === 'hi'
+                                      ? 'सक्रिय करें'
+                                      : 'Activate'
+                                }
+                                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors disabled:opacity-50 ${
                                   p.is_active
                                     ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
                                     : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
@@ -1774,48 +2154,67 @@ export function UsersManager({
                                 ) : (
                                   <UserCheck className="h-3.5 w-3.5" />
                                 )}
-                                <span>
-                                  {p.is_active
-                                    ? language === 'hi'
-                                      ? 'निष्क्रिय करें'
-                                      : 'Deactivate'
-                                    : language === 'hi'
-                                      ? 'सक्रिय करें'
-                                      : 'Activate'}
-                                </span>
                               </button>
                             )}
                           </div>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
               </table>
             </div>
-          </div>
           </div>
 
           {filteredProfiles.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 shadow-2xs">
               <span>
-                Showing{' '}
-                <strong className="text-slate-900">
-                  {Math.min(displayLimit, filteredProfiles.length)}
-                </strong>{' '}
-                of{' '}
-                <strong className="text-slate-900">{filteredProfiles.length}</strong>{' '}
-                personnel
+                {language === 'hi' ? (
+                  <>
+                    दिखाए जा रहे हैं{' '}
+                    <strong className="text-slate-900">
+                      {(safePage - 1) * pageSize + 1}–
+                      {Math.min(safePage * pageSize, filteredProfiles.length)}
+                    </strong>{' '}
+                    / <strong className="text-slate-900">{filteredProfiles.length}</strong> कार्मिक
+                  </>
+                ) : (
+                  <>
+                    Showing{' '}
+                    <strong className="text-slate-900">
+                      {(safePage - 1) * pageSize + 1}–
+                      {Math.min(safePage * pageSize, filteredProfiles.length)}
+                    </strong>{' '}
+                    of <strong className="text-slate-900">{filteredProfiles.length}</strong>{' '}
+                    personnel
+                  </>
+                )}
               </span>
-              {filteredProfiles.length > displayLimit && (
-                <button
-                  type="button"
-                  onClick={() => setDisplayLimit((prev) => prev + 200)}
-                  className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
-                >
-                  Show 200 More
-                </button>
+
+              {totalPages > 1 && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    <span>{language === 'hi' ? 'पिछला' : 'Prev'}</span>
+                  </button>
+                  <span className="px-2 font-mono text-[11px] font-semibold text-slate-700">
+                    {safePage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    <span>{language === 'hi' ? 'अगला' : 'Next'}</span>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -1984,7 +2383,13 @@ export function UsersManager({
                 type="text"
                 required={!isPnoOptional}
                 value={pnoNumber}
-                onChange={(e) => setPnoNumber(e.target.value.toUpperCase())}
+                onChange={(e) => {
+                  const nextVal = e.target.value.toUpperCase();
+                  setPnoNumber(nextVal);
+                  if (!editingProfile && loginIdType === 'PNO') {
+                    setEmail(nextVal);
+                  }
+                }}
                 placeholder={
                   isPnoOptional
                     ? 'Optional for Gazetted Officers'
@@ -2014,23 +2419,36 @@ export function UsersManager({
             </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Mobile Number
+                {language === 'hi' ? 'मोबाइल नंबर' : 'Mobile Number'}
               </label>
               <input
                 type="tel"
                 value={mobile}
                 onChange={(e) => setMobile(e.target.value)}
-                placeholder="10-digit mobile (optional)"
+                placeholder="10-digit personal mobile"
                 className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Rank (Active Only)
+                {language === 'hi' ? 'आधिकारिक CUG' : 'Official CUG'}
+              </label>
+              <input
+                type="tel"
+                value={cugNumber}
+                onChange={(e) => setCugNumber(e.target.value)}
+                placeholder="10-digit official CUG"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                Rank
               </label>
               <select
                 value={rankId}
@@ -2038,11 +2456,13 @@ export function UsersManager({
                 className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               >
                 <option value="">None / Unassigned</option>
-                {activeRanks.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name_en} ({r.code})
-                  </option>
-                ))}
+                {allRanks
+                  .filter((r) => r.is_active || r.id === editingProfile?.rank_id)
+                  .map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name_en} ({r.code}){!r.is_active ? ' [Inactive]' : ''}
+                    </option>
+                  ))}
               </select>
             </div>
           </div>
@@ -2376,7 +2796,7 @@ export function UsersManager({
             ? 'स्टाफ Excel / CSV बल्क आयात'
             : 'Bulk Import Staff (Excel / CSV)'
         }
-        subtitle="Upload .xlsx or .csv to create APPLICANT accounts (${pno}@pno.ayodhyapolice.in)."
+        subtitle="Upload .xlsx or .csv to create APPLICANT accounts (e.g. 182045678@pno.ayodhyapolice.in)."
         maxWidthClass="max-w-4xl"
       >
         {!canCreateAuthUsers && (
@@ -2769,6 +3189,47 @@ export function UsersManager({
           onClose={() => setLeaveProfileTarget(null)}
         />
       )}
+
+      {/* Confirmation Modal for Account Deactivation */}
+      <Modal
+        open={Boolean(confirmToggleTarget)}
+        onClose={() => !togglingId && setConfirmToggleTarget(null)}
+        title={
+          language === 'hi'
+            ? 'खाता निष्क्रिय करने की पुष्टि'
+            : 'Confirm Account Deactivation'
+        }
+        maxWidthClass="max-w-md"
+      >
+        {confirmToggleTarget && (
+          <div className="space-y-4 text-xs text-slate-700">
+            <p>
+              {language === 'hi'
+                ? `क्या आप वाकई "${confirmToggleTarget.full_name}" का खाता निष्क्रिय करना चाहते हैं? इससे उनकी सभी अधिकारी सीटें, मुंशी प्रभार और बाहरी ड्यूटी लिंक स्वतः हट जाएंगे।`
+                : `Deactivating "${confirmToggleTarget.full_name}" will block login and automatically clear their linked authority seat(s), Munshi desk assignment, and active out-duty records.`}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={Boolean(togglingId)}
+                onClick={() => setConfirmToggleTarget(null)}
+                className="rounded-xl border border-slate-200 px-3.5 py-2 font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(togglingId)}
+                onClick={() => void executeToggleActive(confirmToggleTarget)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 font-semibold text-white hover:bg-rose-700"
+              >
+                {togglingId && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{language === 'hi' ? 'निष्क्रिय करें' : 'Confirm Deactivate'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

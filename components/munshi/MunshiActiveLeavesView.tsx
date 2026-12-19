@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   CalendarCheck,
   CalendarDays,
+  Clock,
   List,
   Loader2,
   LogIn,
@@ -26,7 +27,11 @@ import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { UnitLeaveCalendar } from '@/components/ui/UnitLeaveCalendar';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
-import { formatDisplayDate, formatTimestampIst } from '@/lib/leave-schedule';
+import {
+  evaluateReturnLateness,
+  formatDisplayDate,
+  formatTimestampIst,
+} from '@/lib/leave-schedule';
 import {
   resolveMunshiCoveredUnits,
   type CoveredUnitSnippet,
@@ -186,6 +191,11 @@ export function MunshiActiveLeavesView() {
   const [isReturning, setIsReturning] = useState(false);
   const recallLockRef = useRef(false);
 
+  const returnLateInfo = useMemo(
+    () => evaluateReturnLateness(returnTarget, returnTimeLocal),
+    [returnTarget, returnTimeLocal]
+  );
+
   async function handleConfirmRecall(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!recallTarget || recallLockRef.current) return;
@@ -284,6 +294,7 @@ export function MunshiActiveLeavesView() {
       const supabase = createClient();
       const combinedNotes = [
         returnTarget.gd_remarks,
+        returnLateInfo.isLate ? `Return Audit: ${returnLateInfo.lateLabel}` : null,
         returnNote.trim() ? `Return Remark: ${returnNote.trim()}` : null,
       ]
         .filter(Boolean)
@@ -948,6 +959,18 @@ export function MunshiActiveLeavesView() {
                 </p>
               )}
             </div>
+
+            {returnLateInfo.isLate && (
+              <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-800">
+                <Clock className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                <div>
+                  <p className="font-semibold">{returnLateInfo.lateLabel}</p>
+                  <p className="mt-0.5">
+                    Past 12:00 PM deadline (auto-logged in GD remarks).
+                  </p>
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">

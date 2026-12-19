@@ -51,6 +51,7 @@ function MobileBottomNav({
   role,
   authorityLevel,
   hasLevel1Charge,
+  hasLevel4Charge,
   language,
   authorityPendingCount,
   pendingTransferForceCount,
@@ -60,6 +61,7 @@ function MobileBottomNav({
   role: UserRole;
   authorityLevel?: AuthorityLevel | null;
   hasLevel1Charge?: boolean;
+  hasLevel4Charge?: boolean;
   language: 'en' | 'hi';
   authorityPendingCount: number;
   pendingTransferForceCount: number;
@@ -125,7 +127,7 @@ function MobileBottomNav({
     }
 
     if (role === 'AUTHORITY') {
-      if (authorityLevel === 4) {
+      if (authorityLevel === 4 || hasLevel4Charge) {
         return [
           {
             id: 'mb-ssp-dash',
@@ -293,6 +295,7 @@ function MobileBottomNav({
     role,
     authorityLevel,
     hasLevel1Charge,
+    hasLevel4Charge,
     language,
     authorityPendingCount,
     pendingTransferForceCount,
@@ -590,6 +593,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
       window.removeEventListener('ayodhya:refresh-authority-badges', handleRefresh);
+      window.removeEventListener('ayodhya:sync-sidebar-badges', handleRefresh);
     };
   }, [profile?.id, profile?.role, profile?.seat_id, profile?.is_active, profile?.held_seats]);
 
@@ -1303,6 +1307,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             role={profile.role}
             authorityLevel={profile.seat?.authority_level}
             hasLevel1Charge={heldSeats.some((s) => s.authority_level === 1)}
+            hasLevel4Charge={heldSeats.some((s) => s.authority_level === 4)}
             language={language}
             authorityPendingCount={authorityPendingCount}
             pendingTransferForceCount={pendingTransferForceCount}

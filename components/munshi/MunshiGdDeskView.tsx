@@ -38,6 +38,7 @@ import {
 } from '@/lib/munshi/covered-units';
 import {
   addDaysToYmd,
+  evaluateReturnLateness,
   formatDisplayDate,
   formatShortDate,
   formatTimestampIst,
@@ -126,15 +127,6 @@ function getNowIstDateTimeLocal(): string {
 
 function istLocalToIso(localValue: string): string {
   return `${localValue}:00+05:30`;
-}
-
-function formatLateDuration(diffMs: number): string {
-  const totalMinutes = Math.max(1, Math.floor(diffMs / 60000));
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours > 0 && minutes > 0) return `${hours}h ${minutes}m`;
-  if (hours > 0) return `${hours} hours`;
-  return `${minutes} minutes`;
 }
 
 async function fetchMunshiDeskData(
@@ -863,29 +855,10 @@ export function MunshiGdDeskView() {
     };
   }, [departApp, departureTimeLocal]);
 
-  const returnLateInfo = useMemo(() => {
-    if (!returnApp || !returnTimeLocal) {
-      return { isLate: false, lateLabel: '' };
-    }
-    const deadlineIso =
-      returnApp.return_deadline_at ||
-      `${addDaysToYmd(returnApp.end_date, 1)}T12:00:00+05:30`;
-    const selectedMs = new Date(istLocalToIso(returnTimeLocal)).getTime();
-    const deadlineMs = new Date(deadlineIso).getTime();
-
-    if (
-      !Number.isNaN(selectedMs) &&
-      !Number.isNaN(deadlineMs) &&
-      selectedMs > deadlineMs
-    ) {
-      return {
-        isLate: true,
-        lateLabel: `Late by ${formatLateDuration(selectedMs - deadlineMs)}`,
-      };
-    }
-
-    return { isLate: false, lateLabel: '' };
-  }, [returnApp, returnTimeLocal]);
+  const returnLateInfo = useMemo(
+    () => evaluateReturnLateness(returnApp, returnTimeLocal),
+    [returnApp, returnTimeLocal]
+  );
 
   async function handleConfirmDeparture(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();

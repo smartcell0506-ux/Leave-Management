@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient as createSupabaseAdmin } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
+import { normalizeIndianPhone10 } from '@/lib/leave-schedule';
 
 interface BulkProvisionBody {
   defaultPassword?: string;
@@ -133,9 +134,18 @@ export async function POST(request: Request) {
     let emailLookupCache: Map<string, string> | null = null;
 
     for (const seat of unprovisionedSeats) {
-      const cleanCug = (seat.cug_number ?? '').trim();
-      if (!cleanCug) {
+      const rawCug = (seat.cug_number ?? '').trim();
+      if (!rawCug) {
         skippedCount += 1;
+        continue;
+      }
+
+      const cleanCug = normalizeIndianPhone10(rawCug);
+      if (!cleanCug) {
+        failed.push({
+          seat_code: seat.seat_code,
+          error: `Invalid 10-digit CUG number: "${rawCug}".`,
+        });
         continue;
       }
 

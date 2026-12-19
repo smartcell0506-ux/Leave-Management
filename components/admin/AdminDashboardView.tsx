@@ -981,7 +981,7 @@ export function AdminDashboardView() {
       </div>
 
       {/* District Setup Readiness Banner */}
-      {!isLoading && readinessStats && readinessStats.totalAttention > 0 && (
+      {isSuperAdmin && !isLoading && readinessStats && readinessStats.totalAttention > 0 && (
         <section className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 shadow-2xs">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 text-amber-700" />

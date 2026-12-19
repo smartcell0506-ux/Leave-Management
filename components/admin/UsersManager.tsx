@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { normalizeIndianPhone10 } from '@/lib/leave-schedule';
 import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
@@ -632,11 +633,8 @@ export function UsersManager({
     const trimmedPnoRaw = pnoNumber.trim().toUpperCase();
     const normalizedPno = trimmedPnoRaw ? trimmedPnoRaw : null;
     const trimmedName = fullName.trim();
-    const mobileDigits = mobile.replace(/\D/g, '');
-    const normalizedMobile =
-      mobileDigits.length >= 10 ? mobileDigits.slice(-10) : '';
-    const cugDigits = cugNumber.replace(/\D/g, '');
-    const normalizedCug = cugDigits.length >= 10 ? cugDigits.slice(-10) : '';
+    const normalizedMobile = mobile.trim() ? normalizeIndianPhone10(mobile) ?? '' : '';
+    const normalizedCug = cugNumber.trim() ? normalizeIndianPhone10(cugNumber) ?? '' : '';
 
     if (!trimmedName) {
       toast.error('Validation error', 'Full Name is required.');
@@ -740,17 +738,17 @@ export function UsersManager({
         let resolvedCugNumber: string | undefined;
 
         if (loginIdType === 'CUG') {
-          const cugDigits = rawLoginId.replace(/\D/g, '');
-          if (cugDigits.length !== 10) {
+          const cleanCug = normalizeIndianPhone10(rawLoginId);
+          if (!cleanCug) {
             toast.error(
               'Valid 10-digit CUG required',
-              'Enter a 10-digit CUG number (e.g. 9454403303).'
+              'Enter a valid 10-digit CUG number (e.g. 9454403303).'
             );
             setIsSaving(false);
             return;
           }
-          resolvedCugNumber = cugDigits;
-          resolvedAuthEmail = `${cugDigits}@cug.ayodhyapolice.in`;
+          resolvedCugNumber = cleanCug;
+          resolvedAuthEmail = `${cleanCug}@cug.ayodhyapolice.in`;
         } else if (loginIdType === 'PNO') {
           const pnoSlug = (rawLoginId || normalizedPno || '')
             .toLowerCase()

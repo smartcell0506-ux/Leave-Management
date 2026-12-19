@@ -252,6 +252,38 @@ export function normalizeIndianPhone10(raw?: string | null): string | null {
   return null;
 }
 
+/**
+ * Checks whether an IST return timestamp (`YYYY-MM-DDTHH:mm`) is past the
+ * 12:00 PM return deadline and formats the delay label for GD audit remarks.
+ */
+export function evaluateReturnLateness(
+  app: { end_date: string; return_deadline_at: string | null } | null,
+  returnTimeLocal: string
+): { isLate: boolean; lateLabel: string } {
+  if (!app || !returnTimeLocal || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(returnTimeLocal)) {
+    return { isLate: false, lateLabel: '' };
+  }
+  const deadlineIso =
+    app.return_deadline_at || `${addDaysToYmd(app.end_date, 1)}T12:00:00+05:30`;
+  const selectedMs = new Date(`${returnTimeLocal}:00+05:30`).getTime();
+  const deadlineMs = new Date(deadlineIso).getTime();
+
+  if (!Number.isNaN(selectedMs) && !Number.isNaN(deadlineMs) && selectedMs > deadlineMs) {
+    const totalMinutes = Math.max(1, Math.floor((selectedMs - deadlineMs) / 60000));
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    const duration =
+      hours > 0 && minutes > 0
+        ? `${hours}h ${minutes}m`
+        : hours > 0
+          ? `${hours} hours`
+          : `${minutes} minutes`;
+    return { isLate: true, lateLabel: `Late by ${duration}` };
+  }
+
+  return { isLate: false, lateLabel: '' };
+}
+
 export function buildWhatsAppPassShareUrl(params: {
   mobile?: string | null;
   applicantName: string;

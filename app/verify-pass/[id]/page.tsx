@@ -111,13 +111,13 @@ export default async function VerifyPassPage({
       <main className="mx-auto w-full max-w-xl space-y-5">
         {/* Top Portal Identity */}
         <div className="flex items-center justify-center gap-3 text-center">
-          <EmblemPlaceholder size="md" label="Ayodhya Police Emblem" />
+          <EmblemPlaceholder size="md" label="Smart Police — Ayodhya Police Emblem" />
           <div className="text-left">
             <p className="text-base font-bold text-[#0F2744]">
-              Ayodhya Police — Leave Verification
+              Smart Police — Leave Verification
             </p>
             <p className="text-xs text-slate-500">
-              Official Digital Pass Authenticity Check
+              Ayodhya Police · Official Digital Pass Check (अवकाश सत्यापन)
             </p>
           </div>
         </div>
@@ -260,7 +260,7 @@ export default async function VerifyPassPage({
 
       <footer className="mx-auto mt-8 w-full max-w-xl text-center">
         <p className="text-xs text-slate-500">
-          © Ayodhya Police | Design &amp; Developed by Smart Cell Ayodhya
+          © Smart Police · Ayodhya Police | Design &amp; Developed by Smart Cell Ayodhya
         </p>
       </footer>
     </div>

@@ -190,9 +190,9 @@ export function PwaInstallPrompt() {
   }
 
   return (
-    <div className="no-print fixed right-3 bottom-20 left-3 z-40 sm:top-20 sm:right-5 sm:bottom-auto sm:left-auto sm:w-[370px]">
+    <div className="no-print fixed top-16 right-3 left-3 z-40 sm:top-20 sm:right-5 sm:left-auto sm:w-[370px]">
       {showIosTip ? (
-        <div className="flex items-start gap-3 rounded-2xl border border-sky-200 bg-white p-3.5 shadow-xl ring-1 ring-slate-900/5">
+        <div className="sp-toast-in flex items-start gap-3 rounded-2xl border border-sky-200 bg-white p-3.5 shadow-xl ring-1 ring-slate-900/5">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
             <Share className="h-5 w-5" />
           </div>
@@ -218,12 +218,12 @@ export function PwaInstallPrompt() {
           </button>
         </div>
       ) : (
-        <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl ring-1 ring-slate-900/5">
+        <div className="sp-toast-in flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl ring-1 ring-slate-900/5">
           <div className="flex items-start gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-amber-500/35 bg-white p-0.5 shadow-2xs">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-amber-500/35 bg-white p-1 shadow-2xs">
               <Image
-                src="/ayodhya-police-logo.png"
-                alt="Ayodhya Police"
+                src="/icon-512.png"
+                alt="Smart Police"
                 width={44}
                 height={44}
                 unoptimized
@@ -233,8 +233,8 @@ export function PwaInstallPrompt() {
             <div className="min-w-0 flex-1">
               <p className="text-sm font-bold text-slate-900">
                 {language === 'hi'
-                  ? 'Ayodhya Police App इंस्टॉल करें'
-                  : 'Install Ayodhya Police App'}
+                  ? 'Smart Police App इंस्टॉल करें'
+                  : 'Install Smart Police App'}
               </p>
               <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
                 {deferredPrompt

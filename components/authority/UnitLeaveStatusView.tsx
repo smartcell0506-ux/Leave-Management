@@ -17,6 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { triggerBackgroundLeaveMaintenance } from '@/lib/supabase/background-sync';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
@@ -166,12 +167,6 @@ async function fetchUnitLeaveStatusData(
       logsByApp: {},
     };
   }
-
-  // Ensure overstay & midnight expiry sync completes before loading unit decisions
-  await Promise.all([
-    supabase.rpc('flag_overstay_leaves'),
-    supabase.rpc('expire_unactioned_leaves'),
-  ]);
 
   async function fetchAllApplications(): Promise<LeaveApplication[]> {
     const cutoffYmd = addDaysToYmd(getTodayIstYmd(), -180);
@@ -348,6 +343,7 @@ export function UnitLeaveStatusView({
   );
   const [logsByApp, setLogsByApp] = useState<Record<string, ApprovalLog[]>>({});
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -372,12 +368,15 @@ export function UnitLeaveStatusView({
   }, [language]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') setNowMs(Date.now());
+    }, 60_000);
     return () => window.clearInterval(timer);
   }, []);
 
   const reloadStatus = useCallback(async () => {
     if (!profileId) return;
+    setLoadError(null);
     const res = await fetchUnitLeaveStatusData(profileId, profileSeatId);
     setSeat(res.seat);
     setMappedUnits(res.mappedUnits);
@@ -400,9 +399,16 @@ export function UnitLeaveStatusView({
         language === 'hi' ? 'स्थिति रिफ्रेश हो गई' : 'Unit status refreshed'
       );
     } catch (err) {
+      const msg = err instanceof Error ? err.message : undefined;
+      setLoadError(
+        msg ??
+          (language === 'hi'
+            ? 'इकाई अवकाश स्थिति लोड नहीं हो सकी'
+            : 'Unable to load unit leave status')
+      );
       toast.error(
         language === 'hi' ? 'रिफ्रेश असफल रहा' : 'Refresh failed',
-        err instanceof Error ? err.message : undefined
+        msg
       );
     } finally {
       setIsRefreshing(false);
@@ -416,6 +422,7 @@ export function UnitLeaveStatusView({
     fetchUnitLeaveStatusData(profileId, profileSeatId)
       .then((res) => {
         if (cancelled) return;
+        setLoadError(null);
         setSeat(res.seat);
         setMappedUnits(res.mappedUnits);
         setApplications(res.applications);
@@ -426,14 +433,28 @@ export function UnitLeaveStatusView({
         setRoutingByUnit(res.routingByUnit);
         setLogsByApp(res.logsByApp);
         setNowMs(Date.now());
+        triggerBackgroundLeaveMaintenance({
+          expire: true,
+          overstay: true,
+          onChanged: () => {
+            if (!cancelled) void reloadStatus().catch(() => {});
+          },
+        });
       })
       .catch((err) => {
         if (!cancelled) {
+          const msg = err instanceof Error ? err.message : undefined;
+          setLoadError(
+            msg ??
+              (languageRef.current === 'hi'
+                ? 'इकाई अवकाश स्थिति लोड नहीं हो सकी'
+                : 'Unable to load unit leave status')
+          );
           toast.error(
             languageRef.current === 'hi'
               ? 'इकाई अवकाश स्थिति लोड करने में त्रुटि'
               : 'Failed to load unit leave status',
-            err instanceof Error ? err.message : undefined
+            msg
           );
         }
       })
@@ -444,7 +465,7 @@ export function UnitLeaveStatusView({
     return () => {
       cancelled = true;
     };
-  }, [profileId, profileSeatId, toast]);
+  }, [profileId, profileSeatId, reloadStatus, toast]);
 
   const counts = useMemo(() => {
     const unitScoped =
@@ -799,6 +820,25 @@ export function UnitLeaveStatusView({
       {/* Table or Calendar */}
       {isLoading ? (
         <TableSkeleton rows={6} columns={7} />
+      ) : loadError && !seat ? (
+        <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center">
+          <ShieldAlert className="mx-auto h-8 w-8 text-rose-600" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'इकाई अवकाश स्थिति लोड नहीं हो सकी'
+              : 'Could Not Load Unit Leave Status'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => void handleRefreshStatus()}
+            disabled={isRefreshing}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}</span>
+          </button>
+        </div>
       ) : !seat ? (
         <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
           <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
@@ -1198,6 +1238,7 @@ export function UnitLeaveStatusView({
               {detailApp.attachment_path && (
                 <div className="pt-1">
                   <AttachmentViewButton
+                    leaveId={detailApp.id}
                     attachmentPath={detailApp.attachment_path}
                     attachmentName={detailApp.attachment_name}
                     compact

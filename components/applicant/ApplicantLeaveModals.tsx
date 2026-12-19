@@ -116,7 +116,7 @@ export function ApplicantLeaveModals({
       {/* Track / Details Slide-Over Drawer */}
       {trackingApp && (
         <div
-          className="fixed inset-0 z-[80] flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
+          className="sp-modal-backdrop fixed inset-0 z-[80] flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
           role="dialog"
           aria-modal="true"
           aria-label={
@@ -127,7 +127,7 @@ export function ApplicantLeaveModals({
           onClick={onCloseTracking}
         >
           <div
-            className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl"
+            className="sp-drawer-right flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Drawer Header */}

@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { triggerBackgroundLeaveMaintenance } from '@/lib/supabase/background-sync';
 import { compressImageForUpload } from '@/lib/image-compression';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
@@ -103,11 +104,7 @@ async function fetchApplicantFormContext(
 }> {
   const supabase = createClient();
 
-  try {
-    await supabase.rpc('expire_unactioned_leaves');
-  } catch {
-    // Non-fatal
-  }
+  triggerBackgroundLeaveMaintenance({ expire: true });
 
   const rulesPromise = rankId
     ? supabase
@@ -149,18 +146,29 @@ async function fetchApplicantFormContext(
     .order('started_at', { ascending: false })
     .limit(1);
 
-  const [rulesRes, appsRes, ytdRes, blackoutRes, activeDepRes] = await Promise.all([
-    rulesPromise,
-    appsPromise,
-    ytdAppsPromise,
-    blackoutPromise,
-    activeDepPromise,
-  ]);
+  const unitRoutingPromise = unitId
+    ? supabase
+        .from('routing_matrix')
+        .select('*')
+        .eq('unit_id', unitId)
+        .maybeSingle()
+    : Promise.resolve({ data: null, error: null });
+
+  const [rulesRes, appsRes, ytdRes, blackoutRes, activeDepRes, unitRoutingRes] =
+    await Promise.all([
+      rulesPromise,
+      appsPromise,
+      ytdAppsPromise,
+      blackoutPromise,
+      activeDepPromise,
+      unitRoutingPromise,
+    ]);
 
   if (rulesRes.error) throw rulesRes.error;
   if (appsRes.error) throw appsRes.error;
   if (ytdRes.error) throw ytdRes.error;
   if (blackoutRes.error) throw blackoutRes.error;
+  if (unitRoutingRes.error) throw unitRoutingRes.error;
 
   let routingOverride: RoutingOverrideInfo = null;
   const activeDep = ((activeDepRes.data ?? []) as Array<{
@@ -209,13 +217,14 @@ async function fetchApplicantFormContext(
   }
 
   const effectiveRoutingUnitId = routingOverride?.unitId ?? unitId;
-  const routingRes = effectiveRoutingUnitId
-    ? await supabase
-        .from('routing_matrix')
-        .select('*')
-        .eq('unit_id', effectiveRoutingUnitId)
-        .maybeSingle()
-    : { data: null, error: null };
+  const routingRes =
+    routingOverride?.unitId && routingOverride.unitId !== unitId
+      ? await supabase
+          .from('routing_matrix')
+          .select('*')
+          .eq('unit_id', routingOverride.unitId)
+          .maybeSingle()
+      : unitRoutingRes;
 
   if (routingRes.error) throw routingRes.error;
 
@@ -472,36 +481,39 @@ export function ApplyLeaveForm({
     let cancelled = false;
     const supabase = createClient();
 
-    supabase
-      .rpc('get_unit_leave_overlap_summary', {
-        p_unit_id: profile.unit_id,
-        p_start_date: startDate,
-        p_end_date: endDate,
-      })
-      .then(
-        ({ data, error }) => {
-          if (cancelled) return;
-          if (error || !data) {
-            setUnitOverlap(null);
-            return;
+    const timer = window.setTimeout(() => {
+      supabase
+        .rpc('get_unit_leave_overlap_summary', {
+          p_unit_id: profile.unit_id,
+          p_start_date: startDate,
+          p_end_date: endDate,
+        })
+        .then(
+          ({ data, error }) => {
+            if (cancelled) return;
+            if (error || !data) {
+              setUnitOverlap(null);
+              return;
+            }
+            const row = Array.isArray(data) ? data[0] : data;
+            if (row) {
+              setUnitOverlap({
+                total_unit_staff: Number(row.total_unit_staff ?? 0),
+                overlapping_on_leave: Number(row.overlapping_on_leave ?? 0),
+              });
+            } else {
+              setUnitOverlap(null);
+            }
+          },
+          () => {
+            if (!cancelled) setUnitOverlap(null);
           }
-          const row = Array.isArray(data) ? data[0] : data;
-          if (row) {
-            setUnitOverlap({
-              total_unit_staff: Number(row.total_unit_staff ?? 0),
-              overlapping_on_leave: Number(row.overlapping_on_leave ?? 0),
-            });
-          } else {
-            setUnitOverlap(null);
-          }
-        },
-        () => {
-          if (!cancelled) setUnitOverlap(null);
-        }
-      );
+        );
+    }, 350);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [profile?.unit_id, startDate, endDate]);
 
@@ -591,7 +603,9 @@ export function ApplyLeaveForm({
         : 'Number of days must be at least 1.';
     }
     if (selectedLeaveType === 'CL' && appliedDays > 14) {
-      return 'CL cannot exceed 14 days per application / आकस्मिक अवकाश 14 दिन से अधिक नहीं हो सकता';
+      return language === 'hi'
+        ? 'एक आवेदन में आकस्मिक अवकाश (CL) 14 दिन से अधिक नहीं हो सकता।'
+        : 'Casual Leave (CL) cannot exceed 14 days per application.';
     }
     if (activeRule && appliedDays > activeRule.max_days_per_application) {
       return language === 'hi'
@@ -1322,7 +1336,7 @@ export function ApplyLeaveForm({
                 <div className="mt-3.5 grid gap-3 sm:grid-cols-3">
                   <div className="rounded-xl border border-slate-200 bg-white p-3.5">
                     <p className="text-[11px] font-semibold text-slate-500">
-                      रवानगी पात्रता (Departure Eligible)
+                      {language === 'hi' ? 'रवानगी पात्रता' : 'Departure Eligible'}
                     </p>
                     <p className="mt-1 text-sm font-semibold text-emerald-700">
                       {departureSchedule?.isImmediateClamped
@@ -1337,7 +1351,7 @@ export function ApplyLeaveForm({
 
                   <div className="rounded-xl border border-slate-200 bg-white p-3.5">
                     <p className="text-[11px] font-semibold text-slate-500">
-                      अवकाश अवधि (Leave Period)
+                      {language === 'hi' ? 'अवकाश अवधि' : 'Leave Period'}
                     </p>
                     <p className="mt-1 text-sm font-semibold text-slate-900">
                       {formatShortDate(startDate, language)} –{' '}
@@ -1348,7 +1362,7 @@ export function ApplyLeaveForm({
 
                   <div className="rounded-xl border border-slate-200 bg-white p-3.5">
                     <p className="text-[11px] font-semibold text-slate-500">
-                      आमद की अंतिम समय-सीमा (Return Deadline)
+                      {language === 'hi' ? 'आमद की अंतिम समय-सीमा' : 'Return Deadline'}
                     </p>
                     <p className="mt-1 text-sm font-semibold text-amber-700">
                       {language === 'hi'
@@ -1444,7 +1458,11 @@ export function ApplyLeaveForm({
                   value={contactMobile}
                   onChange={(e) => setContactMobile(e.target.value)}
                   disabled={isSubmitting}
-                  placeholder="10-digit mobile number"
+                  placeholder={
+                    language === 'hi'
+                      ? '10 अंकों का मोबाइल नंबर'
+                      : '10-digit mobile number'
+                  }
                   className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:outline-none focus:ring-2 focus:ring-[#0F2744]/15"
                 />
               </div>
@@ -1524,19 +1542,30 @@ export function ApplyLeaveForm({
                       updateAttachmentSelection(null);
                       return;
                     }
-                    const prepared = await compressImageForUpload(rawFile);
-                    if (prepared.size > 3 * 1024 * 1024) {
+                    try {
+                      const prepared = await compressImageForUpload(rawFile);
+                      if (prepared.size > 3 * 1024 * 1024) {
+                        toast.error(
+                          language === 'hi' ? 'फ़ाइल बहुत बड़ी है' : 'File too large',
+                          language === 'hi'
+                            ? 'संपीड़न के बाद भी फ़ाइल 3 MB से बड़ी है। कृपया छोटी फोटो चुनें।'
+                            : 'Image exceeds 3 MB even after compression. Please select a smaller image.'
+                        );
+                        e.target.value = '';
+                        updateAttachmentSelection(null);
+                        return;
+                      }
+                      updateAttachmentSelection(prepared);
+                    } catch {
                       toast.error(
-                        language === 'hi' ? 'फ़ाइल बहुत बड़ी है' : 'File too large',
+                        language === 'hi' ? 'फ़ाइल पढ़ने में त्रुटि' : 'Could not process image',
                         language === 'hi'
-                          ? 'संपीड़न के बाद भी फ़ाइल 3 MB से बड़ी है। कृपया छोटी फोटो चुनें।'
-                          : 'Image exceeds 3 MB even after compression. Please select a smaller image.'
+                          ? 'कृपया दूसरी वैध फोटो या PDF चुनें।'
+                          : 'Please select a valid image or PDF file.'
                       );
                       e.target.value = '';
                       updateAttachmentSelection(null);
-                      return;
                     }
-                    updateAttachmentSelection(prepared);
                   }}
                   className="block w-full max-w-md cursor-pointer rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-[#0F2744] file:px-3 file:py-1 file:text-xs file:font-semibold file:text-white hover:file:bg-[#16365C]"
                 />

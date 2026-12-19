@@ -182,10 +182,13 @@ export function LeaveHistoryView({
     const total = applications.length;
     const pending = applications.filter((a) => a.status === 'PENDING').length;
     const rejected = applications.filter((a) => a.status === 'REJECTED').length;
+    const closed = applications.filter((a) =>
+      ['EXPIRED', 'CANCELLED'].includes(a.status)
+    ).length;
     const approved = applications.filter((a) =>
       ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(a.status)
     ).length;
-    return { total, approved, pending, rejected };
+    return { total, approved, pending, rejected, closed };
   }, [applications]);
 
   async function handleConfirmWithdraw() {
@@ -294,11 +297,11 @@ export function LeaveHistoryView({
       </div>
 
       {/* Summary Cards (Click to Filter) */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 sm:gap-4">
         <button
           type="button"
           onClick={() => setStatusFilter('ALL')}
-          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-colors ${
             statusFilter === 'ALL'
               ? 'border-[#0F2744] bg-[#0F2744]/5 ring-2 ring-[#0F2744]/15'
               : 'border-slate-200 bg-white hover:border-slate-300'
@@ -317,7 +320,7 @@ export function LeaveHistoryView({
               prev === 'APPROVED_FAMILY' ? 'ALL' : 'APPROVED_FAMILY'
             )
           }
-          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-colors ${
             statusFilter === 'APPROVED_FAMILY'
               ? 'border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-500/20'
               : 'border-emerald-200/80 bg-white hover:border-emerald-300'
@@ -336,7 +339,7 @@ export function LeaveHistoryView({
           onClick={() =>
             setStatusFilter((prev) => (prev === 'PENDING' ? 'ALL' : 'PENDING'))
           }
-          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-colors ${
             statusFilter === 'PENDING'
               ? 'border-amber-500 bg-amber-50/70 ring-2 ring-amber-500/20'
               : 'border-amber-200/80 bg-white hover:border-amber-300'
@@ -355,7 +358,7 @@ export function LeaveHistoryView({
           onClick={() =>
             setStatusFilter((prev) => (prev === 'REJECTED' ? 'ALL' : 'REJECTED'))
           }
-          className={`rounded-2xl border p-4 text-left shadow-2xs transition-all ${
+          className={`rounded-2xl border p-4 text-left shadow-2xs transition-colors ${
             statusFilter === 'REJECTED'
               ? 'border-red-500 bg-red-50/70 ring-2 ring-red-500/20'
               : 'border-red-200/80 bg-white hover:border-red-300'
@@ -366,6 +369,25 @@ export function LeaveHistoryView({
           </p>
           <p className="mt-1.5 text-2xl font-bold text-red-700">
             {summary.rejected}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            setStatusFilter((prev) => (prev === 'CLOSED' ? 'ALL' : 'CLOSED'))
+          }
+          className={`col-span-2 rounded-2xl border p-4 text-left shadow-2xs transition-colors sm:col-span-1 ${
+            statusFilter === 'CLOSED'
+              ? 'border-slate-500 bg-slate-100 ring-2 ring-slate-400/30'
+              : 'border-slate-200 bg-white hover:border-slate-300'
+          }`}
+        >
+          <p className="text-xs font-medium text-slate-600">
+            {language === 'hi' ? 'निरस्त / समाप्त' : 'Cancelled / Expired'}
+          </p>
+          <p className="mt-1.5 text-2xl font-bold text-slate-700">
+            {summary.closed}
           </p>
         </button>
       </div>
@@ -540,7 +562,11 @@ export function LeaveHistoryView({
                   <div
                     className={`mt-3 grid gap-2 border-t border-slate-100 pt-2.5 ${
                       ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(app.status) ||
-                      withdrawable
+                      withdrawable ||
+                      (!hasActiveLeave &&
+                        ['RETURNED', 'REJECTED', 'EXPIRED', 'CANCELLED'].includes(
+                          app.status
+                        ))
                         ? 'grid-cols-2'
                         : 'grid-cols-1'
                     }`}
@@ -608,7 +634,7 @@ export function LeaveHistoryView({
                       ) && (
                         <Link
                           href={`/applicant/apply?leaveType=${encodeURIComponent(app.leave_type)}&days=${app.applied_days}&reason=${encodeURIComponent(app.reason)}${app.leave_address ? `&address=${encodeURIComponent(app.leave_address)}` : ''}`}
-                          className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                          className={`${app.status === 'RETURNED' ? 'col-span-2 ' : ''}inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-800 hover:bg-indigo-100`}
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
                           <span>{language === 'hi' ? 'पुनः आवेदन' : 'Re-apply'}</span>

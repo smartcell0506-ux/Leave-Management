@@ -1,15 +1,21 @@
 import type { MetadataRoute } from 'next';
+import {
+  APP_BACKGROUND_COLOR,
+  APP_DESCRIPTION,
+  APP_FULL_TITLE,
+  APP_SHORT_NAME,
+  APP_THEME_COLOR,
+} from '@/lib/branding';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'Ayodhya Police — Leave Management Portal',
-    short_name: 'Ayodhya Leave',
-    description:
-      'Official Leave Management, GD Desk, and Force Tracking Portal for Ayodhya Police.',
+    name: APP_FULL_TITLE,
+    short_name: APP_SHORT_NAME,
+    description: APP_DESCRIPTION,
     start_url: '/',
     display: 'standalone',
-    background_color: '#F8FAFC',
-    theme_color: '#0F2744',
+    background_color: APP_BACKGROUND_COLOR,
+    theme_color: APP_THEME_COLOR,
     orientation: 'portrait-primary',
     icons: [
       {
@@ -20,6 +26,18 @@ export default function manifest(): MetadataRoute.Manifest {
       },
       {
         src: '/icon-512.png',
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: '/icon-maskable-192.png',
+        sizes: '192x192',
+        type: 'image/png',
+        purpose: 'maskable',
+      },
+      {
+        src: '/icon-maskable-512.png',
         sizes: '512x512',
         type: 'image/png',
         purpose: 'maskable',

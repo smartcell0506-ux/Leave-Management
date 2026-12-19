@@ -24,6 +24,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { triggerBackgroundLeaveMaintenance } from '@/lib/supabase/background-sync';
 import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
@@ -138,12 +139,6 @@ async function fetchMasterLeaveData(
   includeAllHistory: boolean = false
 ): Promise<MasterLeaveData> {
   const supabase = createClient();
-
-  // Ensure overstay & midnight expiry sync completes before loading master room
-  await Promise.allSettled([
-    supabase.rpc('flag_overstay_leaves'),
-    supabase.rpc('expire_unactioned_leaves'),
-  ]);
 
   const cutoffYmd = addDaysToYmd(getTodayIstYmd(), -180);
 
@@ -398,7 +393,9 @@ export function MasterLeaveTrackerView({
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setNowMs(Date.now());
+      if (document.visibilityState === 'visible') {
+        setNowMs(Date.now());
+      }
     }, 60000);
     return () => window.clearInterval(timer);
   }, []);
@@ -430,6 +427,13 @@ export function MasterLeaveTrackerView({
           setLoadError(null);
           setData(nextData);
           setNowMs(Date.now());
+          triggerBackgroundLeaveMaintenance({
+            expire: true,
+            overstay: true,
+            onChanged: () => {
+              if (!cancelled) void loadData();
+            },
+          });
         }
       })
       .catch((err) => {
@@ -450,7 +454,7 @@ export function MasterLeaveTrackerView({
     return () => {
       cancelled = true;
     };
-  }, [includeAllHistory, toast]);
+  }, [includeAllHistory, loadData, toast]);
 
   const journeyAppId = journeyApp?.id ?? null;
 

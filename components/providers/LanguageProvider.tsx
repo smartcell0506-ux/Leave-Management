@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useSyncExternalStore } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { translations, type Language, type Translations } from '@/lib/i18n/translations';
 
 interface LanguageContextValue {
@@ -58,15 +58,24 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     setLanguage(next);
   }, [setLanguage]);
 
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = language;
+    }
+  }, [language]);
+
+  const value = useMemo<LanguageContextValue>(
+    () => ({
+      language,
+      setLanguage,
+      toggleLanguage,
+      t: translations[language],
+    }),
+    [language, setLanguage, toggleLanguage]
+  );
+
   return (
-    <LanguageContext.Provider
-      value={{
-        language,
-        setLanguage,
-        toggleLanguage,
-        t: translations[language],
-      }}
-    >
+    <LanguageContext.Provider value={value}>
       {children}
     </LanguageContext.Provider>
   );

@@ -307,6 +307,7 @@ export function ActionHistoryView() {
   const [unitFilter, setUnitFilter] = useState<string>('ALL');
   const [rows, setRows] = useState<ActionHistoryRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [actionFilter, setActionFilter] = useState<ActionFilter>('ALL');
@@ -326,6 +327,7 @@ export function ActionHistoryView() {
   const handleRefresh = useCallback(async () => {
     if (!profileId) return;
     setIsRefreshing(true);
+    setLoadError(null);
     try {
       const res = await fetchActionHistory(profileId, profileSeatId, includeAllHistory);
       setSeat(res.seat);
@@ -333,9 +335,11 @@ export function ActionHistoryView() {
       setRows(res.rows);
       toast.success(language === 'hi' ? 'इतिहास अपडेट हुआ' : 'History refreshed');
     } catch (err) {
+      const msg = err instanceof Error ? err.message : undefined;
+      setLoadError(msg ?? (language === 'hi' ? 'डेटा लोड नहीं हो सका' : 'Unable to load action history'));
       toast.error(
         language === 'hi' ? 'रीफ़्रेश विफल' : 'Refresh failed',
-        err instanceof Error ? err.message : undefined
+        msg
       );
     } finally {
       setIsRefreshing(false);
@@ -349,17 +353,25 @@ export function ActionHistoryView() {
     fetchActionHistory(profileId, profileSeatId, includeAllHistory)
       .then((res) => {
         if (cancelled) return;
+        setLoadError(null);
         setSeat(res.seat);
         setHeldSeats(res.heldSeats);
         setRows(res.rows);
       })
       .catch((err) => {
         if (!cancelled) {
+          const msg = err instanceof Error ? err.message : undefined;
+          setLoadError(
+            msg ??
+              (languageRef.current === 'hi'
+                ? 'कार्यवाही इतिहास लोड नहीं हो सका'
+                : 'Unable to load action history')
+          );
           toast.error(
             languageRef.current === 'hi'
               ? 'कार्यवाही इतिहास लोड करने में त्रुटि'
               : 'Failed to load action history',
-            err instanceof Error ? err.message : undefined
+            msg
           );
         }
       })
@@ -657,6 +669,25 @@ export function ActionHistoryView() {
 
       {isLoading ? (
         <TableSkeleton rows={6} columns={6} />
+      ) : loadError && !seat ? (
+        <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center">
+          <ShieldAlert className="mx-auto h-8 w-8 text-rose-600" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'कार्यवाही इतिहास लोड नहीं हो सका'
+              : 'Could Not Load Action History'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => void handleRefresh()}
+            disabled={isRefreshing}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}</span>
+          </button>
+        </div>
       ) : !seat ? (
         <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
           <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
@@ -1061,6 +1092,7 @@ export function ActionHistoryView() {
               {detailRow.application.attachment_path && (
                 <div className="pt-1">
                   <AttachmentViewButton
+                    leaveId={detailRow.application.id}
                     attachmentPath={detailRow.application.attachment_path}
                     attachmentName={detailRow.application.attachment_name}
                     compact

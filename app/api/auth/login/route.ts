@@ -24,7 +24,11 @@ function last10Digits(raw?: string | null): string | null {
   return digits.length >= 10 ? digits.slice(-10) : null;
 }
 
-async function resolveActiveUserCredentials(
+function escapeIlikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
+async function resolveUserCredentials(
   adminClient: ReturnType<typeof makeAdminClient>,
   userId: string
 ): Promise<{
@@ -43,7 +47,7 @@ async function resolveActiveUserCredentials(
     role: UserRole;
     is_active: boolean;
   } | null;
-  if (!profile || !profile.is_active) {
+  if (!profile) {
     return null;
   }
 
@@ -157,35 +161,38 @@ export async function POST(request: Request) {
       if (mobile10) {
         const { data: seatRows } = await adminClient
           .from('seats')
-          .select('id, user_id, current_officer_mobile, cug_number')
-          .not('user_id', 'is', null);
+          .select('id, user_id, acting_user_id, current_officer_mobile, cug_number')
+          .or('user_id.not.is.null,acting_user_id.not.is.null');
 
         const activeLinkedSeats = (seatRows ?? []) as Array<{
           id: string;
           user_id: string | null;
+          acting_user_id: string | null;
           current_officer_mobile: string | null;
           cug_number: string | null;
         }>;
 
         const seatByOfficerMobile = activeLinkedSeats.find(
-          (s) => s.user_id && last10Digits(s.current_officer_mobile) === mobile10
+          (s) =>
+            (s.user_id || s.acting_user_id) &&
+            last10Digits(s.current_officer_mobile) === mobile10
         );
-        if (seatByOfficerMobile?.user_id) {
-          resolved = await resolveActiveUserCredentials(
-            adminClient,
-            seatByOfficerMobile.user_id
-          );
+        const officerHolderId =
+          seatByOfficerMobile?.user_id || seatByOfficerMobile?.acting_user_id || null;
+        if (officerHolderId) {
+          resolved = await resolveUserCredentials(adminClient, officerHolderId);
         }
 
         if (!resolved) {
           const seatByCug = activeLinkedSeats.find(
-            (s) => s.user_id && last10Digits(s.cug_number) === mobile10
+            (s) =>
+              (s.user_id || s.acting_user_id) &&
+              last10Digits(s.cug_number) === mobile10
           );
-          if (seatByCug?.user_id) {
-            resolved = await resolveActiveUserCredentials(
-              adminClient,
-              seatByCug.user_id
-            );
+          const cugHolderId =
+            seatByCug?.user_id || seatByCug?.acting_user_id || null;
+          if (cugHolderId) {
+            resolved = await resolveUserCredentials(adminClient, cugHolderId);
           }
         }
 
@@ -193,7 +200,6 @@ export async function POST(request: Request) {
           const { data: profileMatches } = await adminClient
             .from('profiles')
             .select('id, mobile, cug_number, is_active')
-            .eq('is_active', true)
             .or(`mobile.ilike.%${mobile10}%,cug_number.ilike.%${mobile10}%`)
             .limit(10);
 
@@ -203,34 +209,44 @@ export async function POST(request: Request) {
             cug_number: string | null;
             is_active: boolean;
           }>;
+          const orderedCandidates = [
+            ...candidates.filter((p) => p.is_active),
+            ...candidates.filter((p) => !p.is_active),
+          ];
 
           const exactMatch =
-            candidates.find((p) => last10Digits(p.cug_number) === mobile10) ??
-            candidates.find((p) => last10Digits(p.mobile) === mobile10);
+            orderedCandidates.find((p) => last10Digits(p.cug_number) === mobile10) ??
+            orderedCandidates.find((p) => last10Digits(p.mobile) === mobile10);
 
           if (exactMatch) {
-            resolved = await resolveActiveUserCredentials(
-              adminClient,
-              exactMatch.id
-            );
+            resolved = await resolveUserCredentials(adminClient, exactMatch.id);
           }
         }
       } else {
         const upperClean = clean.toUpperCase();
+        const escapedClean = escapeIlikePattern(clean);
         const { data: pnoMatches } = await adminClient
           .from('profiles')
           .select('id, pno_number, is_active')
-          .eq('is_active', true)
-          .ilike('pno_number', clean)
+          .ilike('pno_number', escapedClean)
           .limit(5);
 
-        const exactPno = ((pnoMatches ?? []) as Array<{
+        const pnoCandidates = (pnoMatches ?? []) as Array<{
           id: string;
           pno_number: string | null;
-        }>).find((p) => (p.pno_number ?? '').trim().toUpperCase() === upperClean);
+          is_active: boolean;
+        }>;
+        const orderedPnoCandidates = [
+          ...pnoCandidates.filter((p) => p.is_active),
+          ...pnoCandidates.filter((p) => !p.is_active),
+        ];
+
+        const exactPno = orderedPnoCandidates.find(
+          (p) => (p.pno_number ?? '').trim().toUpperCase() === upperClean
+        );
 
         if (exactPno) {
-          resolved = await resolveActiveUserCredentials(adminClient, exactPno.id);
+          resolved = await resolveUserCredentials(adminClient, exactPno.id);
         }
 
         if (!resolved) {
@@ -238,8 +254,8 @@ export async function POST(request: Request) {
             upperClean === 'SSP' ? ['SSP', 'SSP_AYODHYA'] : [upperClean];
           const { data: seatMatches } = await adminClient
             .from('seats')
-            .select('id, seat_code, user_id')
-            .not('user_id', 'is', null)
+            .select('id, seat_code, user_id, acting_user_id')
+            .or('user_id.not.is.null,acting_user_id.not.is.null')
             .in('seat_code', seatCodesToCheck)
             .limit(2);
 
@@ -247,13 +263,13 @@ export async function POST(request: Request) {
             id: string;
             seat_code: string;
             user_id: string | null;
-          }>).find((s) => Boolean(s.user_id));
+            acting_user_id: string | null;
+          }>).find((s) => Boolean(s.user_id || s.acting_user_id));
 
-          if (matchedSeat?.user_id) {
-            resolved = await resolveActiveUserCredentials(
-              adminClient,
-              matchedSeat.user_id
-            );
+          const seatHolderId =
+            matchedSeat?.user_id || matchedSeat?.acting_user_id || null;
+          if (seatHolderId) {
+            resolved = await resolveUserCredentials(adminClient, seatHolderId);
           }
         }
       }

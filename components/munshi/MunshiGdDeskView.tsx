@@ -22,6 +22,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { triggerBackgroundLeaveMaintenance } from '@/lib/supabase/background-sync';
 import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
@@ -101,7 +102,7 @@ type ApplicantSnippet = Pick<
 >;
 type UnitStaffSnippet = Pick<
   Profile,
-  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'role' | 'unit_id'
+  'id' | 'pno_number' | 'full_name' | 'rank_id' | 'role' | 'unit_id' | 'mobile'
 >;
 type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
 type UnitSnippet = CoveredUnitSnippet;
@@ -151,14 +152,6 @@ async function fetchMunshiDeskData(
   activeOutDutyCount: number;
 }> {
   const supabase = createClient();
-
-  // Ensure overstay & midnight expiry sync completes before loading GD desk records
-  const [overstayRes, expireRes] = await Promise.all([
-    supabase.rpc('flag_overstay_leaves'),
-    supabase.rpc('expire_unactioned_leaves'),
-  ]);
-  if (overstayRes.error) throw overstayRes.error;
-  if (expireRes.error) throw expireRes.error;
 
   const { allUnits, gdUnits, coveredUnits, coveredUnitIds } =
     await resolveMunshiCoveredUnits(userId, profileUnitId);
@@ -211,7 +204,7 @@ async function fetchMunshiDeskData(
       fetchAllRange<UnitStaffSnippet>((from, to) =>
         supabase
           .from('profiles')
-          .select('id, pno_number, full_name, rank_id, role, unit_id')
+          .select('id, pno_number, full_name, rank_id, role, unit_id, mobile')
           .in('unit_id', coveredUnitIds)
           .eq('is_active', true)
           .neq('role', 'SUPER_ADMIN')
@@ -247,21 +240,36 @@ async function fetchMunshiDeskData(
   });
 
   const applicantsById: Record<string, ApplicantSnippet> = {};
-  const neededProfileIds = Array.from(
+  for (const s of unitStaff) {
+    applicantsById[s.id] = {
+      id: s.id,
+      pno_number: s.pno_number,
+      full_name: s.full_name,
+      rank_id: s.rank_id,
+      mobile: s.mobile,
+    };
+  }
+  const missingProfileIds = Array.from(
     new Set([
       ...applications.map((a) => a.applicant_id),
       ...transferRequests.flatMap((t) => [t.personnel_id, t.requested_by]),
     ])
-  );
+  ).filter((id) => Boolean(id) && !applicantsById[id]);
 
-  if (neededProfileIds.length > 0) {
-    for (let i = 0; i < neededProfileIds.length; i += 250) {
-      const batchIds = neededProfileIds.slice(i, i + 250);
-      const { data: profilesData, error: profilesError } = await supabase
-        .from('profiles')
-        .select('id, pno_number, full_name, rank_id, mobile')
-        .in('id', batchIds);
-
+  if (missingProfileIds.length > 0) {
+    const batches: string[][] = [];
+    for (let i = 0; i < missingProfileIds.length; i += 250) {
+      batches.push(missingProfileIds.slice(i, i + 250));
+    }
+    const batchResults = await Promise.all(
+      batches.map((batchIds) =>
+        supabase
+          .from('profiles')
+          .select('id, pno_number, full_name, rank_id, mobile')
+          .in('id', batchIds)
+      )
+    );
+    for (const { data: profilesData, error: profilesError } of batchResults) {
       if (profilesError) throw profilesError;
       ((profilesData ?? []) as ApplicantSnippet[]).forEach((p) => {
         applicantsById[p.id] = p;
@@ -300,6 +308,7 @@ export function MunshiGdDeskView() {
   const [transferRequests, setTransferRequests] = useState<UnitTransferRequest[]>([]);
   const [activeOutDutyCount, setActiveOutDutyCount] = useState<number>(0);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [returnedVisibleLimit, setReturnedVisibleLimit] = useState(30);
   const [activeTab, setActiveTab] = useState<DeskTab>('APPROVED');
@@ -366,6 +375,7 @@ export function MunshiGdDeskView() {
     if (!profileId) return;
     if (manual) setIsRefreshing(true);
     try {
+      setLoadError(null);
       const res = await fetchMunshiDeskData(profileId, profileUnitId);
       setApplications(res.applications);
       setApplicantsById(res.applicantsById);
@@ -377,11 +387,18 @@ export function MunshiGdDeskView() {
       setTransferRequests(res.transferRequests);
       setActiveOutDutyCount(res.activeOutDutyCount ?? 0);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : undefined;
+      setLoadError(
+        msg ??
+          (languageRef.current === 'hi'
+            ? 'जीडी डेस्क लोड नहीं हो सका'
+            : 'Unable to load GD desk')
+      );
       toast.error(
         languageRef.current === 'hi'
           ? 'जीडी डेस्क लोड करने में त्रुटि'
           : 'Failed to load GD desk',
-        err instanceof Error ? err.message : undefined
+        msg
       );
     } finally {
       setIsLoading(false);
@@ -396,6 +413,7 @@ export function MunshiGdDeskView() {
     fetchMunshiDeskData(profileId, profileUnitId)
       .then((res) => {
         if (cancelled) return;
+        setLoadError(null);
         setApplications(res.applications);
         setApplicantsById(res.applicantsById);
         setRanksById(res.ranksById);
@@ -405,14 +423,28 @@ export function MunshiGdDeskView() {
         setCoveredUnits(res.coveredUnits);
         setTransferRequests(res.transferRequests);
         setActiveOutDutyCount(res.activeOutDutyCount ?? 0);
+        triggerBackgroundLeaveMaintenance({
+          expire: true,
+          overstay: true,
+          onChanged: () => {
+            if (!cancelled) void reloadDesk(false);
+          },
+        });
       })
       .catch((err) => {
         if (!cancelled) {
+          const msg = err instanceof Error ? err.message : undefined;
+          setLoadError(
+            msg ??
+              (languageRef.current === 'hi'
+                ? 'जीडी डेस्क लोड नहीं हो सका'
+                : 'Unable to load GD desk')
+          );
           toast.error(
             languageRef.current === 'hi'
               ? 'जीडी डेस्क लोड करने में त्रुटि'
               : 'Failed to load GD desk',
-            err instanceof Error ? err.message : undefined
+            msg
           );
         }
       })
@@ -423,12 +455,19 @@ export function MunshiGdDeskView() {
     return () => {
       cancelled = true;
     };
-  }, [profileId, profileUnitId, toast]);
+  }, [profileId, profileUnitId, reloadDesk, toast]);
 
   useEffect(() => {
     if (!profileId || coveredUnits.length === 0) return;
     const supabase = createClient();
-    const triggerRefresh = () => void reloadDesk(false);
+    let debounceTimer: number | null = null;
+    const triggerRefresh = () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        void reloadDesk(false);
+      }, 800);
+    };
 
     const channel = supabase
       .channel(`munshi-gd-desk-live-${profileId}`)
@@ -450,6 +489,7 @@ export function MunshiGdDeskView() {
       .subscribe();
 
     return () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
       void supabase.removeChannel(channel);
     };
   }, [profileId, coveredUnits.length, reloadDesk]);
@@ -1161,7 +1201,26 @@ export function MunshiGdDeskView() {
         )}
       </div>
 
-      {!isLoading && coveredUnitIdSet.size === 0 ? (
+      {!isLoading && loadError && coveredUnitIdSet.size === 0 ? (
+        <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center">
+          <ShieldAlert className="mx-auto h-8 w-8 text-rose-600" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'जीडी डेस्क लोड नहीं हो सका'
+              : 'Could Not Load GD Desk'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => void reloadDesk(true)}
+            disabled={isRefreshing}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}</span>
+          </button>
+        </div>
+      ) : !isLoading && coveredUnitIdSet.size === 0 ? (
         <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
           <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
           <p className="mt-3 text-sm font-semibold text-slate-900">

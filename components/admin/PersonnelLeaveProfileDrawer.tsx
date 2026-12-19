@@ -211,14 +211,14 @@ export function PersonnelLeaveProfileDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex justify-end bg-slate-900/45 backdrop-blur-[1px]"
+      className="sp-modal-backdrop fixed inset-0 z-[80] flex justify-end bg-slate-900/45 backdrop-blur-[1px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="leave-profile-drawer-title"
       onClick={onClose}
     >
       <div
-        className="flex h-full w-full max-w-3xl flex-col bg-white shadow-2xl"
+        className="sp-drawer-right flex h-full w-full max-w-3xl flex-col bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drawer Header */}

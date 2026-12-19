@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { triggerBackgroundLeaveMaintenance } from '@/lib/supabase/background-sync';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
@@ -48,8 +49,6 @@ async function fetchActiveLeavesForUnit(
   ranksById: Record<string, RankSnippet>;
 }> {
   const supabase = createClient();
-  const { error: overstayErr } = await supabase.rpc('flag_overstay_leaves');
-  if (overstayErr) throw overstayErr;
 
   const { coveredUnits, coveredUnitIds } = await resolveMunshiCoveredUnits(
     userId,
@@ -172,6 +171,7 @@ export function MunshiActiveLeavesView() {
   >({});
   const [ranksById, setRanksById] = useState<Record<string, RankSnippet>>({});
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [viewMode, setViewMode] = useState<'LIST' | 'CALENDAR'>('LIST');
   const [passAppId, setPassAppId] = useState<string | null>(null);
@@ -235,16 +235,16 @@ export function MunshiActiveLeavesView() {
       if (!profileId) return;
       if (manual) setIsRefreshing(true);
       try {
+        setLoadError(null);
         const res = await fetchActiveLeavesForUnit(profileId, profileUnitId);
         setCoveredUnits(res.coveredUnits);
         setApplications(res.applications);
         setApplicantsById(res.applicantsById);
         setRanksById(res.ranksById);
       } catch (err) {
-        toast.error(
-          'Failed to load active leaves',
-          err instanceof Error ? err.message : undefined
-        );
+        const msg = err instanceof Error ? err.message : undefined;
+        setLoadError(msg ?? 'Unable to load active leaves');
+        toast.error('Failed to load active leaves', msg);
       } finally {
         setIsLoading(false);
         setIsRefreshing(false);
@@ -334,17 +334,23 @@ export function MunshiActiveLeavesView() {
     fetchActiveLeavesForUnit(profileId, profileUnitId)
       .then((res) => {
         if (cancelled) return;
+        setLoadError(null);
         setCoveredUnits(res.coveredUnits);
         setApplications(res.applications);
         setApplicantsById(res.applicantsById);
         setRanksById(res.ranksById);
+        triggerBackgroundLeaveMaintenance({
+          overstay: true,
+          onChanged: () => {
+            if (!cancelled) void reloadActiveLeaves(false);
+          },
+        });
       })
       .catch((err) => {
         if (!cancelled) {
-          toast.error(
-            'Failed to load active leaves',
-            err instanceof Error ? err.message : undefined
-          );
+          const msg = err instanceof Error ? err.message : undefined;
+          setLoadError(msg ?? 'Unable to load active leaves');
+          toast.error('Failed to load active leaves', msg);
         }
       })
       .finally(() => {
@@ -354,7 +360,7 @@ export function MunshiActiveLeavesView() {
     return () => {
       cancelled = true;
     };
-  }, [profileId, profileUnitId, toast]);
+  }, [profileId, profileUnitId, reloadActiveLeaves, toast]);
 
   const unitsById = useMemo(() => {
     const map: Record<string, CoveredUnitSnippet> = {};
@@ -547,7 +553,26 @@ export function MunshiActiveLeavesView() {
         </div>
       )}
 
-      {!isLoading && coveredUnits.length === 0 && !profile.unit_id ? (
+      {!isLoading && loadError && coveredUnits.length === 0 ? (
+        <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center">
+          <ShieldAlert className="mx-auto h-8 w-8 text-rose-600" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'सक्रिय अवकाश सूची लोड नहीं हो सकी'
+              : 'Could Not Load Active Leaves'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => void reloadActiveLeaves(true)}
+            disabled={isRefreshing}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}</span>
+          </button>
+        </div>
+      ) : !isLoading && coveredUnits.length === 0 && !profile.unit_id ? (
         <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
           <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
           <p className="mt-3 text-sm font-semibold text-slate-900">

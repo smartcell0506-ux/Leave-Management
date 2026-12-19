@@ -230,8 +230,15 @@ export function UnitDutiesWorkspace({
         if (json.selectedUnitId) {
           setSelectedUnitId(json.selectedUnitId);
         }
-        setSelectedDeploymentIds([]);
-        setSelectedStaffForPost([]);
+        if (silent) {
+          const validDepIds = new Set(json.activeDeployments.map((d) => d.id));
+          const validStaffIds = new Set(json.staff.map((s) => s.id));
+          setSelectedDeploymentIds((prev) => prev.filter((id) => validDepIds.has(id)));
+          setSelectedStaffForPost((prev) => prev.filter((id) => validStaffIds.has(id)));
+        } else {
+          setSelectedDeploymentIds([]);
+          setSelectedStaffForPost([]);
+        }
       } catch (err) {
         toast.error(
           'Failed to load duties',
@@ -278,7 +285,14 @@ export function UnitDutiesWorkspace({
   useEffect(() => {
     if (!selectedUnitId) return;
     const supabase = createClient();
-    const refreshSilent = () => void loadWorkspace(selectedUnitId, true);
+    let debounceTimer: number | null = null;
+    const refreshSilent = () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        void loadWorkspace(selectedUnitId, true);
+      }, 700);
+    };
 
     const ch = supabase
       .channel(`unit-duties-ws-${selectedUnitId}`)
@@ -325,6 +339,7 @@ export function UnitDutiesWorkspace({
       .subscribe();
 
     return () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
       void supabase.removeChannel(ch);
     };
   }, [selectedUnitId, loadWorkspace]);
@@ -2672,16 +2687,21 @@ export function UnitDutiesWorkspace({
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
+              disabled={Boolean(savingSinglePostId)}
               onClick={() => setEditingNotePerson(null)}
-              className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700"
+              className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50"
             >
               {language === 'hi' ? 'रद्द करें' : 'Cancel'}
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white"
+              disabled={Boolean(savingSinglePostId)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
             >
-              {language === 'hi' ? 'सेव करें' : 'Save Note'}
+              {savingSinglePostId === editingNotePerson?.id && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              )}
+              <span>{language === 'hi' ? 'सेव करें' : 'Save Note'}</span>
             </button>
           </div>
         </form>

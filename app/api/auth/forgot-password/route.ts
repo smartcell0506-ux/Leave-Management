@@ -82,10 +82,11 @@ export async function POST(request: Request) {
     });
 
     const upperCode = identifier.toUpperCase();
+    const escapedIdentifier = identifier.replace(/[\\%_]/g, '\\$&');
     const { data: pnoMatches } = await adminClient
       .from('profiles')
       .select('id, pno_number, mobile, cug_number, is_active')
-      .ilike('pno_number', identifier)
+      .ilike('pno_number', escapedIdentifier)
       .eq('is_active', true)
       .limit(5);
 
@@ -102,17 +103,19 @@ export async function POST(request: Request) {
       const seatCodes = upperCode === 'SSP' ? ['SSP', 'SSP_AYODHYA'] : [upperCode];
       const { data: seatMatch } = await adminClient
         .from('seats')
-        .select('user_id, cug_number, current_officer_mobile')
+        .select('user_id, acting_user_id, cug_number, current_officer_mobile')
         .in('seat_code', seatCodes)
-        .not('user_id', 'is', null)
+        .or('user_id.not.is.null,acting_user_id.not.is.null')
         .limit(1)
         .maybeSingle();
 
-      if (seatMatch?.user_id) {
+      const targetHolderId =
+        seatMatch?.user_id || seatMatch?.acting_user_id || null;
+      if (targetHolderId) {
         const { data: holderProfile } = await adminClient
           .from('profiles')
           .select('id, pno_number, mobile, cug_number, is_active')
-          .eq('id', seatMatch.user_id)
+          .eq('id', targetHolderId)
           .eq('is_active', true)
           .maybeSingle();
 
@@ -121,8 +124,8 @@ export async function POST(request: Request) {
             ...holderProfile,
             cug_number:
               holderProfile.cug_number ||
-              seatMatch.cug_number ||
-              seatMatch.current_officer_mobile ||
+              seatMatch?.cug_number ||
+              seatMatch?.current_officer_mobile ||
               null,
           };
         }
@@ -148,12 +151,23 @@ export async function POST(request: Request) {
     }
 
     const dayAgoIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const { count: recentOpenCount } = await adminClient
-      .from('password_reset_requests')
-      .select('id', { count: 'exact', head: true })
-      .or(`pno_number.ilike.${pno},profile_id.eq.${matchedProfile.id}`)
-      .eq('status', 'OPEN')
-      .gte('created_at', dayAgoIso);
+    const escapedPno = pno.replace(/[\\%_]/g, '\\$&');
+    const [byProfileCountRes, byPnoCountRes] = await Promise.all([
+      adminClient
+        .from('password_reset_requests')
+        .select('id', { count: 'exact', head: true })
+        .eq('profile_id', matchedProfile.id)
+        .eq('status', 'OPEN')
+        .gte('created_at', dayAgoIso),
+      adminClient
+        .from('password_reset_requests')
+        .select('id', { count: 'exact', head: true })
+        .ilike('pno_number', escapedPno)
+        .eq('status', 'OPEN')
+        .gte('created_at', dayAgoIso),
+    ]);
+    const recentOpenCount =
+      (byProfileCountRes.count ?? 0) + (byPnoCountRes.count ?? 0);
 
     if ((recentOpenCount ?? 0) > 0) {
       return NextResponse.json(

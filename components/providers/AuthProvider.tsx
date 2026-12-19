@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
 import type { ProfileWithDetails } from '@/types/database';
@@ -65,8 +65,11 @@ export function AuthProvider({
       return;
     }
     isRefreshingRef.current = true;
-    setIsLoading(true);
-    setProfileResolved(false);
+    // Keep mounted portal visible during background profile syncs so updates never blank the screen
+    if (!profileStateRef.current.hasProfile) {
+      setIsLoading(true);
+      setProfileResolved(false);
+    }
     setProfileError(false);
 
     try {
@@ -288,20 +291,33 @@ export function AuthProvider({
     }
   }, []);
 
+  const contextValue = useMemo<AuthContextValue>(
+    () => ({
+      userId,
+      email,
+      profile,
+      profileError,
+      isLoading,
+      profileResolved,
+      isSigningOut,
+      signOut,
+      refreshProfile,
+    }),
+    [
+      userId,
+      email,
+      profile,
+      profileError,
+      isLoading,
+      profileResolved,
+      isSigningOut,
+      signOut,
+      refreshProfile,
+    ]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        userId,
-        email,
-        profile,
-        profileError,
-        isLoading,
-        profileResolved,
-        isSigningOut,
-        signOut,
-        refreshProfile,
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

@@ -23,6 +23,7 @@ import {
   Users,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { triggerBackgroundLeaveMaintenance } from '@/lib/supabase/background-sync';
 import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
@@ -119,12 +120,6 @@ async function fetchExecutiveDashboardData(
   includeAllHistory: boolean = false
 ): Promise<ExecutiveDashboardData> {
   const supabase = createClient();
-
-  // Ensure overstay & midnight expiry sync completes before loading executive KPIs
-  await Promise.allSettled([
-    supabase.rpc('flag_overstay_leaves'),
-    supabase.rpc('expire_unactioned_leaves'),
-  ]);
 
   const cutoffYmd = addDaysToYmd(getTodayIstYmd(), -180);
   const cutoffIso = `${cutoffYmd}T00:00:00+05:30`;
@@ -309,7 +304,11 @@ export function AdminDashboardView() {
   }
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 60000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setNowMs(Date.now());
+      }
+    }, 60000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -340,6 +339,13 @@ export function AdminDashboardView() {
         if (!cancelled) {
           setLoadError(null);
           setData(next);
+          triggerBackgroundLeaveMaintenance({
+            expire: true,
+            overstay: true,
+            onChanged: () => {
+              if (!cancelled) void reloadData();
+            },
+          });
         }
       })
       .catch((err) => {
@@ -360,7 +366,7 @@ export function AdminDashboardView() {
     return () => {
       cancelled = true;
     };
-  }, [includeAllHistory, toast]);
+  }, [includeAllHistory, reloadData, toast]);
 
   async function handleRunSync() {
     setIsSyncing(true);

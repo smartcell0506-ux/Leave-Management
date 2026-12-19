@@ -28,6 +28,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { triggerBackgroundLeaveMaintenance } from '@/lib/supabase/background-sync';
 import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
@@ -268,9 +269,6 @@ async function fetchPendingInboxData(
   profileSeatId: string | null
 ): Promise<PendingInboxData> {
   const supabase = createClient();
-
-  // Ensure midnight expiry runs before fetching active pending applications
-  await supabase.rpc('expire_unactioned_leaves');
 
   // Resolve officer's active primary seat + any Additional Charge (acting_user_id) seats
   const { data: heldSeatsData, error: heldSeatsError } = await supabase
@@ -569,6 +567,7 @@ export function PendingApprovalsInbox({
 
   const [data, setData] = useState<PendingInboxData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [searchQuery, setSearchQuery] = useState('');
   const [chargeFilter, setChargeFilter] = useState<string>('ALL');
@@ -662,7 +661,9 @@ export function PendingApprovalsInbox({
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setNowMs(Date.now());
+      if (document.visibilityState === 'visible') {
+        setNowMs(Date.now());
+      }
     }, 60000);
     return () => window.clearInterval(timer);
   }, []);
@@ -676,6 +677,7 @@ export function PendingApprovalsInbox({
     if (!profileId) return;
     const seq = ++reloadSeqRef.current;
     try {
+      setLoadError(null);
       const next = await fetchPendingInboxData(profileId, profileSeatId);
       if (seq !== reloadSeqRef.current) return;
       setData(next);
@@ -685,11 +687,13 @@ export function PendingApprovalsInbox({
       }
     } catch (err) {
       if (seq !== reloadSeqRef.current) return;
+      const msg = err instanceof Error ? err.message : undefined;
+      setLoadError(msg ?? (languageRef.current === 'hi' ? 'डेटा लोड करने में त्रुटि' : 'Unable to load inbox data'));
       toast.error(
         languageRef.current === 'hi'
           ? 'लंबित आवेदन लोड करने में त्रुटि'
           : 'Failed to load pending approvals',
-        err instanceof Error ? err.message : undefined
+        msg
       );
     } finally {
       if (seq === reloadSeqRef.current) {
@@ -717,15 +721,30 @@ export function PendingApprovalsInbox({
 
     fetchPendingInboxData(profileId, profileSeatId)
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (cancelled) return;
+        setLoadError(null);
+        setData(res);
+        triggerBackgroundLeaveMaintenance({
+          expire: true,
+          onChanged: () => {
+            if (!cancelled) void reloadInbox();
+          },
+        });
       })
       .catch((err) => {
         if (!cancelled) {
+          const msg = err instanceof Error ? err.message : undefined;
+          setLoadError(
+            msg ??
+              (languageRef.current === 'hi'
+                ? 'डेटा लोड करने में त्रुटि'
+                : 'Unable to load pending approvals')
+          );
           toast.error(
             languageRef.current === 'hi'
               ? 'लंबित आवेदन लोड करने में त्रुटि'
               : 'Failed to load pending approvals',
-            err instanceof Error ? err.message : undefined
+            msg
           );
         }
       })
@@ -736,7 +755,7 @@ export function PendingApprovalsInbox({
     return () => {
       cancelled = true;
     };
-  }, [profileId, profileSeatId, toast]);
+  }, [profileId, profileSeatId, reloadInbox, toast]);
 
   function openReviewModal(app: LeaveApplication) {
     setReviewApp(app);
@@ -1280,6 +1299,7 @@ export function PendingApprovalsInbox({
     const supabase = createClient();
 
     try {
+      await supabase.rpc('expire_unactioned_leaves');
       for (const app of targets) {
         const seatForApp =
           data.mySeats.find((s) => s.id === app.current_seat_id) ?? data.seat;
@@ -1614,6 +1634,25 @@ export function PendingApprovalsInbox({
       {/* Main Inbox */}
       {isLoading ? (
         <TableSkeleton rows={5} columns={6} />
+      ) : loadError && !data ? (
+        <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center">
+          <AlertCircle className="mx-auto h-8 w-8 text-rose-600" />
+          <h2 className="mt-3 text-base font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'इनबॉक्स लोड नहीं हो सका'
+              : 'Could Not Load Inbox'}
+          </h2>
+          <p className="mt-1 text-xs text-slate-500">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => void handleRefreshInbox()}
+            disabled={isRefreshing}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{language === 'hi' ? 'पुनः प्रयास करें' : 'Retry'}</span>
+          </button>
+        </div>
       ) : !data?.seat ? (
         <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
           <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
@@ -1756,15 +1795,15 @@ export function PendingApprovalsInbox({
             });
             const compactElapsed =
               slaEval.hours < 1
-                ? `${slaEval.minutes}m`
+                ? `${slaEval.minutes}${language === 'hi' ? 'मि' : 'm'}`
                 : slaEval.hours >= 48
-                  ? `${Math.floor(slaEval.hours / 24)}d`
-                  : `${slaEval.hours}h`;
+                  ? `${Math.floor(slaEval.hours / 24)}${language === 'hi' ? 'दि' : 'd'}`
+                  : `${slaEval.hours}${language === 'hi' ? 'घं' : 'h'}`;
             const compactSlaText = slaEval.isUnlimited
               ? `SSP · ${compactElapsed}`
               : slaEval.isOverdue
-                ? `${compactElapsed} · Overdue`
-                : `${compactElapsed} / ${slaEval.limitHours}h`;
+                ? `${compactElapsed} · ${language === 'hi' ? 'अतिदेय' : 'Overdue'}`
+                : `${compactElapsed} / ${slaEval.limitHours}${language === 'hi' ? 'घं' : 'h'}`;
 
             const permittedButtons: Array<{
               key: 'APPROVE' | 'RECOMMEND' | 'NOT_RECOMMENDED' | 'REJECT';
@@ -2959,7 +2998,7 @@ export function PendingApprovalsInbox({
             ? 'बल्क कार्यवाही की पुष्टि करें'
             : 'Confirm Bulk Action'
         }
-        subtitle={`${selectedAppIds.length} ${
+        subtitle={`${filteredInboxApps.filter((a) => selectedAppIds.includes(a.id)).length} ${
           language === 'hi' ? 'चयनित आवेदन' : 'selected application(s)'
         }`}
         maxWidthClass="max-w-md"

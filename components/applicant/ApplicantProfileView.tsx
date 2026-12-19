@@ -147,6 +147,7 @@ export function ApplicantProfileView() {
       })
       .catch((err) => {
         if (!cancelled) {
+          setYearApps([]);
           toast.error(
             languageRef.current === 'hi'
               ? 'प्रोफ़ाइल व कोटा लोड करने में त्रुटि'
@@ -197,7 +198,13 @@ export function ApplicantProfileView() {
     const combinedDetails = requestedValueInput.trim()
       ? `[Requested Value: ${requestedValueInput.trim()}] ${details.trim()}`.trim()
       : details.trim();
-    if (submitLockRef.current || !profile?.unit_id || !combinedDetails) return;
+    if (submitLockRef.current || !profile?.unit_id) return;
+    if (!details.trim() || !combinedDetails) {
+      toast.error(
+        language === 'hi' ? 'कृपया विवरण दर्ज करें' : 'Please enter change details'
+      );
+      return;
+    }
 
     submitLockRef.current = true;
     setIsSubmitting(true);

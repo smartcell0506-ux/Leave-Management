@@ -24,7 +24,9 @@ export function HqNoticeBanner() {
 
     supabase
       .from('hq_notices')
-      .select('*')
+      .select(
+        'id, title_en, title_hi, body, target_audience, is_pinned, is_urgent, attachment_path, attachment_name, is_active, created_by, created_at, updated_at'
+      )
       .eq('is_active', true)
       .order('is_pinned', { ascending: false })
       .order('created_at', { ascending: false })
@@ -47,7 +49,7 @@ export function HqNoticeBanner() {
     <>
       {!isDismissed && (
         <div
-          className={`mb-5 flex flex-col gap-2 rounded-2xl border px-4 py-3 text-xs shadow-2xs sm:flex-row sm:items-center sm:justify-between ${
+          className={`sp-page-enter mb-5 flex flex-col gap-2 rounded-2xl border px-4 py-3 text-xs shadow-2xs sm:flex-row sm:items-center sm:justify-between ${
             topNotice.is_urgent
               ? 'border-amber-300 bg-amber-50/90 text-amber-950'
               : 'border-sky-200 bg-white text-slate-800'

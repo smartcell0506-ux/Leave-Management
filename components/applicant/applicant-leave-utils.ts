@@ -53,12 +53,13 @@ export async function fetchApplicantHistoryData(
 }> {
   const supabase = createClient();
 
-  const [appsRes, rulesRes] = await Promise.all([
+  const [appsRes, rulesRes, seatsRes] = await Promise.all([
     supabase
       .from('leave_applications')
       .select('*')
       .eq('applicant_id', applicantId)
-      .order('created_at', { ascending: false }),
+      .order('created_at', { ascending: false })
+      .limit(150),
     rankId
       ? supabase
           .from('leave_rules')
@@ -66,19 +67,28 @@ export async function fetchApplicantHistoryData(
           .eq('rank_id', rankId)
           .eq('is_active', true)
       : Promise.resolve({ data: [], error: null }),
+    supabase
+      .from('seats')
+      .select('id, seat_code, title_en, title_hi, authority_level'),
   ]);
 
   if (appsRes.error) throw appsRes.error;
   if (rulesRes.error) throw rulesRes.error;
+  if (seatsRes.error) throw seatsRes.error;
 
   const applications = (appsRes.data ?? []) as LeaveApplication[];
   const rules = (rulesRes.data ?? []) as LeaveRule[];
+
+  const seatsById: Record<string, SeatSummary> = {};
+  ((seatsRes.data ?? []) as SeatSummary[]).forEach((seat) => {
+    seatsById[seat.id] = seat;
+  });
 
   if (applications.length === 0) {
     return {
       applications: [],
       logsByApp: {},
-      seatsById: {},
+      seatsById,
       routingByUnitId: {},
       rules,
     };
@@ -93,20 +103,16 @@ export async function fetchApplicantHistoryData(
     )
   );
 
-  const [logsRes, seatsRes, routingRes] = await Promise.all([
+  const [logsRes, routingRes] = await Promise.all([
     supabase
       .from('approval_logs')
       .select('*')
       .in('application_id', appIds)
       .order('created_at', { ascending: true }),
-    supabase
-      .from('seats')
-      .select('id, seat_code, title_en, title_hi, authority_level'),
     supabase.from('routing_matrix').select('*').in('unit_id', unitIds),
   ]);
 
   if (logsRes.error) throw logsRes.error;
-  if (seatsRes.error) throw seatsRes.error;
   if (routingRes.error) throw routingRes.error;
 
   const logsByApp: Record<string, ApprovalLog[]> = {};
@@ -115,11 +121,6 @@ export async function fetchApplicantHistoryData(
       logsByApp[log.application_id] = [];
     }
     logsByApp[log.application_id].push(log);
-  });
-
-  const seatsById: Record<string, SeatSummary> = {};
-  ((seatsRes.data ?? []) as SeatSummary[]).forEach((seat) => {
-    seatsById[seat.id] = seat;
   });
 
   const routingByUnitId: Record<string, RoutingMatrix> = {};

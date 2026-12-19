@@ -36,7 +36,8 @@ async function loadRoleAlerts(
   userId: string,
   role: string,
   unitId: string | null,
-  seatId: string | null
+  seatId: string | null,
+  cachedHeldSeatIds: string[] = []
 ): Promise<HeaderAlertItem[]> {
   const supabase = createClient();
   const alerts: HeaderAlertItem[] = [];
@@ -148,22 +149,25 @@ async function loadRoleAlerts(
   }
 
   if (role === 'AUTHORITY') {
-    const { data: heldSeats } = await supabase
-      .from('seats')
-      .select('id')
-      .or(
-        [
-          seatId ? `id.eq.${seatId}` : null,
-          `user_id.eq.${userId}`,
-          `acting_user_id.eq.${userId}`,
-        ]
-          .filter(Boolean)
-          .join(',')
-      );
+    let seatIds = cachedHeldSeatIds;
+    if (seatIds.length === 0) {
+      const { data: heldSeats } = await supabase
+        .from('seats')
+        .select('id')
+        .or(
+          [
+            seatId ? `id.eq.${seatId}` : null,
+            `user_id.eq.${userId}`,
+            `acting_user_id.eq.${userId}`,
+          ]
+            .filter(Boolean)
+            .join(',')
+        );
 
-    const seatIds = Array.from(
-      new Set((heldSeats ?? []).map((s: { id: string }) => s.id))
-    );
+      seatIds = Array.from(
+        new Set((heldSeats ?? []).map((s: { id: string }) => s.id))
+      );
+    }
     if (seatIds.length === 0) return alerts;
 
     const [{ data: pendingApps }, { data: settingsRows }] = await Promise.all([
@@ -306,7 +310,7 @@ async function loadRoleAlerts(
         titleHi: `${readyDep} रवानगी हेतु स्वीकृत`,
         detailEn: 'Approved leaves awaiting GD Departure entry',
         detailHi: 'जीडी रवानगी दर्ज करने हेतु लंबित',
-        href: '/munshi/gd-desk?tab=overstay',
+        href: '/munshi/gd-desk',
       });
     }
   }
@@ -354,16 +358,19 @@ export function HeaderNotifications() {
   const profileRole = profile?.role ?? null;
   const profileUnitId = profile?.unit_id ?? null;
   const profileSeatId = profile?.seat_id ?? null;
+  const heldSeatKey = (profile?.held_seats ?? []).map((s) => s.id).join(',');
 
   const refreshAlerts = useCallback(async () => {
     if (!profileId || !profileActive || !profileRole) return;
     setIsRefreshing(true);
     try {
+      const cachedIds = heldSeatKey ? heldSeatKey.split(',') : [];
       const next = await loadRoleAlerts(
         profileId,
         profileRole,
         profileUnitId,
-        profileSeatId
+        profileSeatId,
+        cachedIds
       );
       setAlerts(next);
     } catch {
@@ -371,27 +378,33 @@ export function HeaderNotifications() {
     } finally {
       setIsRefreshing(false);
     }
-  }, [profileId, profileActive, profileRole, profileUnitId, profileSeatId]);
+  }, [profileId, profileActive, profileRole, profileUnitId, profileSeatId, heldSeatKey]);
 
   useEffect(() => {
     if (!profileId || !profileActive || !profileRole) return;
     let cancelled = false;
-    loadRoleAlerts(
-      profileId,
-      profileRole,
-      profileUnitId,
-      profileSeatId
-    )
-      .then((next) => {
-        if (!cancelled) setAlerts(next);
-      })
-      .catch(() => {
-        // Ignore silent fetch errors
-      });
+    const cachedIds = heldSeatKey ? heldSeatKey.split(',') : [];
+    // Defer notification queries slightly so primary page content gets priority on mount
+    const timer = window.setTimeout(() => {
+      loadRoleAlerts(
+        profileId,
+        profileRole,
+        profileUnitId,
+        profileSeatId,
+        cachedIds
+      )
+        .then((next) => {
+          if (!cancelled) setAlerts(next);
+        })
+        .catch(() => {
+          // Ignore silent fetch errors
+        });
+    }, 350);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [profileId, profileActive, profileRole, profileUnitId, profileSeatId]);
+  }, [profileId, profileActive, profileRole, profileUnitId, profileSeatId, heldSeatKey]);
 
   useEffect(() => {
     const onRefresh = () => {
@@ -452,7 +465,7 @@ export function HeaderNotifications() {
       </button>
 
       {isOpen && (
-        <div className="fixed inset-x-3 top-14 z-50 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:w-80">
+        <div className="sp-toast-in fixed inset-x-3 top-14 z-50 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:w-80">
           <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-2.5">
             <span className="text-xs font-semibold text-slate-800">
               {language === 'hi' ? 'सूचनाएँ (Alerts)' : 'Notifications'}

@@ -307,7 +307,7 @@ function MobileBottomNav({
           aria-hidden="true"
           className="no-print fixed inset-x-0 top-0 z-[80] h-0.5 overflow-hidden bg-slate-200/70 md:hidden"
         >
-          <div className="h-full w-2/3 animate-pulse bg-gradient-to-r from-[#0F2744] via-sky-500 to-[#0F2744]" />
+          <div className="sp-progress-bar h-full w-1/2 rounded-full bg-gradient-to-r from-[#0F2744] via-amber-500 to-[#0F2744]" />
         </div>
       )}
 
@@ -328,13 +328,12 @@ function MobileBottomNav({
               <Link
                 key={tab.id}
                 href={tab.href}
-                prefetch={true}
                 onClick={() => {
                   if (tab.href !== currentRouteKey) {
                     setPendingNav({ href: tab.href, fromKey: currentRouteKey });
                   }
                 }}
-                className={`relative flex min-h-[54px] touch-manipulation select-none flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-center transition-all active:scale-95 ${
+                className={`relative flex min-h-[54px] touch-manipulation select-none flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-center transition-colors active:scale-95 ${
                   active
                     ? 'bg-[#0F2744]/8 text-[#0F2744]'
                     : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
@@ -540,22 +539,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const authorityRole = profile?.role;
     const authoritySeatId = profile?.seat_id;
     const authorityActive = profile?.is_active;
+    const cachedHeldSeatIds = (profile?.held_seats ?? []).map((s) => s.id);
 
     if (!authorityActive || authorityRole !== 'AUTHORITY' || !authorityProfileId) return;
     let cancelled = false;
 
     async function fetchAuthorityPendingBadge() {
       const supabase = createClient();
-      const seatOr = authoritySeatId
-        ? `id.eq.${authoritySeatId},user_id.eq.${authorityProfileId},acting_user_id.eq.${authorityProfileId}`
-        : `user_id.eq.${authorityProfileId},acting_user_id.eq.${authorityProfileId}`;
-      const { data: heldSeatsData, error: seatsError } = await supabase
-        .from('seats')
-        .select('id')
-        .or(seatOr);
-      if (cancelled || seatsError) return;
+      let seatIds = cachedHeldSeatIds;
 
-      const seatIds = (heldSeatsData ?? []).map((s: { id: string }) => s.id);
+      if (seatIds.length === 0) {
+        const seatOr = authoritySeatId
+          ? `id.eq.${authoritySeatId},user_id.eq.${authorityProfileId},acting_user_id.eq.${authorityProfileId}`
+          : `user_id.eq.${authorityProfileId},acting_user_id.eq.${authorityProfileId}`;
+        const { data: heldSeatsData, error: seatsError } = await supabase
+          .from('seats')
+          .select('id')
+          .or(seatOr);
+        if (cancelled || seatsError) return;
+        seatIds = (heldSeatsData ?? []).map((s: { id: string }) => s.id);
+      }
+
       if (seatIds.length === 0) {
         setAuthorityPendingCount(0);
         return;
@@ -584,7 +588,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       cancelled = true;
       window.removeEventListener('ayodhya:refresh-authority-badges', handleRefresh);
     };
-  }, [profile?.id, profile?.role, profile?.seat_id, profile?.is_active]);
+  }, [profile?.id, profile?.role, profile?.seat_id, profile?.is_active, profile?.held_seats]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -738,11 +742,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (isLoading || !profileResolved) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4">
-        <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-200 bg-white px-8 py-6 shadow-xs">
-          <Loader2 className="h-7 w-7 animate-spin text-[#0F2744]" />
-          <p className="text-sm font-semibold text-slate-800">
-            {language === 'hi' ? 'पोर्टल लोड हो रहा है...' : 'Loading portal...'}
-          </p>
+        <div className="sp-modal-panel flex flex-col items-center gap-3 rounded-2xl border border-slate-200 bg-white px-8 py-6 text-center shadow-sm">
+          <EmblemPlaceholder size="md" label={t.login.emblemAlt} />
+          <div>
+            <p className="text-sm font-bold text-[#0F2744]">{t.portalName}</p>
+            <p className="mt-0.5 flex items-center justify-center gap-2 text-xs font-medium text-slate-500">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F2744]" />
+              <span>{language === 'hi' ? 'पोर्टल लोड हो रहा है...' : 'Loading workspace...'}</span>
+            </p>
+          </div>
           <button
             type="button"
             onClick={() => void signOut()}
@@ -762,13 +770,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           aria-hidden="true"
           className="no-print fixed inset-x-0 top-0 z-[80] h-0.5 overflow-hidden bg-slate-200/70"
         >
-          <div className="h-full w-2/3 animate-pulse bg-gradient-to-r from-[#0F2744] via-sky-500 to-[#0F2744]" />
+          <div className="sp-progress-bar h-full w-1/2 rounded-full bg-gradient-to-r from-[#0F2744] via-amber-500 to-[#0F2744]" />
         </div>
       )}
       {/* Mobile Drawer Backdrop */}
       {isMobileMenuOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px] lg:hidden"
+          className="sp-modal-backdrop fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px] lg:hidden"
           onClick={() => setIsMobileMenuOpen(false)}
           aria-hidden="true"
         />
@@ -776,7 +784,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r border-slate-200 bg-white transition-all duration-200 lg:sticky lg:top-0 lg:h-screen ${
+        className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r border-slate-200 bg-white transition-[width,transform] duration-200 ease-out lg:sticky lg:top-0 lg:h-screen ${
           isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         } ${isCollapsed ? 'lg:w-[72px]' : 'w-64'}`}
       >
@@ -860,13 +868,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 )}
                 <Link
                   href={targetHref}
-                      prefetch={true}
-                      onClick={() => {
-                        setIsMobileMenuOpen(false);
-                        if (targetHref.split('?')[0] !== pathname) {
-                          setPendingSidebarNav({ href: targetHref, fromPath: pathname });
-                        }
-                      }}
+                  onClick={() => {
+                    setIsMobileMenuOpen(false);
+                    if (targetHref !== pathname && targetHref.split('?')[0] !== pathname) {
+                      setPendingSidebarNav({ href: targetHref, fromPath: pathname });
+                    }
+                  }}
                       title={isCollapsed ? label : undefined}
                       className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
                         isCollapsed ? 'lg:justify-center lg:px-2' : ''
@@ -985,7 +992,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               className="flex min-w-0 items-center gap-2 lg:hidden"
             >
               <EmblemPlaceholder size="sm" label={t.login.emblemAlt} />
-              <span className="truncate text-sm font-bold tracking-tight text-[#0F1E3D]">
+              <span className="truncate text-sm font-bold tracking-tight text-[#0F2744]">
                 {t.portalName}
               </span>
             </Link>
@@ -1113,7 +1120,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </button>
 
               {isUserMenuOpen && (
-                <div className="absolute right-0 z-50 mt-2 w-64 origin-top-right rounded-2xl border border-slate-200 bg-white p-3 shadow-xl ring-1 ring-slate-900/5">
+                <div className="sp-toast-in absolute right-0 z-50 mt-2 w-64 origin-top-right rounded-2xl border border-slate-200 bg-white p-3 shadow-xl ring-1 ring-slate-900/5">
                   <div className="border-b border-slate-100 pb-2.5">
                     <p className="truncate text-sm font-semibold text-slate-900">
                       {profile?.full_name || email || 'Officer'}
@@ -1202,7 +1209,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <p className="mt-2 text-sm leading-relaxed text-slate-500">
                 {language === 'hi'
                   ? 'आपका खाता वर्तमान में निष्क्रिय है। कृपया स्मार्ट सेल (सुपर एडमिन) से संपर्क करें।'
-                  : 'Your account is currently marked inactive. Please contact Smart Cell Ayodhya.'}
+                  : 'Your account is currently marked inactive. Please contact Smart Cell (Super Admin), Ayodhya.'}
               </p>
               <button
                 type="button"
@@ -1220,14 +1227,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <RefreshCw className="h-6 w-6" />
               </div>
               <h1 className="mt-4 text-lg font-semibold text-slate-900">
-                {language === 'hi'
-                  ? 'सत्र रीफ़्रेश करें'
-                  : 'Unable to Sync Session'}
+                {profileError
+                  ? language === 'hi'
+                    ? 'सत्र रीफ़्रेश करें'
+                    : 'Unable to Sync Session'
+                  : t.placeholders.profileMissingTitle}
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-slate-500">
-                {language === 'hi'
-                  ? 'नेटवर्क या सर्वर अद्यतन के कारण डेटा लोड नहीं हो सका। कृपया पुनः प्रयास करें।'
-                  : 'A temporary network or server refresh prevented loading your session. Please retry or sign in again.'}
+                {profileError
+                  ? language === 'hi'
+                    ? 'नेटवर्क या सर्वर अद्यतन के कारण डेटा लोड नहीं हो सका। कृपया पुनः प्रयास करें।'
+                    : 'A temporary network or server refresh prevented loading your session. Please retry or sign in again.'
+                  : t.placeholders.profileMissingDesc}
               </p>
               <div className="mt-6 flex flex-col justify-center gap-2.5 sm:flex-row">
                 <button
@@ -1268,16 +1279,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </Link>
             </div>
           ) : (
-            <>
+            <div key={pathname} className="sp-page-enter">
               <HqNoticeBanner />
               {children}
-            </>
+            </div>
           )}
         </main>
 
         {/* Minimal Footer */}
-        <footer className="hidden border-t border-slate-200 bg-white px-6 py-3 text-center md:block">
-          <p className="text-xs text-slate-500">{t.footerText}</p>
+        <footer className="no-print mb-16 border-t border-slate-200 bg-white px-4 py-3 text-center md:mb-0 md:px-6">
+          <p className="text-[11px] text-slate-500 sm:text-xs">{t.footerText}</p>
         </footer>
       </div>
 

@@ -1,14 +1,18 @@
-const CACHE_VERSION = 'ayodhya-leave-v2';
+const CACHE_VERSION = 'smart-police-v3';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const IS_LOCAL_DEV =
   self.location.hostname === 'localhost' ||
   self.location.hostname === '127.0.0.1';
 const PRECACHE_URLS = [
   '/manifest.webmanifest',
-  '/ayodhya-police-logo.png',
+  '/favicon.ico',
+  '/icon-32.png',
   '/icon-192.png',
   '/icon-512.png',
-  '/up-police-logo.jpg',
+  '/icon-maskable-192.png',
+  '/icon-maskable-512.png',
+  '/apple-icon-180.png',
+  '/ayodhya-police-logo.png',
 ];
 
 self.addEventListener('install', (event) => {

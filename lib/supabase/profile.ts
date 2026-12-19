@@ -153,86 +153,29 @@ export const getServerAuthContext = cache(async (): Promise<ServerAuthContext> =
   };
 });
 
-const getFastRoleGuardContext = cache(
-  async (): Promise<{
-    id: string;
-    role: ProfileWithDetails['role'];
-    seat_id: string | null;
-    is_active: boolean;
-    seats: Array<{ authority_level: number; seat_code: string | null }>;
-  } | null> => {
-    if (!isServerSupabaseConfigured()) return null;
-
-    const supabase = await createClient();
-    const identity = await resolveFastUserIdentity(supabase);
-    if (!identity) return null;
-
-    const loadGuardRow = async (client: SupabaseClient) => {
-      const { data: row } = await client
-        .from('profiles')
-        .select('id, role, seat_id, is_active')
-        .eq('id', identity.userId)
-        .maybeSingle();
-
-      if (!row) return null;
-      const typed = row as {
-        id: string;
-        role: ProfileWithDetails['role'];
-        seat_id: string | null;
-        is_active: boolean;
-      };
-
-      if (typed.role !== 'AUTHORITY') {
-        return { ...typed, seats: [] };
-      }
-
-      const seatOr = typed.seat_id
-        ? `id.eq.${typed.seat_id},user_id.eq.${typed.id},acting_user_id.eq.${typed.id}`
-        : `user_id.eq.${typed.id},acting_user_id.eq.${typed.id}`;
-      const { data: seatRows } = await client
-        .from('seats')
-        .select('authority_level, seat_code')
-        .or(seatOr);
-
-      return {
-        ...typed,
-        seats: (seatRows ?? []) as Array<{
-          authority_level: number;
-          seat_code: string | null;
-        }>,
-      };
-    };
-
-    const direct = await loadGuardRow(supabase);
-    if (direct) return direct;
-
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!supabaseUrl || !serviceRoleKey) return null;
-
-    const adminClient = createSupabaseAdmin(supabaseUrl, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
-    return loadGuardRow(adminClient);
-  }
-);
-
 export async function enforceSuperAdminPage(allowSsp: boolean = false): Promise<void> {
-  const guard = await getFastRoleGuardContext();
-  if (!guard) {
+  const { userId, profile } = await getServerAuthContext();
+  if (!userId || !profile) {
     redirect('/login');
   }
-  if (!guard.is_active) return;
-  if (guard.role === 'SUPER_ADMIN') return;
+  if (!profile.is_active) return;
+  if (profile.role === 'SUPER_ADMIN') return;
+
+  const heldSeats =
+    profile.held_seats && profile.held_seats.length > 0
+      ? profile.held_seats
+      : profile.seat
+        ? [profile.seat]
+        : [];
 
   const isSsp =
-    guard.role === 'AUTHORITY' &&
-    guard.seats.some((s) => s.authority_level === 4);
+    profile.role === 'AUTHORITY' &&
+    heldSeats.some((s) => s.authority_level === 4);
   if (allowSsp && isSsp) return;
 
   const isHeadClerk =
-    guard.role === 'AUTHORITY' &&
-    guard.seats.some((s) => s.seat_code?.toUpperCase() === 'HEAD_CLERK');
+    profile.role === 'AUTHORITY' &&
+    heldSeats.some((s) => s.seat_code?.toUpperCase() === 'HEAD_CLERK');
 
   if (isHeadClerk) {
     redirect('/admin/hob-register');
@@ -240,5 +183,5 @@ export async function enforceSuperAdminPage(allowSsp: boolean = false): Promise<
   if (isSsp) {
     redirect('/admin/dashboard');
   }
-  redirect(ROLE_DEFAULT_ROUTES[guard.role]);
+  redirect(ROLE_DEFAULT_ROUTES[profile.role]);
 }

@@ -123,7 +123,7 @@ export function LeaveMotionCard({
             }
           : undefined
       }
-      className={`rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs transition-all ${
+      className={`rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs transition-[border-color,box-shadow] duration-150 ${
         onSelect
           ? 'cursor-pointer hover:border-[#0F2744]/40 hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-[#0F2744]/20'
           : ''

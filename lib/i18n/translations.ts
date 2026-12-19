@@ -74,11 +74,11 @@ export interface Translations {
 
 export const translations: Record<Language, Translations> = {
   en: {
-    portalName: 'Ayodhya Police',
-    portalSubtitle: 'Leave Management Portal',
-    footerText: '© Ayodhya Police | Design & Developed by Smart Cell Ayodhya',
+    portalName: 'Smart Police',
+    portalSubtitle: 'Ayodhya Police · Leave Management Portal',
+    footerText: '© Smart Police · Ayodhya Police | Design & Developed by Smart Cell Ayodhya',
     login: {
-      heading: 'Ayodhya Police — Leave Management Portal',
+      heading: 'Smart Police — Ayodhya Police Leave Portal',
       subheading: 'Sign in with Seat Code, CUG Number, PNO, Office Code, or Email',
       identifierLabel: 'Seat Code / CUG / PNO / Office Code / Email',
       identifierPlaceholder: 'e.g. CO_CITY, ASP_CITY, 9454401393, 182045678',
@@ -89,10 +89,11 @@ export const translations: Record<Language, Translations> = {
       supabaseMissingTitle: 'Supabase Configuration Required',
       supabaseMissingDesc:
         'Configure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in .env.local to enable authentication.',
-      invalidCredentials: 'Invalid CUG/PNO/Office Code or password. Please verify your credentials.',
+      invalidCredentials:
+        'Invalid Seat Code / CUG / PNO / Office Code / Email or password. Please verify your credentials.',
       unexpectedError: 'Unable to complete sign-in. Please try again.',
       emptyFieldsError: 'Please enter both Login ID and password.',
-      emblemAlt: 'Uttar Pradesh Police — Ayodhya Police Official Emblem',
+      emblemAlt: 'Smart Police — Ayodhya Police Official Emblem',
     },
     header: {
       languageToggle: 'हिन्दी',
@@ -149,11 +150,11 @@ export const translations: Record<Language, Translations> = {
     },
   },
   hi: {
-    portalName: 'अयोध्या पुलिस',
-    portalSubtitle: 'अवकाश प्रबंधन पोर्टल',
-    footerText: '© अयोध्या पुलिस | स्मार्ट सेल अयोध्या द्वारा डिज़ाइन एवं विकसित',
+    portalName: 'Smart Police',
+    portalSubtitle: 'अयोध्या पुलिस · अवकाश प्रबंधन पोर्टल',
+    footerText: '© Smart Police · अयोध्या पुलिस | स्मार्ट सेल अयोध्या द्वारा डिज़ाइन एवं विकसित',
     login: {
-      heading: 'अयोध्या पुलिस — अवकाश प्रबंधन पोर्टल',
+      heading: 'Smart Police — अयोध्या पुलिस अवकाश पोर्टल',
       subheading: 'अपने सीट कोड, CUG नंबर, पीएनओ, कार्यालय कोड या ईमेल से लॉग इन करें',
       identifierLabel: 'सीट कोड / CUG / पीएनओ / कार्यालय कोड / ईमेल',
       identifierPlaceholder: 'उदा. CO_CITY, ASP_CITY, 9454401393, 182045678',
@@ -167,7 +168,7 @@ export const translations: Record<Language, Translations> = {
       invalidCredentials: 'अमान्य लॉगिन आईडी या पासवर्ड। कृपया अपना विवरण जांचें।',
       unexpectedError: 'लॉग इन पूरा करने में असमर्थ। कृपया पुनः प्रयास करें।',
       emptyFieldsError: 'कृपया लॉगिन आईडी और पासवर्ड दोनों दर्ज करें।',
-      emblemAlt: 'अयोध्या पुलिस प्रतीक चिह्न',
+      emblemAlt: 'Smart Police — उत्तर प्रदेश पुलिस / अयोध्या पुलिस प्रतीक चिह्न',
     },
     header: {
       languageToggle: 'EN',

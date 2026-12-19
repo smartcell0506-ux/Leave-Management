@@ -23,7 +23,9 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { triggerBackgroundLeaveMaintenance } from '@/lib/supabase/background-sync';
 import { fetchAllRange } from '@/lib/supabase/pagination';
+import { LiveIstClock } from '@/components/admin/LiveIstClock';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
@@ -174,28 +176,6 @@ interface UnitBoardRow {
   };
 }
 
-function formatIstClock(nowMs: number, language: 'en' | 'hi'): {
-  time: string;
-  date: string;
-} {
-  const dt = new Date(nowMs);
-  const time = new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: true,
-  }).format(dt);
-  const date = new Intl.DateTimeFormat(language === 'hi' ? 'hi-IN' : 'en-IN', {
-    timeZone: 'Asia/Kolkata',
-    weekday: 'long',
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }).format(dt);
-  return { time, date };
-}
-
 function computeBoardSignature(
   snap: TvBoardSnapshot,
   mode: LeaveCountMode,
@@ -243,11 +223,6 @@ function computeBoardSignature(
 
 async function fetchTvBoardSnapshot(): Promise<TvBoardSnapshot> {
   const supabase = createClient();
-
-  await Promise.allSettled([
-    supabase.rpc('flag_overstay_leaves'),
-    supabase.rpc('expire_unactioned_leaves'),
-  ]);
 
   const [
     unitsRes,
@@ -411,7 +386,6 @@ export function ForceStrengthBoardView({
   const [autoCycle, setAutoCycle] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
   const [realtimeLive, setRealtimeLive] = useState<boolean>(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [changedUnitIds, setChangedUnitIds] = useState<Record<string, boolean>>({});
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
   const [dutyManagerState, setDutyManagerState] = useState<{
@@ -438,7 +412,6 @@ export function ForceStrengthBoardView({
   const debounceTimerRef = useRef<number | null>(null);
   const flashTimerRef = useRef<number | null>(null);
   const prevRowSignatureRef = useRef<Record<string, string>>({});
-  const lastYmdRef = useRef<string>(getTodayIstYmd());
   const tvFullscreenRef = useRef(false);
   const selectedUnitIdRef = useRef<string | null>(null);
   const wasNativeFsRef = useRef(false);
@@ -474,7 +447,6 @@ export function ForceStrengthBoardView({
       try {
         const nextSnap = await fetchTvBoardSnapshot();
         const todayYmd = getTodayIstYmd();
-        lastYmdRef.current = todayYmd;
 
         const nextSig = computeBoardSignature(nextSnap, countModeRef.current, todayYmd);
         const prevSig = prevRowSignatureRef.current;
@@ -499,7 +471,6 @@ export function ForceStrengthBoardView({
 
         setLoadError(null);
         setSnapshot(nextSnap);
-        setNowMs(Date.now());
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'Unable to load TV board data.';
@@ -537,7 +508,6 @@ export function ForceStrengthBoardView({
       .then((nextSnap) => {
         if (!isMounted) return;
         const todayYmd = getTodayIstYmd();
-        lastYmdRef.current = todayYmd;
         prevRowSignatureRef.current = computeBoardSignature(
           nextSnap,
           countModeRef.current,
@@ -545,7 +515,11 @@ export function ForceStrengthBoardView({
         );
         setLoadError(null);
         setSnapshot(nextSnap);
-        setNowMs(Date.now());
+        triggerBackgroundLeaveMaintenance({
+          expire: true,
+          overstay: true,
+          onChanged: () => void syncBoardRef.current?.('realtime'),
+        });
       })
       .catch((err) => {
         if (!isMounted) return;
@@ -627,20 +601,6 @@ export function ForceStrengthBoardView({
       window.clearInterval(safetyInterval);
       void supabase.removeChannel(channel);
     };
-  }, [syncBoard]);
-
-  // 1-second live IST clock + midnight date rollover auto-sync
-  useEffect(() => {
-    const clockTimer = window.setInterval(() => {
-      const ts = Date.now();
-      setNowMs(ts);
-      const currentYmd = getTodayIstYmd();
-      if (currentYmd !== lastYmdRef.current) {
-        lastYmdRef.current = currentYmd;
-        void syncBoard('interval');
-      }
-    }, 1000);
-    return () => window.clearInterval(clockTimer);
   }, [syncBoard]);
 
   // Sync browser Fullscreen state on Esc
@@ -1301,7 +1261,6 @@ export function ForceStrengthBoardView({
     };
   }, [snapshot, selectedUnitId, boardRows, countMode, todayYmd]);
 
-  const clock = useMemo(() => formatIstClock(nowMs, language), [nowMs, language]);
   const hasOtherColumn = summary.otherOut > 0;
 
   const wrapperClass = isTvFullscreen
@@ -1361,15 +1320,11 @@ export function ForceStrengthBoardView({
                 isTvFullscreen ? 'text-slate-300' : 'text-slate-500'
               }`}
             >
-              {clock.date} ·{' '}
-              <span className="font-mono font-bold text-amber-400">
-                {isTvFullscreen ? clock.time : ''}
-              </span>
-              {!isTvFullscreen && (
-                <span className="font-mono font-semibold text-[#0F2744]">
-                  {clock.time} IST
-                </span>
-              )}{' '}
+              <LiveIstClock
+                language={language}
+                isTvFullscreen={isTvFullscreen}
+                onDateRollover={() => void syncBoard('interval')}
+              />{' '}
               {totalPages > 1 && (
                 <span
                   className={`ml-2 rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold ${

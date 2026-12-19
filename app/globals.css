@@ -18,6 +18,171 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+html[data-splash="skip"] #smart-police-splash {
+  display: none !important;
+}
+
+#smart-police-splash {
+  pointer-events: none;
+  animation: smartSplashFadeOut 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.52s forwards;
+}
+
+.sp-splash-card {
+  animation: smartSplashLogoIn 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.sp-splash-bar {
+  animation: smartSplashSweep 0.9s ease-in-out infinite;
+}
+
+.sp-modal-backdrop {
+  animation: spBackdropIn 0.18s ease-out both;
+}
+
+.sp-modal-panel {
+  animation: spPanelIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.sp-drawer-left {
+  animation: spSlideFromLeft 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.sp-drawer-right {
+  animation: spSlideFromRight 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.sp-toast-in {
+  animation: spToastSlideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.sp-page-enter {
+  animation: spPageEnter 0.18s ease-out both;
+}
+
+.sp-progress-bar {
+  animation: spProgressSlide 1.1s ease-in-out infinite;
+}
+
+@keyframes smartSplashLogoIn {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes smartSplashSweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes smartSplashFadeOut {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.03);
+    visibility: hidden;
+  }
+}
+
+@keyframes spBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes spPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes spSlideFromLeft {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes spSlideFromRight {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes spToastSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes spPageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes spProgressSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(40%);
+  }
+  100% {
+    transform: translateX(160%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #smart-police-splash,
+  .sp-splash-card,
+  .sp-splash-bar,
+  .sp-modal-backdrop,
+  .sp-modal-panel,
+  .sp-drawer-left,
+  .sp-drawer-right,
+  .sp-toast-in,
+  .sp-page-enter,
+  .sp-progress-bar {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 @media print {
   @page {
     size: A4 portrait;

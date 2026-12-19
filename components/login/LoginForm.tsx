@@ -96,7 +96,11 @@ export function LoginForm() {
       if (!res.ok) {
         setResetFeedback({
           type: 'error',
-          text: json.error || 'Unable to submit reset request.',
+          text:
+            json.error ||
+            (language === 'hi'
+              ? 'पासवर्ड रीसेट अनुरोध सबमिट नहीं हो सका।'
+              : 'Unable to submit reset request.'),
         });
         return;
       }
@@ -114,7 +118,10 @@ export function LoginForm() {
     } catch {
       setResetFeedback({
         type: 'error',
-        text: 'Network error. Please try again.',
+        text:
+          language === 'hi'
+            ? 'नेटवर्क त्रुटि। कृपया पुनः प्रयास करें।'
+            : 'Network error. Please try again.',
       });
     } finally {
       setIsSubmittingReset(false);
@@ -344,7 +351,7 @@ export function LoginForm() {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-8 sm:px-6">
       {/* Centered Login Card */}
-      <main className="w-full max-w-md">
+      <main className="sp-page-enter w-full max-w-md">
         <div className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-8 shadow-sm">
           {/* Sleek 3px Top Accent Strip */}
           <div
@@ -534,10 +541,11 @@ export function LoginForm() {
             <input
               type="text"
               required
+              disabled={isSubmittingReset}
               value={resetPno}
               onChange={(e) => setResetPno(e.target.value)}
               placeholder="e.g. 182045678"
-              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F1E3D] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F1E3D] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
             />
           </div>
 
@@ -549,10 +557,11 @@ export function LoginForm() {
             <input
               type="tel"
               required
+              disabled={isSubmittingReset}
               value={resetMobile}
               onChange={(e) => setResetMobile(e.target.value)}
               placeholder="10-digit mobile number"
-              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F1E3D] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F1E3D] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
             />
           </div>
 
@@ -562,12 +571,13 @@ export function LoginForm() {
             </label>
             <input
               type="text"
+              disabled={isSubmittingReset}
               value={resetRemarks}
               onChange={(e) => setResetRemarks(e.target.value)}
               placeholder={
                 language === 'hi' ? 'उदा. थाना कोतवाली नगर' : 'e.g. Thana Kotwali Nagar'
               }
-              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F1E3D] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F1E3D] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
             />
           </div>
 

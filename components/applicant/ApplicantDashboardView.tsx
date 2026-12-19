@@ -417,7 +417,7 @@ export function ApplicantDashboardView() {
                   ? `${quota.clRemaining}d ${language === 'hi' ? 'शेष' : 'left'}`
                   : language === 'hi'
                     ? 'असीमित'
-                    : '—'}
+                    : 'No cap'}
               </span>
             </div>
             {quota.clPending > 0 && (
@@ -610,7 +610,11 @@ export function ApplicantDashboardView() {
                     <div
                       className={`mt-3 grid gap-2 border-t border-slate-100 pt-2.5 ${
                         ['APPROVED', 'DEPARTED', 'RETURNED', 'OVERSTAY'].includes(app.status) ||
-                        withdrawable
+                        withdrawable ||
+                        (!activeApplication &&
+                          ['RETURNED', 'REJECTED', 'EXPIRED', 'CANCELLED'].includes(
+                            app.status
+                          ))
                           ? 'grid-cols-2'
                           : 'grid-cols-1'
                       }`}
@@ -681,7 +685,7 @@ export function ApplicantDashboardView() {
                         ) && (
                           <Link
                             href={`/applicant/apply?leaveType=${encodeURIComponent(app.leave_type)}&days=${app.applied_days}&reason=${encodeURIComponent(app.reason)}${app.leave_address ? `&address=${encodeURIComponent(app.leave_address)}` : ''}`}
-                            className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                            className={`${app.status === 'RETURNED' ? 'col-span-2 ' : ''}inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-800 hover:bg-indigo-100`}
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
                             <span>{language === 'hi' ? 'पुनः आवेदन' : 'Re-apply'}</span>

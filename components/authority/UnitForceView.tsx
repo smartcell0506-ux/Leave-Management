@@ -942,8 +942,8 @@ export function UnitForceView() {
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-800">
                   {language === 'hi'
-                    ? 'बाहरी ड्यूटी (RJB / Yellow)'
-                    : 'Out-Duty (RJB / Yellow)'}
+                    ? 'बाहरी ड्यूटी'
+                    : 'Out-Duty'}
                 </span>
                 <MapPin className="h-4 w-4 text-amber-600" />
               </div>
@@ -1136,10 +1136,10 @@ export function UnitForceView() {
                 {language === 'hi' ? 'थाने पर उपस्थित' : 'Present at Unit'}
               </option>
               <option value="APPROVED_READY">
-                {language === 'hi' ? 'अवकाश स्वीकृत (रवानगी शेष)' : 'Approved (Not Departed)'}
+                {language === 'hi' ? 'स्वीकृत — रवानगी शेष' : 'Approved — Ready'}
               </option>
               <option value="OUT_DUTY">
-                {language === 'hi' ? 'बाहरी ड्यूटी (RJB / Yellow)' : 'Out-Duty (RJB / Yellow)'}
+                {language === 'hi' ? 'बाहरी ड्यूटी' : 'Out-Duty'}
               </option>
               <option value="ON_LEAVE">
                 {language === 'hi' ? 'अवकाश पर' : 'On Leave'}
@@ -1197,7 +1197,7 @@ export function UnitForceView() {
                         <span className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-800">
                           <Clock className="h-3 w-3" />
                           <span>
-                            {language === 'hi' ? 'स्वीकृत (रवानगी शेष)' : 'Approved (Not Out)'}
+                            {language === 'hi' ? 'स्वीकृत — रवानगी शेष' : 'Approved — Ready'}
                           </span>
                         </span>
                       ) : dutyStatus === 'OUT_DUTY' && activeDeployment ? (

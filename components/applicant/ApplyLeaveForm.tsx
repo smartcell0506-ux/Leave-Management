@@ -582,7 +582,7 @@ export function ApplyLeaveForm({
     const todayYmd = getTodayIstYmd();
     if (selectedLeaveType !== 'MEDICAL' && startDate < todayYmd) {
       return language === 'hi'
-        ? 'पिछली तिथि (Backdated) का आवेदन केवल चिकित्सा अवकाश (MEDICAL) हेतु अनुमन्य है।'
+        ? 'पिछली तिथि का आवेदन केवल चिकित्सा अवकाश (MEDICAL) हेतु अनुमन्य है।'
         : 'Backdated start date is only permitted for MEDICAL leave.';
     }
     return null;
@@ -1286,11 +1286,11 @@ export function ApplyLeaveForm({
                   <p className="text-[11px]">
                     {blockingBlackout
                       ? language === 'hi'
-                        ? 'इस अवधि में केवल आपातकालीन चिकित्सा (MEDICAL) अवकाश आवेदन ही अनुमन्य हैं।'
-                        : 'Only emergency MEDICAL leave applications are permitted during this restricted period.'
+                        ? 'इस अवधि में केवल चिकित्सा (MEDICAL) अवकाश अनुमन्य हैं।'
+                        : 'Only MEDICAL leave allowed during these dates.'
                       : language === 'hi'
-                        ? 'इस अवधि में विशेष परिस्थितियों में ही स्वीकृति संभव होगी।'
-                        : 'Approvals may be strictly scrutinized due to festival/VVIP duty deployment.'}
+                        ? 'विशेष परिस्थितियों में ही स्वीकृति संभव।'
+                        : 'High-alert duty period advisory.'}
                   </p>
                 </div>
               </div>
@@ -1407,9 +1407,7 @@ export function ApplyLeaveForm({
                 >
                   <span className="inline-flex items-center gap-1.5">
                     <MapPin className="h-3.5 w-3.5 text-slate-400" />
-                    {language === 'hi'
-                      ? 'अवकाश अवधि का पता (वैकल्पिक)'
-                      : 'Leave Address (Optional)'}
+                    {language === 'hi' ? 'अवकाश अवधि का पता' : 'Leave Address'}
                   </span>
                 </label>
                 <input
@@ -1434,9 +1432,7 @@ export function ApplyLeaveForm({
                 >
                   <span className="inline-flex items-center gap-1.5">
                     <Phone className="h-3.5 w-3.5 text-slate-400" />
-                    {language === 'hi'
-                      ? 'संपर्क मोबाइल नंबर (वैकल्पिक)'
-                      : 'Contact Mobile (Optional)'}
+                    {language === 'hi' ? 'संपर्क मोबाइल नंबर' : 'Contact Mobile'}
                   </span>
                 </label>
                 <input
@@ -1465,11 +1461,11 @@ export function ApplyLeaveForm({
                   <Paperclip className="h-3.5 w-3.5 text-slate-400" />
                   {selectedLeaveType === 'MEDICAL'
                     ? language === 'hi'
-                      ? 'मेडिकल पर्चा / प्रमाण-पत्र संलग्न करें (PDF/फोटो, अधिकतम 3MB)'
-                      : 'Medical Prescription / Certificate (Recommended · PDF/Image, max 3MB)'
+                      ? 'मेडिकल प्रमाण-पत्र (अधिकतम 3MB)'
+                      : 'Medical Certificate (max 3MB)'
                     : language === 'hi'
-                      ? 'सहायक दस्तावेज़ संलग्न करें — शादी कार्ड / परीक्षा प्रवेश पत्र (वैकल्पिक)'
-                      : 'Supporting Document — Card / Admit Card / Certificate (Optional · max 3MB)'}
+                      ? 'सहायक दस्तावेज़ (अधिकतम 3MB)'
+                      : 'Supporting Document (max 3MB)'}
                 </span>
               </label>
               <div className="mt-1.5 flex flex-wrap items-center gap-3">

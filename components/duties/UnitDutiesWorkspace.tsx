@@ -923,8 +923,8 @@ export function UnitDutiesWorkspace({
             <MapPin className="h-3.5 w-3.5 text-amber-300" />
             <span>
               {language === 'hi'
-                ? 'बाहरी ड्यूटी रवानगी (RJB / Yellow)'
-                : 'Mark Out-Duty (RJB / Yellow)'}
+                ? 'बाहरी ड्यूटी रवानगी'
+                : 'Mark Out-Duty'}
             </span>
           </button>
         </div>
@@ -941,7 +941,7 @@ export function UnitDutiesWorkspace({
 
         <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3.5">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-rose-700">
-            {language === 'hi' ? 'अवकाश पर (Out)' : 'On Leave'}
+            {language === 'hi' ? 'अवकाश पर' : 'On Leave'}
           </p>
           <p className="mt-1 text-2xl font-bold text-rose-800">{metrics.totalOutLeave}</p>
         </div>
@@ -1589,7 +1589,7 @@ export function UnitDutiesWorkspace({
                   type="text"
                   value={bulkPostNote}
                   onChange={(e) => setBulkPostNote(e.target.value)}
-                  placeholder={language === 'hi' ? 'वैकल्पिक विवरण (जैसे चौकी नाम)' : 'Optional note'}
+                  placeholder={language === 'hi' ? 'विवरण / चौकी नाम' : 'Note / post name'}
                   className="min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs sm:h-8 sm:min-h-0 sm:w-44"
                 />
                 <button
@@ -2492,7 +2492,7 @@ export function UnitDutiesWorkspace({
           </div>
           <div>
             <label className="text-xs font-semibold text-slate-700">
-              {language === 'hi' ? 'टिप्पणी (वैकल्पिक)' : 'Remarks (Optional)'}
+              {language === 'hi' ? 'टिप्पणी' : 'Remarks'}
             </label>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               {[
@@ -2717,7 +2717,7 @@ export function UnitDutiesWorkspace({
 
           <div>
             <label className="text-xs font-semibold text-slate-700">
-              {language === 'hi' ? 'हिन्दी नाम (वैकल्पिक)' : 'Hindi Name (Optional)'}
+              {language === 'hi' ? 'हिन्दी नाम' : 'Hindi Name'}
             </label>
             <input
               type="text"

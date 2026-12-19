@@ -557,7 +557,7 @@ export function LoginForm() {
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              {language === 'hi' ? 'थाना / टिप्पणी (वैकल्पिक)' : 'Unit / Remarks (Optional)'}
+              {language === 'hi' ? 'थाना / टिप्पणी' : 'Unit / Remarks'}
             </label>
             <input
               type="text"

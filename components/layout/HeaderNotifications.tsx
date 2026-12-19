@@ -133,7 +133,7 @@ async function loadRoleAlerts(
         severity: 'warning',
         count: openReports,
         titleEn: `${openReports} Unit Force Discrepancy Report(s)`,
-        titleHi: `${openReports} बल विसंगति रिपोर्ट (SHO)`,
+        titleHi: `${openReports} बल विसंगति रिपोर्ट`,
         detailEn: 'From SHO / Incharge',
         detailHi: 'थानाध्यक्ष / प्रभारी द्वारा',
         href: '/admin/transfer-requests?tab=discrepancies',

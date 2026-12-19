@@ -228,7 +228,7 @@ export function OfficerSearchCombobox({
             setSearchQuery(e.target.value);
             setIsOpen(true);
           }}
-          placeholder="Search by Name, PNO, CUG/Mobile, or Seat/Email (e.g. co_city)..."
+          placeholder="Search by Name, PNO, Mobile, or Seat..."
           className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white py-2 pr-9 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:outline-none"
         />
         {isSearching && (
@@ -240,11 +240,11 @@ export function OfficerSearchCombobox({
         <div className="max-h-52 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-sm">
           {isSearching && results.length === 0 ? (
             <p className="px-3.5 py-3 text-xs text-slate-500">
-              Searching personnel directory...
+              Searching...
             </p>
           ) : results.length === 0 ? (
             <p className="px-3.5 py-3 text-xs text-slate-500">
-              No active personnel matched your search.
+              No matching personnel.
             </p>
           ) : (
             <ul className="divide-y divide-slate-100">

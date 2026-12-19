@@ -1487,7 +1487,7 @@ export function MasterLeaveTrackerView({
                         className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-800"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
-                        <span>{language === 'hi' ? 'वापसी (Recall)' : 'Duty Recall'}</span>
+                        <span>{language === 'hi' ? 'ड्यूटी वापसी' : 'Duty Recall'}</span>
                       </button>
                     )}
                   </div>
@@ -1744,7 +1744,7 @@ export function MasterLeaveTrackerView({
                             >
                               <RotateCcw className="h-3.5 w-3.5" />
                               <span>
-                                {language === 'hi' ? 'ड्यूटी पर वापसी (Recall)' : 'Duty Recall'}
+                                {language === 'hi' ? 'ड्यूटी वापसी' : 'Duty Recall'}
                               </span>
                             </button>
                           )}

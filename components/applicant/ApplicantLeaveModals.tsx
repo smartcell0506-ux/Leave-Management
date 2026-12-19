@@ -488,8 +488,8 @@ export function ApplicantLeaveModals({
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
               {language === 'hi'
-                ? 'निरस्त करने का कारण (वैकल्पिक)'
-                : 'Cancellation Reason (Optional)'}
+                ? 'निरस्त करने का कारण'
+                : 'Cancellation Reason'}
             </label>
             <textarea
               rows={2}

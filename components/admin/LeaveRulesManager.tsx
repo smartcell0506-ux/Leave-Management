@@ -50,7 +50,7 @@ const LEAVE_TYPE_LABELS: Record<LeaveType, { en: string; hi: string }> = {
   CL: { en: 'Casual Leave (CL)', hi: 'आकस्मिक अवकाश (CL)' },
   EL: { en: 'Earned Leave (EL)', hi: 'उपार्जित अवकाश (EL)' },
   CCL: { en: 'Child Care Leave (CCL)', hi: 'बाल देखभाल अवकाश (CCL)' },
-  MEDICAL: { en: 'Medical Leave', hi: 'चिकित्सा अवकाश (Medical)' },
+  MEDICAL: { en: 'Medical Leave', hi: 'चिकित्सा अवकाश' },
 };
 
 type RulesSectionTab = 'RULES' | 'SLA' | 'BLACKOUT' | 'RANKS' | 'CATALOG' | 'ALL';
@@ -1083,8 +1083,8 @@ export function LeaveRulesManager() {
               </p>
               <p className="mt-1 text-xs text-slate-500">
                 {language === 'hi'
-                  ? 'नियम तय करने के लिए पहले रैंक सक्रिय करें।'
-                  : 'Activate at least one rank in Police Ranks to configure leave rules.'}
+                  ? 'पहले कोई रैंक सक्रिय करें।'
+                  : 'Activate a rank in Police Ranks first.'}
               </p>
             </div>
           ) : (
@@ -1571,12 +1571,7 @@ export function LeaveRulesManager() {
 
                   <div className="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
                     <p className="text-xs font-bold text-slate-800">
-                      {language === 'hi' ? 'असीमित (कोई समय-सीमा नहीं)' : 'Unlimited (No Time Limit)'}
-                    </p>
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      {language === 'hi'
-                        ? 'SSP डेस्क पर लंबित फ़ाइलें कभी भी अतिदेय या स्वतः एस्केलेट नहीं होतीं।'
-                        : 'Files at SSP Desk are never marked overdue or auto-escalated.'}
+                      {language === 'hi' ? 'कोई समय-सीमा नहीं' : 'No Time Limit'}
                     </p>
                   </div>
                 </div>
@@ -1601,7 +1596,7 @@ export function LeaveRulesManager() {
                   >
                     <p className="text-xs font-bold text-slate-900">
                       {language === 'hi'
-                        ? 'केवल अलर्ट और हाइलाइट दिखाएं (Alert Only)'
+                        ? 'केवल अलर्ट व हाइलाइट दिखाएं'
                         : 'Alert & Highlight Overdue Only'}
                     </p>
                     <p className="mt-0.5 text-[11px] text-slate-500">
@@ -1657,8 +1652,8 @@ export function LeaveRulesManager() {
               <div className="min-w-0 flex-1">
                 <h2 className="text-sm font-semibold text-slate-900">
                   {language === 'hi'
-                    ? 'त्योहार / VVIP अवकाश प्रतिबंध अवधि (Blackout Periods)'
-                    : 'Festival / VVIP Blackout & High-Alert Periods'}
+                    ? 'त्योहार / VVIP अवकाश प्रतिबंध अवधि'
+                    : 'Festival / VVIP Blackout Periods'}
                 </h2>
                 <p className="text-xs text-slate-500">
                   {language === 'hi'
@@ -2028,7 +2023,6 @@ export function LeaveRulesManager() {
         open={isModalOpen}
         onClose={() => !isModalSaving && setIsModalOpen(false)}
         title="Add / Edit Leave Rule"
-        subtitle="Authority limit 0 = forward-only."
       >
         <form onSubmit={handleModalSubmit} className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">

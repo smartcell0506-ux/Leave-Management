@@ -1726,8 +1726,8 @@ export function PendingApprovalsInbox({
                   disabled={isBulkProcessing}
                   placeholder={
                     language === 'hi'
-                      ? 'साझा टिप्पणी (वैकल्पिक)...'
-                      : 'Shared bulk remark (optional)...'
+                      ? 'साझा टिप्पणी...'
+                      : 'Shared bulk remark...'
                   }
                   className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0 sm:w-56"
                 />
@@ -2205,11 +2205,11 @@ export function PendingApprovalsInbox({
                     >
                       {requiresRemarks
                         ? language === 'hi'
-                          ? 'कारण / टिप्पणी (अनिवार्य)'
-                          : 'Reason / Remarks (Mandatory)'
+                          ? 'कारण / टिप्पणी *'
+                          : 'Reason / Remarks *'
                         : language === 'hi'
-                          ? 'टिप्पणी / निर्देश (वैकल्पिक)'
-                          : 'Remarks / Instructions (Optional)'}
+                          ? 'टिप्पणी / निर्देश'
+                          : 'Remarks / Instructions'}
                     </label>
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
                       {matchingChips.map((chip) => {
@@ -3003,11 +3003,11 @@ export function PendingApprovalsInbox({
             <div className="space-y-4">
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700 space-y-1">
                 <p>
-                  • {language === 'hi' ? 'सीधे स्वीकृत (Approve):' : 'Will Approve:'}{' '}
+                  • {language === 'hi' ? 'सीधे स्वीकृत:' : 'Will Approve:'}{' '}
                   <strong className="text-emerald-700">{approveCount}</strong>
                 </p>
                 <p>
-                  • {language === 'hi' ? 'संस्तुति कर अग्रेषित (Forward):' : 'Will Recommend & Forward:'}{' '}
+                  • {language === 'hi' ? 'संस्तुति कर अग्रेषित:' : 'Will Recommend & Forward:'}{' '}
                   <strong className="text-blue-700">{forwardCount}</strong>
                 </p>
                 {cautionCount > 0 && (

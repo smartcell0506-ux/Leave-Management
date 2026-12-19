@@ -585,8 +585,8 @@ export function ApplicantProfileView() {
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
               {issueType === 'OTHER'
                 ? language === 'hi'
-                  ? 'नया मोबाइल नंबर (वैकल्पिक)'
-                  : 'New Mobile Number (Optional)'
+                  ? 'नया मोबाइल नंबर'
+                  : 'New Mobile Number'
                 : issueType === 'EXTRA_STAFF'
                   ? language === 'hi'
                     ? 'सही वर्तमान थाना / इकाई का नाम'

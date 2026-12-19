@@ -75,7 +75,7 @@ export const translations: Record<Language, Translations> = {
   en: {
     portalName: 'Smart Police',
     portalSubtitle: 'Ayodhya Police Portal',
-    footerText: '© Ayodhya Police · Smart Cell',
+    footerText: '© Smart Police · Ayodhya Police | Design & Developed by Smart Cell Ayodhya',
     login: {
       heading: 'Smart Police · Leave Portal',
       identifierLabel: 'PNO / CUG / Seat Code / Email',
@@ -146,7 +146,7 @@ export const translations: Record<Language, Translations> = {
   hi: {
     portalName: 'Smart Police',
     portalSubtitle: 'अयोध्या पुलिस पोर्टल',
-    footerText: '© अयोध्या पुलिस · स्मार्ट सेल',
+    footerText: '© Smart Police · अयोध्या पुलिस | स्मार्ट सेल अयोध्या द्वारा डिज़ाइन एवं विकसित',
     login: {
       heading: 'Smart Police · अवकाश पोर्टल',
       identifierLabel: 'पीएनओ / CUG / सीट कोड / ईमेल',

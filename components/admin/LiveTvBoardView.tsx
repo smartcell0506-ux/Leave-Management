@@ -1021,8 +1021,8 @@ export function LiveTvBoardView({
               <span>
                 {countMode === 'OUT'
                   ? language === 'hi'
-                    ? 'मोड: केवल रवाना (GD Out)'
-                    : 'Mode: Out on Leave (GD)'
+                    ? 'मोड: केवल रवाना'
+                    : 'Mode: Out on Leave'
                   : language === 'hi'
                     ? 'मोड: रवाना + आज स्वीकृत'
                     : 'Mode: Out + Approved Today'}
@@ -1341,8 +1341,8 @@ export function LiveTvBoardView({
                               : 'ON LEAVE'
                             : row.shoStatus === 'APPROVED_READY'
                               ? language === 'hi'
-                                ? 'स्वीकृत (रवानगी शेष)'
-                                : 'Approved (Not Out)'
+                                ? 'स्वीकृत — रवानगी शेष'
+                                : 'Approved — Ready'
                               : row.shoStatus === 'OFFICE_DIRECT'
                                 ? language === 'hi'
                                   ? 'सीधा कार्यालय'
@@ -1419,20 +1419,20 @@ export function LiveTvBoardView({
                     </th>
                     <th className="px-3.5 py-2.5">
                       {language === 'hi'
-                        ? 'थाना प्रभारी / प्रमुख (SHO)'
-                        : 'Thana Prabhari (SHO)'}
+                        ? 'थाना प्रभारी'
+                        : 'Thana Prabhari / SHO'}
                     </th>
                     <th className="px-3 py-2.5 text-center">
-                      {language === 'hi' ? 'निरीक्षक (INSP)' : 'Inspector'}
+                      {language === 'hi' ? 'निरीक्षक' : 'Inspector'}
                     </th>
                     <th className="px-3 py-2.5 text-center">
-                      {language === 'hi' ? 'उ०नि० (SI)' : 'SI'}
+                      {language === 'hi' ? 'उ०नि०' : 'SI'}
                     </th>
                     <th className="px-3 py-2.5 text-center">
-                      {language === 'hi' ? 'मु०आ० (HC)' : 'Head Const.'}
+                      {language === 'hi' ? 'मु०आ०' : 'Head Const.'}
                     </th>
                     <th className="px-3 py-2.5 text-center">
-                      {language === 'hi' ? 'आरक्षी (CONST)' : 'Constable'}
+                      {language === 'hi' ? 'आरक्षी' : 'Constable'}
                     </th>
                     {hasOtherColumn && (
                       <th className="px-3 py-2.5 text-center">

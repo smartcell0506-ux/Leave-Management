@@ -2395,7 +2395,7 @@ export function MunshiGdDeskView() {
 
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Remarks (Optional)
+                Remarks
               </label>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {[
@@ -2658,7 +2658,7 @@ export function MunshiGdDeskView() {
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              {language === 'hi' ? 'टिप्पणी (वैकल्पिक)' : 'Remarks (Optional)'}
+              {language === 'hi' ? 'टिप्पणी' : 'Remarks'}
             </label>
             <textarea
               rows={2}

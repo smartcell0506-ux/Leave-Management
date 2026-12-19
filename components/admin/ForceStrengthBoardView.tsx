@@ -1288,7 +1288,7 @@ export function ForceStrengthBoardView({
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-lg font-bold tracking-tight sm:text-xl">
                 {language === 'hi'
-                  ? 'अयोध्या पुलिस — संपूर्ण बल, बाहरी ड्यूटी (RJB / Yellow) व कार्य-पद बोर्ड'
+                  ? 'अयोध्या पुलिस — संपूर्ण बल, बाहरी ड्यूटी व कार्य-पद बोर्ड'
                   : 'Ayodhya Police — Force Strength, Out-Duty & Station Posts'}
               </h1>
               <span
@@ -1513,8 +1513,8 @@ export function ForceStrengthBoardView({
               <span>
                 {countMode === 'OUT'
                   ? language === 'hi'
-                    ? 'मोड: केवल रवाना (GD Out)'
-                    : 'Mode: Out on Leave (GD)'
+                    ? 'मोड: केवल रवाना'
+                    : 'Mode: Out on Leave'
                   : language === 'hi'
                     ? 'मोड: रवाना + आज स्वीकृत'
                     : 'Mode: Out + Approved Today'}
@@ -1909,8 +1909,8 @@ export function ForceStrengthBoardView({
                               ? 'नियंत्रक अधिकारी'
                               : 'Reporting Head'
                             : language === 'hi'
-                              ? 'थाना प्रभारी (SHO)'
-                              : 'Thana Prabhari (SHO)'}
+                              ? 'थाना प्रभारी'
+                              : 'Thana Prabhari / SHO'}
                         </span>
                         <span className="font-bold">
                           {row.shoStatus === 'OVERSTAY'
@@ -2878,7 +2878,7 @@ export function ForceStrengthBoardView({
                               : 'OVERSTAY'
                             : leave.status === 'DEPARTED'
                               ? language === 'hi'
-                                ? 'अवकाश पर (GD Out)'
+                                ? 'अवकाश पर'
                                 : 'ON LEAVE'
                               : language === 'hi'
                                 ? 'स्वीकृत (रवानगी शेष)'

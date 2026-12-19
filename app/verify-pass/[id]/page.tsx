@@ -259,7 +259,7 @@ export default async function VerifyPassPage({
 
       <footer className="mx-auto mt-8 w-full max-w-xl text-center">
         <p className="text-xs text-slate-500">
-          © Ayodhya Police · Smart Cell
+          © Smart Police · Ayodhya Police | Design &amp; Developed by Smart Cell Ayodhya
         </p>
       </footer>
     </div>

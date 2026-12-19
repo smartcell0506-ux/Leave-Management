@@ -933,7 +933,7 @@ export function AdminDashboardView() {
             >
               <Download className="h-4 w-4 shrink-0" />
               <span>
-                {language === 'hi' ? 'रिपोर्ट निर्यात (CSV)' : 'Export CSV'}
+                {language === 'hi' ? 'CSV निर्यात' : 'Export CSV'}
               </span>
             </button>
           </div>

@@ -970,8 +970,8 @@ export function TransferForceRequestsView({
               </span>
               <span className="hidden sm:inline">
                 {language === 'hi'
-                  ? 'बल विसंगति रिपोर्ट (SHO)'
-                  : 'Force Discrepancy (SHO)'}
+                  ? 'बल विसंगति रिपोर्ट'
+                  : 'Force Discrepancy'}
               </span>
               <span
                 className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold sm:px-2 sm:text-[11px] ${

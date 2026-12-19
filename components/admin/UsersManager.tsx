@@ -1517,7 +1517,7 @@ export function UsersManager({
           >
             <option value="ALL">{language === 'hi' ? 'सभी इकाइयाँ' : 'All Units'}</option>
             <option value="SEAT_BASED">
-              {language === 'hi' ? 'मुख्यालय / सीट आधारित (GAZ)' : 'District / Seat-Based (No Unit)'}
+              {language === 'hi' ? 'मुख्यालय / सीट आधारित' : 'District / Seat-Based'}
             </option>
             {units.map((u) => (
               <option key={u.id} value={u.id}>
@@ -1689,7 +1689,7 @@ export function UsersManager({
               }}
               className="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
             >
-              {language === 'hi' ? 'केवल अधिकारी (AUTHORITY)' : 'View Officers (AUTHORITY)'}
+              {language === 'hi' ? 'केवल अधिकारी' : 'View Officers'}
             </button>
             <button
               type="button"
@@ -1699,7 +1699,7 @@ export function UsersManager({
               }}
               className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100"
             >
-              {language === 'hi' ? 'केवल मुंशी (MUNSHI)' : 'View GD Munshis (MUNSHI)'}
+              {language === 'hi' ? 'केवल मुंशी' : 'View GD Munshis'}
             </button>
             <button
               type="button"

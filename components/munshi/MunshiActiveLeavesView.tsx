@@ -978,7 +978,7 @@ export function MunshiActiveLeavesView() {
 
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Remarks (Optional)
+                Remarks
               </label>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {RETURN_QUICK_CHIPS.map((chip) => (

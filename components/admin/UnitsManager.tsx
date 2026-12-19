@@ -2183,9 +2183,6 @@ export function UnitsManager({
           <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
             <div>
               <p className="text-sm font-medium text-slate-900">Active Status</p>
-              <p className="text-xs text-slate-500">
-                Inactive units are hidden from routing &amp; new personnel assignment
-              </p>
             </div>
             <button
               type="button"
@@ -2258,8 +2255,8 @@ export function UnitsManager({
                 </p>
                 <p className="mt-1 text-[11px] text-slate-500">
                   {language === 'hi'
-                    ? 'इस इकाई के लिए अलग जीडी मुंशी नियुक्त करें'
-                    : 'Unit maintains its own GD register and appointed Munshi.'}
+                    ? 'अलग जीडी व मुंशी'
+                    : 'Separate GD & Munshi'}
                 </p>
               </button>
 
@@ -2279,8 +2276,8 @@ export function UnitsManager({
                 </p>
                 <p className="mt-1 text-[11px] text-slate-500">
                   {language === 'hi'
-                    ? 'रवानगी व आमद रिजर्व पुलिस लाइन आदि साझा जीडी पर दर्ज होगी'
-                    : 'Departure & return GD entries handled by a shared GD unit (e.g. Reserve Police Lines).'}
+                    ? 'साझा इकाई जीडी द्वारा'
+                    : 'Via shared host unit GD'}
                 </p>
               </button>
             </div>

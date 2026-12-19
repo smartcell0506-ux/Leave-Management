@@ -104,7 +104,7 @@ async function fetchApplicantFormContext(
 }> {
   const supabase = createClient();
 
-  triggerBackgroundLeaveMaintenance({ expire: true });
+  triggerBackgroundLeaveMaintenance({ expire: true, escalate: true });
 
   const rulesPromise = rankId
     ? supabase

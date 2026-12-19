@@ -342,6 +342,7 @@ export function AdminDashboardView() {
           triggerBackgroundLeaveMaintenance({
             expire: true,
             overstay: true,
+            escalate: true,
             onChanged: () => {
               if (!cancelled) void reloadData();
             },

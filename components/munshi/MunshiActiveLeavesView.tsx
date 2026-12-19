@@ -340,7 +340,9 @@ export function MunshiActiveLeavesView() {
         setApplicantsById(res.applicantsById);
         setRanksById(res.ranksById);
         triggerBackgroundLeaveMaintenance({
+          expire: true,
           overstay: true,
+          escalate: true,
           onChanged: () => {
             if (!cancelled) void reloadActiveLeaves(false);
           },

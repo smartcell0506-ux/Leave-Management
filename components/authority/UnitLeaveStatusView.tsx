@@ -436,6 +436,7 @@ export function UnitLeaveStatusView({
         triggerBackgroundLeaveMaintenance({
           expire: true,
           overstay: true,
+          escalate: true,
           onChanged: () => {
             if (!cancelled) void reloadStatus().catch(() => {});
           },

@@ -426,6 +426,7 @@ export function MunshiGdDeskView() {
         triggerBackgroundLeaveMaintenance({
           expire: true,
           overstay: true,
+          escalate: true,
           onChanged: () => {
             if (!cancelled) void reloadDesk(false);
           },

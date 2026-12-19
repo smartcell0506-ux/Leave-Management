@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { triggerBackgroundLeaveMaintenance } from '@/lib/supabase/background-sync';
 import { useToast } from '@/components/providers/ToastProvider';
 import {
   fetchApplicantHistoryData,
@@ -162,6 +163,14 @@ export function useApplicantLeaveSync(params: {
         setRoutingByUnitId(res.routingByUnitId);
         setRules(res.rules);
         onSyncRef.current?.(res.applications);
+        triggerBackgroundLeaveMaintenance({
+          expire: true,
+          overstay: true,
+          escalate: true,
+          onChanged: () => {
+            if (isMounted) void syncNow('focus');
+          },
+        });
       })
       .catch((err) => {
         if (!isMounted) return;

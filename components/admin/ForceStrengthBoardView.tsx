@@ -518,6 +518,7 @@ export function ForceStrengthBoardView({
         triggerBackgroundLeaveMaintenance({
           expire: true,
           overstay: true,
+          escalate: true,
           onChanged: () => void syncBoardRef.current?.('realtime'),
         });
       })

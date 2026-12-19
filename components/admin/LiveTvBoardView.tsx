@@ -412,6 +412,7 @@ export function LiveTvBoardView({
         triggerBackgroundLeaveMaintenance({
           expire: true,
           overstay: true,
+          escalate: true,
           onChanged: () => void syncBoardRef.current?.('realtime'),
         });
       })

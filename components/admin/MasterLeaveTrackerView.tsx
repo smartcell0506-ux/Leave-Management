@@ -24,7 +24,10 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
-import { triggerBackgroundLeaveMaintenance } from '@/lib/supabase/background-sync';
+import {
+  runForcedSlaSync,
+  triggerBackgroundLeaveMaintenance,
+} from '@/lib/supabase/background-sync';
 import { fetchAllRange } from '@/lib/supabase/pagination';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useLanguage } from '@/components/providers/LanguageProvider';
@@ -338,6 +341,7 @@ export function MasterLeaveTrackerView({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [includeAllHistory, setIncludeAllHistory] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isSyncingSla, setIsSyncingSla] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const actionLockRef = useRef(false);
 
@@ -430,6 +434,7 @@ export function MasterLeaveTrackerView({
           triggerBackgroundLeaveMaintenance({
             expire: true,
             overstay: true,
+            escalate: true,
             onChanged: () => {
               if (!cancelled) void loadData();
             },
@@ -684,6 +689,30 @@ export function MasterLeaveTrackerView({
     unitFilter,
     searchQuery,
   ]);
+
+  async function handleRunSlaSync() {
+    if (isSyncingSla) return;
+    setIsSyncingSla(true);
+    try {
+      const res = await runForcedSlaSync();
+      await loadData();
+      toast.success(
+        language === 'hi'
+          ? 'SLA एस्केलेशन व एक्सपायरी सिंक पूर्ण'
+          : '24h SLA Escalation & Sync Complete',
+        language === 'hi'
+          ? `एस्केलेट: ${res.escalated_count} · स्वतः निरस्त: ${res.expired_count} · ओवरस्टे: ${res.overstay_count}`
+          : `Escalated: ${res.escalated_count} · Auto-Expired: ${res.expired_count} · Overstay: ${res.overstay_count}`
+      );
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'SLA सिंक असफल रहा' : 'SLA sync failed',
+        err instanceof Error ? err.message : undefined
+      );
+    } finally {
+      setIsSyncingSla(false);
+    }
+  }
 
   async function handleRemindOfficer(app: LeaveApplication) {
     if (!data || actionLockRef.current) return;
@@ -971,11 +1000,30 @@ export function MasterLeaveTrackerView({
 
           <button
             type="button"
+            onClick={() => void handleRunSlaSync()}
+            disabled={isLoading || isRefreshing || isSyncingSla}
+            className="inline-flex min-h-[40px] items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-amber-200 bg-amber-50 px-3.5 text-xs font-semibold text-amber-800 shadow-2xs transition-colors hover:bg-amber-100 disabled:opacity-60 sm:h-9 sm:min-h-0"
+          >
+            <Clock className={`h-3.5 w-3.5 ${isSyncingSla ? 'animate-spin' : ''}`} />
+            <span className="sm:hidden">{language === 'hi' ? 'SLA सिंक' : 'SLA Sync'}</span>
+            <span className="hidden sm:inline">
+              {isSyncingSla
+                ? language === 'hi'
+                  ? 'सिंक हो रहा है...'
+                  : 'Syncing SLA...'
+                : language === 'hi'
+                  ? 'SLA / ऑटो-एस्केलेट सिंक'
+                  : 'Run SLA & Escalate Sync'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setIsRefreshing(true);
               void loadData();
             }}
-            disabled={isLoading || isRefreshing}
+            disabled={isLoading || isRefreshing || isSyncingSla}
             className="inline-flex min-h-[40px] items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60 sm:h-9 sm:min-h-0"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />

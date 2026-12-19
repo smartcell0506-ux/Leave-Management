@@ -726,6 +726,7 @@ export function PendingApprovalsInbox({
         setData(res);
         triggerBackgroundLeaveMaintenance({
           expire: true,
+          escalate: true,
           onChanged: () => {
             if (!cancelled) void reloadInbox();
           },

@@ -456,13 +456,11 @@ export function ActionHistoryView() {
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
               {language === 'hi' ? 'कार्यवाही इतिहास' : 'Action History'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {seat
-                ? `${language === 'hi' ? seat.title_hi : seat.title_en} (${seat.seat_code})`
-                : language === 'hi'
-                  ? 'आपके पद द्वारा की गई सभी अवकाश कार्यवाहियाँ'
-                  : 'Audit log of all leave decisions recorded from your seat'}
-            </p>
+            {seat && (
+              <p className="text-xs text-slate-500">
+                {`${language === 'hi' ? seat.title_hi : seat.title_en} (${seat.seat_code})`}
+              </p>
+            )}
           </div>
         </div>
 
@@ -935,7 +933,7 @@ export function ActionHistoryView() {
                               : 'Recommended'
                             : log.action === 'NOT_RECOMMEND' || log.action === 'NOT_RECOMMENDED'
                               ? language === 'hi'
-                                ? 'असंस्तुत (Not Recommended)'
+                                ? 'असंस्तुत'
                                 : 'Not Recommended'
                               : log.action === 'REJECT'
                                 ? language === 'hi'

@@ -1400,7 +1400,7 @@ export function ForceStrengthBoardView({
                 }`}
               >
                 <option value="ALL">
-                  {language === 'hi' ? 'सभी सर्किल (Circle Wise)' : 'All Circles'}
+                  {language === 'hi' ? 'सभी सर्किल' : 'All Circles'}
                 </option>
                 {circleOptions.map((c) => (
                   <option key={c.circleKey} value={c.circleKey}>
@@ -1508,11 +1508,6 @@ export function ForceStrengthBoardView({
                     ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
-              title={
-                language === 'hi'
-                  ? 'रवाना हो चुके बनाम आज से स्वीकृत शामिल करें'
-                  : 'Toggle between physically departed vs departed + approved today'
-              }
             >
               <Users className="h-3.5 w-3.5 shrink-0" />
               <span>
@@ -1650,13 +1645,10 @@ export function ForceStrengthBoardView({
           }`}
         >
           <p className="text-[10px] font-bold uppercase tracking-wider">
-            RJB Duty
+            {language === 'hi' ? 'राम जन्मभूमि ड्यूटी' : 'RJB Duty'}
           </p>
           <p className="mt-1 text-2xl font-extrabold sm:text-3xl">
             {isLoading ? '—' : summary.rjbTotal}
-          </p>
-          <p className="mt-0.5 text-[10px] opacity-80">
-            {language === 'hi' ? 'राम जन्मभूमि ड्यूटी' : 'RJB deployed'}
           </p>
         </div>
 
@@ -1668,13 +1660,10 @@ export function ForceStrengthBoardView({
           }`}
         >
           <p className="text-[10px] font-bold uppercase tracking-wider">
-            Yellow Zone
+            {language === 'hi' ? 'येलो ज़ोन ड्यूटी' : 'Yellow Zone'}
           </p>
           <p className="mt-1 text-2xl font-extrabold sm:text-3xl">
             {isLoading ? '—' : summary.yellowTotal}
-          </p>
-          <p className="mt-0.5 text-[10px] opacity-80">
-            {language === 'hi' ? 'येलो ज़ोन ड्यूटी' : 'Yellow zone'}
           </p>
         </div>
 
@@ -1753,15 +1742,11 @@ export function ForceStrengthBoardView({
                 ? summary.overstayTotal
                 : summary.approvedReadyTotal}
           </p>
-          <p className="mt-0.5 text-[10px] opacity-70">
-            {summary.overstayTotal > 0
-              ? language === 'hi'
-                ? 'तत्काल संज्ञान लें'
-                : 'Late returnees'
-              : language === 'hi'
-                ? 'GD रवानगी प्रतीक्षित'
-                : 'Pending GD dep.'}
-          </p>
+          {summary.overstayTotal === 0 && (
+            <p className="mt-0.5 text-[10px] opacity-70">
+              {language === 'hi' ? 'GD रवानगी प्रतीक्षित' : 'Pending GD dep.'}
+            </p>
+          )}
         </div>
       </section>
 
@@ -1789,18 +1774,11 @@ export function ForceStrengthBoardView({
           className={`flex flex-col items-center justify-center gap-3 rounded-2xl border p-8 text-center shadow-2xs ${cardSurface}`}
         >
           <Users className="h-9 w-9 opacity-40" />
-          <div>
-            <p className="text-sm font-bold">
-              {language === 'hi'
-                ? 'चयनित फ़िल्टर से कोई इकाई नहीं मिली'
-                : 'No units match the selected filters'}
-            </p>
-            <p className="mt-1 text-xs opacity-70">
-              {language === 'hi'
-                ? 'कृपया खोज शब्द, सर्किल या टैब बदलकर देखें।'
-                : 'Try adjusting your search query, circle filter, or unit scope tab.'}
-            </p>
-          </div>
+          <p className="text-sm font-bold">
+            {language === 'hi'
+              ? 'चयनित फ़िल्टर से कोई इकाई नहीं मिली'
+              : 'No units match filters'}
+          </p>
           {(searchQuery || circleFilter !== 'ALL' || unitTab !== 'ALL') && (
             <div className="flex flex-wrap items-center justify-center gap-2">
               {searchQuery && unitTab !== 'ALL' && (
@@ -1813,9 +1791,7 @@ export function ForceStrengthBoardView({
                   }}
                   className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 transition-colors hover:bg-amber-100"
                 >
-                  {language === 'hi'
-                    ? 'सभी इकाइयों (All Units) में खोजें'
-                    : 'Search All Units'}
+                  {language === 'hi' ? 'सभी इकाइयों में खोजें' : 'Search All Units'}
                 </button>
               )}
               <button
@@ -2104,9 +2080,7 @@ export function ForceStrengthBoardView({
                       {language === 'hi' ? 'अन्य बाहर' : 'Ext. Oth'}
                     </th>
                     <th className="px-2.5 py-2.5">
-                      {language === 'hi'
-                        ? 'थाना डेस्क (SSI / CCTNS / GD / माल.)'
-                        : 'Station Desk Roles'}
+                      {language === 'hi' ? 'थाना डेस्क' : 'Station Desk Roles'}
                     </th>
                     <th className="px-3 py-2.5 text-right text-emerald-500">
                       {language === 'hi' ? 'वास्तविक उपलब्ध (%)' : 'Actual Present (%)'}
@@ -2203,11 +2177,6 @@ export function ForceStrengthBoardView({
                             type="button"
                             onClick={() => setSelectedUnitId(row.unit.id)}
                             className="group text-left"
-                            title={
-                              language === 'hi'
-                                ? 'कार्मिक विवरण देखने के लिए क्लिक करें'
-                                : 'Click to view unit personnel breakdown'
-                            }
                           >
                             <p
                               className={`inline-flex items-center gap-1 font-bold group-hover:underline ${
@@ -2730,9 +2699,7 @@ export function ForceStrengthBoardView({
               </h3>
               {selectedUnitDetails.outDutyMembers.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-slate-200 px-3 py-3 text-xs text-slate-500">
-                  {language === 'hi'
-                    ? 'वर्तमान में कोई भी कार्मिक बाहरी ड्यूटी पर नहीं है।'
-                    : 'No personnel currently deployed on out-duty.'}
+                  {language === 'hi' ? 'कोई तैनात नहीं' : 'None deployed'}
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
@@ -2828,9 +2795,7 @@ export function ForceStrengthBoardView({
               </h3>
               {selectedUnitDetails.leaveMembers.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-slate-200 px-3 py-3 text-xs text-slate-500">
-                  {language === 'hi'
-                    ? 'कोई सक्रिय अवकाश रिकॉर्ड नहीं है।'
-                    : 'No active leave records in this unit.'}
+                  {language === 'hi' ? 'कोई अवकाश नहीं' : 'No active leave'}
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
@@ -2935,9 +2900,7 @@ export function ForceStrengthBoardView({
               </h3>
               {selectedUnitDetails.stationDeskMembers.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-slate-200 px-3 py-3 text-xs text-slate-500">
-                  {language === 'hi'
-                    ? 'कोई थाना डेस्क पद निर्दिष्ट नहीं है।'
-                    : 'No station desk posts assigned among present personnel.'}
+                  {language === 'hi' ? 'कोई पद निर्दिष्ट नहीं' : 'None assigned'}
                 </p>
               ) : (
                 <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
@@ -3061,13 +3024,8 @@ export function ForceStrengthBoardView({
           maxWidthClass="max-w-5xl"
           title={
             language === 'hi'
-              ? 'इकाई डेस्क पद व बाहरी ड्यूटी (RJB / Yellow Zone) प्रबंधन'
-              : 'Manage Unit Desk Posts & Out-Duty (RJB / Yellow Zone)'
-          }
-          subtitle={
-            language === 'hi'
-              ? 'किसी भी थाने या शाखा के कार्मिकों को SSI, CCTNS, GD, मालखाना या RJB / Yellow Zone ड्यूटी टैग करें'
-              : 'Assign Station Desk roles (SSI, CCTNS, GD, Malkhana) or mark RJB / Yellow Zone deployments for any unit'
+              ? 'डेस्क व बाहरी ड्यूटी प्रबंधन'
+              : 'Unit Desk & Out-Duty Manager'
           }
         >
           {dutyManagerState.open && (

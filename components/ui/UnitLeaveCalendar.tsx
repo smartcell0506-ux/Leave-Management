@@ -200,18 +200,18 @@ export function UnitLeaveCalendar({ entries }: UnitLeaveCalendarProps) {
         <h3 className="text-sm font-semibold text-slate-900">
           {formatDisplayDate(selectedYmd, language)}
         </h3>
-        <p className="mt-0.5 text-xs text-slate-500">
-          {selectedEntries.length}{' '}
-          {language === 'hi'
-            ? 'कार्मिक इस तिथि को अवकाश / रवानगी पर'
-            : 'personnel on / approved for leave'}
-        </p>
+        {selectedEntries.length > 0 && (
+          <p className="mt-0.5 text-xs text-slate-500">
+            {selectedEntries.length}{' '}
+            {language === 'hi' ? 'अवकाश पर' : 'on leave'}
+          </p>
+        )}
 
         {selectedEntries.length === 0 ? (
           <div className="mt-6 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-8 text-center text-xs text-slate-500">
             {language === 'hi'
-              ? 'इस तिथि को कोई कार्मिक अवकाश पर नहीं है।'
-              : 'No personnel away on this date.'}
+              ? 'कोई अवकाश पर नहीं।'
+              : 'No one on leave.'}
           </div>
         ) : (
           <div className="mt-3 max-h-[380px] space-y-2 overflow-y-auto pr-1">

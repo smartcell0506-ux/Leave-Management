@@ -64,25 +64,25 @@ const LIVE_STATUS_LABELS: Record<
 > = {
   PENDING: {
     en: 'Pending',
-    hi: 'विचाराधीन (Pending)',
+    hi: 'विचाराधीन',
     pillClass: 'border-amber-300 bg-amber-50 text-amber-800',
     cardBorderClass: 'border-amber-300',
   },
   APPROVED: {
     en: 'Approved',
-    hi: 'स्वीकृत (Approved)',
+    hi: 'स्वीकृत',
     pillClass: 'border-emerald-300 bg-emerald-50 text-emerald-700',
     cardBorderClass: 'border-emerald-300',
   },
   DEPARTED: {
     en: 'On Leave',
-    hi: 'अवकाश पर (On Leave)',
+    hi: 'अवकाश पर',
     pillClass: 'border-sky-300 bg-sky-50 text-sky-700',
     cardBorderClass: 'border-sky-300',
   },
   OVERSTAY: {
     en: 'Overstay',
-    hi: 'ओवरस्टे (Overstay)',
+    hi: 'ओवरस्टे',
     pillClass: 'border-rose-400 bg-rose-50 text-rose-800',
     cardBorderClass: 'border-rose-400',
   },
@@ -227,8 +227,8 @@ export function ActiveLeaveTrackerCard({
             <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 sm:mt-0" />
             <span>
               {language === 'hi'
-                ? `वर्तमान स्थिति: ${seatTitle} के पास विचाराधीन · ${pendingSince} से`
-                : `Currently At: Pending with ${seatTitle} · For ${pendingSince}`}
+                ? `${seatTitle} के पास विचाराधीन · ${pendingSince}`
+                : `Pending with ${seatTitle} · ${pendingSince}`}
             </span>
           </div>
         )}
@@ -238,8 +238,8 @@ export function ActiveLeaveTrackerCard({
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 sm:mt-0" />
             <span>
               {language === 'hi'
-                ? 'स्वीकृत — रवानगी के लिए मुंशी जीडी डेस्क पर संपर्क करें'
-                : 'Approved — Visit your Unit Munshi GD Desk for Ravanagi (Departure)'}
+                ? 'रवानगी के लिए मुंशी जीडी डेस्क पर संपर्क करें'
+                : 'Visit Unit Munshi GD Desk for departure (Ravanagi)'}
             </span>
           </div>
         )}
@@ -249,8 +249,8 @@ export function ActiveLeaveTrackerCard({
             <PlaneTakeoff className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 sm:mt-0" />
             <span>
               {language === 'hi'
-                ? `अवकाश पर (रवानगी दर्ज) — आमद की अंतिम समय-सीमा: ${returnDeadlineLabel}`
-                : `On Leave (Departed) — Return Deadline: ${returnDeadlineLabel}`}
+                ? `आमद अंतिम समय-सीमा: ${returnDeadlineLabel}`
+                : `Return Deadline: ${returnDeadlineLabel}`}
             </span>
           </div>
         )}
@@ -260,8 +260,8 @@ export function ActiveLeaveTrackerCard({
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 sm:mt-0" />
             <span>
               {language === 'hi'
-                ? `ओवरस्टे अलर्ट — आमद समय-सीमा (${returnDeadlineLabel}) पार हो चुकी है। तुरंत मुंशी जीडी डेस्क पर आमद दर्ज कराएं।`
-                : `Overstay Alert — Past Return Deadline (${returnDeadlineLabel}). Report to Munshi GD Desk immediately.`}
+                ? `आमद समय-सीमा (${returnDeadlineLabel}) पार। तुरंत मुंशी जीडी डेस्क पर आमद दर्ज कराएं।`
+                : `Past Return Deadline (${returnDeadlineLabel}). Report to Munshi GD Desk immediately.`}
             </span>
           </div>
         )}
@@ -319,13 +319,8 @@ export function ActiveLeaveTrackerCard({
             }`}
           >
             <Printer className="h-4 w-4" />
-            <span className="sm:hidden">
+            <span>
               {language === 'hi' ? 'अवकाश पास (PDF)' : 'Leave Pass (PDF)'}
-            </span>
-            <span className="hidden sm:inline">
-              {language === 'hi'
-                ? 'अवकाश पास प्रिंट / डाउनलोड (QR PDF)'
-                : 'Print / Download Leave Pass (QR PDF)'}
             </span>
           </button>
         </div>
@@ -355,21 +350,12 @@ export function ActiveLeaveTrackerCard({
                 </span>
               </button>
             ) : (
-              <div className="flex flex-col items-start sm:items-end gap-1">
-                <span className="inline-flex min-h-[40px] w-full cursor-not-allowed items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-3 text-[11px] font-medium text-slate-500 sm:h-9 sm:min-h-0 sm:w-auto">
-                  <XCircle className="h-3.5 w-3.5" />
-                  <span>
-                    {language === 'hi'
-                      ? 'समीक्षा में (निरस्त लॉक)'
-                      : 'Withdraw Locked (In Review)'}
-                  </span>
+              <span className="inline-flex min-h-[40px] w-full cursor-not-allowed items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-3 text-[11px] font-medium text-slate-500 sm:h-9 sm:min-h-0 sm:w-auto">
+                <XCircle className="h-3.5 w-3.5" />
+                <span>
+                  {language === 'hi' ? 'समीक्षा में (लॉक)' : 'In Review (Locked)'}
                 </span>
-                <p className="text-[10px] text-slate-500">
-                  {language === 'hi'
-                    ? 'अधिकारी द्वारा कार्यवाही दर्ज होने के बाद वापस नहीं लिया जा सकता'
-                    : 'Locked because an officer has already acted on this leave'}
-                </p>
-              </div>
+              </span>
             )}
           </div>
         )}

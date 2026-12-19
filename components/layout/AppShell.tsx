@@ -877,7 +877,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       setPendingSidebarNav({ href: targetHref, fromPath: pathname });
                     }
                   }}
-                      title={label}
+                      title={isCollapsed ? label : undefined}
                       className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
                         isCollapsed ? 'lg:justify-center lg:px-2' : ''
                       } ${
@@ -1000,11 +1000,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
             </Link>
 
-            <div className="hidden lg:block">
-              <p className="truncate text-xs font-medium text-slate-500">
-                {t.portalName} &middot; {t.portalSubtitle}
-              </p>
-            </div>
+            {isCollapsed && (
+              <div className="hidden lg:block">
+                <p className="truncate text-xs font-medium text-slate-500">
+                  {t.portalName} &middot; {t.portalSubtitle}
+                </p>
+              </div>
+            )}
           </div>
 
           <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2">
@@ -1152,8 +1154,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         <Download className="h-4 w-4 text-sky-600" />
                         <span>
                           {language === 'hi'
-                            ? 'मोबाइल ऐप इंस्टॉल करें'
-                            : 'Install Mobile App'}
+                            ? 'ऐप इंस्टॉल करें'
+                            : 'Install App'}
                         </span>
                       </button>
                     )}
@@ -1211,8 +1213,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-slate-500">
                 {language === 'hi'
-                  ? 'आपका खाता वर्तमान में निष्क्रिय है। कृपया स्मार्ट सेल (सुपर एडमिन) से संपर्क करें।'
-                  : 'Your account is currently marked inactive. Please contact Smart Cell (Super Admin), Ayodhya.'}
+                  ? 'सक्रिय करने हेतु स्मार्ट सेल (सुपर एडमिन) से संपर्क करें।'
+                  : 'Contact Smart Cell (Super Admin), Ayodhya to reactivate.'}
               </p>
               <button
                 type="button"
@@ -1239,8 +1241,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <p className="mt-2 text-sm leading-relaxed text-slate-500">
                 {profileError
                   ? language === 'hi'
-                    ? 'नेटवर्क या सर्वर अद्यतन के कारण डेटा लोड नहीं हो सका। कृपया पुनः प्रयास करें।'
-                    : 'A temporary network or server refresh prevented loading your session. Please retry or sign in again.'
+                    ? 'सत्र लोड नहीं हो सका। पुनः प्रयास करें।'
+                    : 'Could not load session. Retry or sign in again.'
                   : t.placeholders.profileMissingDesc}
               </p>
               <div className="mt-6 flex flex-col justify-center gap-2.5 sm:flex-row">
@@ -1314,7 +1316,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <Modal
         open={isPasswordModalOpen}
         onClose={() => !isUpdatingPassword && setIsPasswordModalOpen(false)}
-        title={language === 'hi' ? 'अपना पासवर्ड बदलें' : 'Change Your Password'}
+        title={language === 'hi' ? 'पासवर्ड बदलें' : 'Change Password'}
         subtitle={
           profile
             ? profile.pno_number
@@ -1350,7 +1352,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 disabled={isUpdatingPassword}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Enter new password"
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2 pr-10 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
               />
               <button
@@ -1381,7 +1382,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               disabled={isUpdatingPassword}
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="Re-enter new password"
               className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
             />
           </div>

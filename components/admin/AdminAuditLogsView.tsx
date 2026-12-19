@@ -269,11 +269,6 @@ export function AdminAuditLogsView() {
                 ? 'सुरक्षा एवं प्रशासनिक ऑडिट लॉग'
                 : 'Security & Admin Audit Logs'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'प्रोफ़ाइल, सीट, इकाई, रूटिंग, जीडी डेस्क, नियम व पासवर्ड बदलावों का अपरिवर्तनीय रिकॉर्ड'
-                : 'Immutable activity trail across profile, seat, unit, routing, GD desk, rule, blackout, transfer, and password changes'}
-            </p>
           </div>
         </div>
 
@@ -425,8 +420,8 @@ export function AdminAuditLogsView() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
           <span>
             {language === 'hi'
-              ? `दिखाए जा रहे लॉग: ${filteredLogs.length} / ${logs.length}`
-              : `Showing ${filteredLogs.length} of ${logs.length} loaded entries`}
+              ? `लॉग: ${filteredLogs.length} / ${logs.length}`
+              : `Showing ${filteredLogs.length} of ${logs.length}`}
           </span>
           {hasActiveFilters && (
             <button
@@ -472,8 +467,8 @@ export function AdminAuditLogsView() {
       ) : filteredLogs.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center text-xs text-slate-500">
           {language === 'hi'
-            ? 'वर्तमान फ़िल्टर के लिए कोई प्रशासनिक ऑडिट लॉग नहीं मिला।'
-            : 'No audit log entries match the current filter.'}
+            ? 'कोई ऑडिट लॉग नहीं मिला।'
+            : 'No matching audit logs.'}
         </div>
       ) : (
         <div className="space-y-3 pb-24 md:pb-8">

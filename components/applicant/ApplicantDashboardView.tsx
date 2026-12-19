@@ -280,7 +280,7 @@ export function ApplicantDashboardView() {
                 : `Welcome, ${profile.full_name}`}
             </h1>
             <p className="mt-0.5 text-xs text-slate-500">
-              {rankDisplay} · {unitDisplay}
+              PNO: <span className="font-mono font-medium text-slate-700">{profile.pno_number}</span> · {rankDisplay} · {unitDisplay}
             </p>
           </div>
         </div>
@@ -361,44 +361,8 @@ export function ApplicantDashboardView() {
         />
       )}
 
-      {/* User Details & Leave Quota Strip */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
-        {/* Compact Profile Details Row */}
-        <div className="grid grid-cols-2 gap-4 border-b border-slate-100 pb-4 sm:grid-cols-4">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {language === 'hi' ? 'पूरा नाम / Full Name' : 'Full Name'}
-            </p>
-            <p className="mt-0.5 truncate text-sm font-semibold text-slate-900">
-              {profile.full_name}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {language === 'hi' ? 'पीएनओ / PNO Number' : 'PNO Number'}
-            </p>
-            <p className="mt-0.5 font-mono text-sm font-semibold text-slate-800">
-              {profile.pno_number}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {language === 'hi' ? 'पद / Rank' : 'Rank'}
-            </p>
-            <p className="mt-0.5 truncate text-sm font-medium text-slate-800">
-              {rankDisplay}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {language === 'hi' ? 'थाना / इकाई' : 'Unit / Thana'}
-            </p>
-            <p className="mt-0.5 truncate text-sm font-medium text-slate-800">
-              {unitDisplay}
-            </p>
-          </div>
-        </div>
-
+      {/* Leave Quota Strip */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
         {/* 4 Clean Metric Pills */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-xl border border-[#0F2744]/15 bg-[#0F2744]/[0.03] px-4 py-3">
@@ -545,11 +509,6 @@ export function ApplicantDashboardView() {
               {language === 'hi'
                 ? 'अभी तक कोई अवकाश आवेदन दर्ज नहीं है'
                 : 'No leave applications yet'}
-            </p>
-            <p className="mt-1 text-xs text-slate-500">
-              {language === 'hi'
-                ? 'नया अवकाश आवेदन करने के लिए नीचे दिए गए बटन पर क्लिक करें।'
-                : 'Click the button below to submit your first leave request.'}
             </p>
             <Link
               href="/applicant/apply"

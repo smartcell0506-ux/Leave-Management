@@ -265,11 +265,6 @@ export function LeaveHistoryView({
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
               {language === 'hi' ? 'मेरा अवकाश इतिहास' : 'My Leave History'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'अपने सभी अवकाश आवेदनों की लाइव स्थिति एवं ट्रैकिंग देखें'
-                : 'Track live routing status, officer remarks, and approval audit logs'}
-            </p>
           </div>
         </div>
 
@@ -486,15 +481,6 @@ export function LeaveHistoryView({
               : language === 'hi'
                 ? 'फ़िल्टर से मेल खाने वाला कोई आवेदन नहीं मिला'
                 : 'No matching applications found'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {applications.length === 0
-              ? language === 'hi'
-                ? 'नया अवकाश आवेदन करने के लिए ऊपर "नया आवेदन" बटन पर क्लिक करें।'
-                : 'Click "Apply for Leave" above to submit your first application.'
-              : language === 'hi'
-                ? 'फ़िल्टर बदलकर पुनः देखें।'
-                : 'Try clearing or adjusting your filters.'}
           </p>
         </div>
       ) : (

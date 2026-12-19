@@ -198,14 +198,12 @@ export function PwaInstallPrompt() {
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-xs font-bold text-slate-900">
-              {language === 'hi'
-                ? 'होम स्क्रीन पर जोड़ें (iOS)'
-                : 'Add to Home Screen (iOS)'}
+              {language === 'hi' ? 'ऐप इंस्टॉल करें (iOS)' : 'Install App (iOS)'}
             </p>
             <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
               {language === 'hi'
-                ? "ऐप इंस्टॉल करने के लिए नीचे Share (↑) बटन दबाएं और 'Add to Home Screen' चुनें।"
-                : "Tap the Share (↑) button below in Safari and choose 'Add to Home Screen' to install."}
+                ? "Share (↑) → 'Add to Home Screen' चुनें।"
+                : "Tap Share (↑) → 'Add to Home Screen'."}
             </p>
           </div>
           <button
@@ -236,15 +234,13 @@ export function PwaInstallPrompt() {
                   ? 'Smart Police App इंस्टॉल करें'
                   : 'Install Smart Police App'}
               </p>
-              <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
-                {deferredPrompt
-                  ? language === 'hi'
-                    ? 'तेज़ एक्सेस और मोबाइल ऐप अनुभव के लिए होम स्क्रीन पर जोड़ें'
-                    : 'Add to your home screen for fast access and an app-like experience.'
-                  : language === 'hi'
-                    ? 'इंस्टॉल करने के लिए ब्राउज़र मेन्यू (⋮) में "Install App" / "Add to Home Screen" चुनें।'
-                    : 'Open your browser menu (⋮) and choose "Install App" or "Add to Home Screen".'}
-              </p>
+              {!deferredPrompt && (
+                <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
+                  {language === 'hi'
+                    ? 'ब्राउज़र मेन्यू (⋮) से "Install App" चुनें।'
+                    : 'Browser menu (⋮) → "Install App".'}
+                </p>
+              )}
             </div>
             <button
               type="button"
@@ -265,7 +261,7 @@ export function PwaInstallPrompt() {
                 className="inline-flex min-h-[42px] w-full flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#0F1E3D] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-60"
               >
                 <Download className="h-4 w-4" />
-                <span>{language === 'hi' ? 'अभी इंस्टॉल करें' : 'Install Now'}</span>
+                <span>{language === 'hi' ? 'इंस्टॉल करें' : 'Install'}</span>
               </button>
             )}
             <button

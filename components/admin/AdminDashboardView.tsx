@@ -859,11 +859,6 @@ export function AdminDashboardView() {
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
               {language === 'hi' ? 'प्रशासनिक डैशबोर्ड' : 'Executive Dashboard'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'अयोध्या पुलिस लाइव अवकाश स्थिति, ओवरस्टे निगरानी एवं रिपोर्ट निर्यात'
-                : 'Live district leave overview, SLA escalation, and official report export'}
-            </p>
           </div>
         </div>
 
@@ -988,20 +983,11 @@ export function AdminDashboardView() {
       {/* District Setup Readiness Banner */}
       {!isLoading && readinessStats && readinessStats.totalAttention > 0 && (
         <section className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 shadow-2xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-amber-700" />
-              <h2 className="text-xs font-bold uppercase tracking-wider text-amber-950">
-                {language === 'hi'
-                  ? 'जिला सेटअप तैयारी चेतावनी (Setup Readiness)'
-                  : 'District Setup Readiness Check'}
-              </h2>
-            </div>
-            <span className="text-[11px] font-medium text-amber-800">
-              {language === 'hi'
-                ? 'सुचारू संचालन के लिए नीचे दिए गए अधूरे सेटअप पूर्ण करें'
-                : 'Resolve pending configurations below for seamless district workflow'}
-            </span>
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-700" />
+            <h2 className="text-xs font-bold uppercase tracking-wider text-amber-950">
+              {language === 'hi' ? 'जिला सेटअप जांच' : 'Setup Readiness'}
+            </h2>
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             <Link
@@ -1009,7 +995,7 @@ export function AdminDashboardView() {
               className="rounded-xl border border-amber-200/80 bg-white px-3 py-2 text-xs transition-colors hover:border-[#0F2744]/40"
             >
               <p className="text-[11px] text-slate-500">
-                {language === 'hi' ? 'रूटिंग शेष (Units)' : 'Missing Routing'}
+                {language === 'hi' ? 'रूटिंग शेष इकाइयाँ' : 'Missing Routing'}
               </p>
               <p className="mt-0.5 text-base font-bold text-[#0F2744]">
                 {readinessStats.unitsMissingRouting}
@@ -1115,15 +1101,13 @@ export function AdminDashboardView() {
           <p className="mt-2.5 text-3xl font-bold text-slate-900">
             {isLoading ? '—' : kpis.onLeave}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500">
-            {language === 'hi'
-              ? kpis.overstay > 0
+          {kpis.overstay > 0 && (
+            <p className="mt-1 text-[11px] text-slate-500">
+              {language === 'hi'
                 ? `जीडी रवानगी: ${kpis.departedOnly} + ओवरस्टे: ${kpis.overstay}`
-                : 'जीडी रवानगी (DEPARTED)'
-              : kpis.overstay > 0
-                ? `Departed: ${kpis.departedOnly} + Overstay: ${kpis.overstay}`
-                : 'Active DEPARTED personnel'}
-          </p>
+                : `Departed: ${kpis.departedOnly} + Overstay: ${kpis.overstay}`}
+            </p>
+          )}
         </Link>
 
         <Link
@@ -1164,9 +1148,7 @@ export function AdminDashboardView() {
               kpis.overstay > 0 ? 'text-red-700/80' : 'text-slate-500'
             }`}
           >
-            {language === 'hi'
-              ? 'आमद समय-सीमा से अधिक (OVERSTAY)'
-              : 'Past 12:00 PM return deadline'}
+            {language === 'hi' ? '12 PM आमद सीमा पार' : 'Past 12 PM deadline'}
           </p>
         </Link>
 
@@ -1228,18 +1210,11 @@ export function AdminDashboardView() {
       {/* Unit-wise / Thana-wise Leave Load Table */}
       <section className="space-y-3">
         <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900">
-              {language === 'hi'
-                ? 'इकाई / थाना-वार अवकाश भार'
-                : 'Unit-wise / Thana-wise Leave Load'}
-            </h2>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'प्रत्येक सक्रिय इकाई में कुल बल एवं वर्तमान अवकाश संख्या'
-                : 'Personnel strength and active leave counts per unit'}
-            </p>
-          </div>
+          <h2 className="text-sm font-semibold text-slate-900">
+            {language === 'hi'
+              ? 'इकाई / थाना-वार अवकाश भार'
+              : 'Unit-wise / Thana-wise Leave Load'}
+          </h2>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <div className="grid grid-cols-3 rounded-xl border border-slate-200 bg-slate-100 p-0.5 sm:inline-flex">
@@ -1551,9 +1526,7 @@ export function AdminDashboardView() {
               <div className="flex items-center justify-center gap-2 px-5 py-10 text-xs text-slate-500">
                 <CheckCircle2 className="h-4 w-4 text-emerald-500" />
                 <span>
-                  {language === 'hi'
-                    ? 'कोई ओवरस्टे कार्मिक नहीं है।'
-                    : 'No overstay personnel at this time.'}
+                  {language === 'hi' ? 'कोई ओवरस्टे नहीं।' : 'No overstay personnel.'}
                 </span>
               </div>
             ) : (
@@ -1633,8 +1606,8 @@ export function AdminDashboardView() {
                 <CheckCircle2 className="h-4 w-4 text-emerald-500" />
                 <span>
                   {language === 'hi'
-                    ? 'L1–L3 स्तर पर कोई फ़ाइल निर्धारित SLA सीमा से अधिक लंबित नहीं है (SSP स्तर असीमित है)।'
-                    : 'No L1–L3 pending applications exceed configured SLA limits (L4 SSP is unlimited).'}
+                    ? 'L1–L3 में कोई अतिदेय फ़ाइल नहीं।'
+                    : 'No overdue L1–L3 applications.'}
                 </span>
               </div>
             ) : (
@@ -1730,25 +1703,16 @@ export function AdminDashboardView() {
       <div className="grid gap-6 lg:grid-cols-2">
         {/* SLA Scorecard */}
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-            <div className="flex items-center gap-2">
-              <Gauge className="h-4 w-4 text-[#0F2744]" />
-              <h2 className="text-sm font-semibold text-slate-900">
-                {language === 'hi'
-                  ? 'अधिकारी निस्तारण गति (SLA Scorecard)'
-                  : 'Authority Turnaround & SLA Scorecard'}
-              </h2>
-            </div>
-            <span className="text-[11px] font-medium text-slate-500">
-              {language === 'hi' ? 'औसत निर्णय समय' : 'Avg Response Time'}
-            </span>
+          <div className="flex items-center gap-2 border-b border-slate-200 px-5 py-3.5">
+            <Gauge className="h-4 w-4 text-[#0F2744]" />
+            <h2 className="text-sm font-semibold text-slate-900">
+              {language === 'hi' ? 'अधिकारी SLA स्कोरकार्ड' : 'Authority SLA Scorecard'}
+            </h2>
           </div>
 
           {slaScorecard.length === 0 ? (
             <p className="px-5 py-10 text-center text-xs text-slate-500">
-              {language === 'hi'
-                ? 'स्कोरकार्ड हेतु पर्याप्त निर्णय डेटा उपलब्ध नहीं है।'
-                : 'No completed authority actions recorded yet.'}
+              {language === 'hi' ? 'कोई निर्णय डेटा नहीं।' : 'No actions recorded yet.'}
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -1914,21 +1878,14 @@ export function AdminDashboardView() {
         open={isExportOpen}
         onClose={() => setIsExportOpen(false)}
         title={
-          language === 'hi'
-            ? 'अवकाश रिपोर्ट निर्यात (CSV / Excel)'
-            : 'Export Official Leave Report (CSV)'
-        }
-        subtitle={
-          language === 'hi'
-            ? 'Microsoft Excel में हिंदी व अंग्रेज़ी सही दिखने हेतु UTF-8 (BOM) फ़ॉर्मेट'
-            : 'UTF-8 with BOM encoding for clean Hindi & English display in Microsoft Excel'
+          language === 'hi' ? 'अवकाश रिपोर्ट (CSV)' : 'Export Leave Report (CSV)'
         }
       >
         <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                {language === 'hi' ? 'प्रारंभ तिथि से (From Date)' : 'From Date (Start Date)'}
+                {language === 'hi' ? 'प्रारंभ तिथि' : 'From Date'}
               </label>
               <input
                 type="date"
@@ -1940,7 +1897,7 @@ export function AdminDashboardView() {
 
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                {language === 'hi' ? 'अंतिम तिथि तक (To Date)' : 'To Date (Start Date)'}
+                {language === 'hi' ? 'अंतिम तिथि' : 'To Date'}
               </label>
               <input
                 type="date"
@@ -1961,7 +1918,7 @@ export function AdminDashboardView() {
               className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
             >
               <option value="ALL">
-                {language === 'hi' ? 'सभी इकाइयाँ (All Units)' : 'All Units'}
+                {language === 'hi' ? 'सभी इकाइयाँ' : 'All Units'}
               </option>
               {(data?.units ?? []).map((u) => (
                 <option key={u.id} value={u.id}>

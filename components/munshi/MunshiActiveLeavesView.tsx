@@ -417,11 +417,6 @@ export function MunshiActiveLeavesView() {
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
               {language === 'hi' ? 'सक्रिय अवकाश' : 'Active Leaves'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'वर्तमान में अवकाश पर रवाना अथवा ओवरस्टे चिह्नित कार्मिक'
-                : 'Personnel currently departed on leave or flagged as overstay'}
-            </p>
           </div>
         </div>
 
@@ -522,7 +517,7 @@ export function MunshiActiveLeavesView() {
           {(
             [
               { key: 'ALL', label: language === 'hi' ? 'सभी' : 'All' },
-              { key: 'DEPARTED', label: language === 'hi' ? 'रवाना (Departed)' : 'Departed' },
+              { key: 'DEPARTED', label: language === 'hi' ? 'रवाना' : 'Departed' },
               { key: 'OVERSTAY', label: language === 'hi' ? 'ओवरस्टे' : 'Overstay' },
             ] as const
           ).map((st) => (
@@ -549,8 +544,8 @@ export function MunshiActiveLeavesView() {
           <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
           <span>
             {language === 'hi'
-              ? `${overstayCount} कार्मिक निर्धारित 12:00 PM आमद समय-सीमा के बाद OVERSTAY के रूप में चिह्नित हैं।`
-              : `${overstayCount} personnel flagged as OVERSTAY beyond their 12:00 PM return deadline.`}
+              ? `${overstayCount} कार्मिक ओवरस्टे हैं (12:00 PM सीमा पार)।`
+              : `${overstayCount} personnel OVERSTAY (past 12:00 PM deadline).`}
           </span>
         </div>
       )}
@@ -826,7 +821,7 @@ export function MunshiActiveLeavesView() {
                             }`}
                           >
                             <LogIn className="h-3.5 w-3.5" />
-                            <span>{language === 'hi' ? 'आमद (Return)' : 'Return'}</span>
+                            <span>{language === 'hi' ? 'आमद' : 'Return'}</span>
                           </button>
                           <button
                             type="button"
@@ -857,7 +852,7 @@ export function MunshiActiveLeavesView() {
         onClose={() => !isRecalling && setRecallTarget(null)}
         title={
           language === 'hi'
-            ? 'आपातकालीन ड्यूटी वापसी (Duty Recall)'
+            ? 'आपातकालीन ड्यूटी वापसी'
             : 'Emergency Duty Recall'
         }
         subtitle={
@@ -932,7 +927,7 @@ export function MunshiActiveLeavesView() {
       <Modal
         open={Boolean(returnTarget)}
         onClose={() => !isReturning && setReturnTarget(null)}
-        title={language === 'hi' ? 'आमद दर्ज करें / Mark Returned' : 'Mark Returned (Aamad)'}
+        title={language === 'hi' ? 'आमद दर्ज करें' : 'Mark Returned'}
         subtitle={
           returnTarget
             ? `${applicantsById[returnTarget.applicant_id]?.full_name || 'Personnel'} (${applicantsById[returnTarget.applicant_id]?.pno_number || '—'})`
@@ -1001,7 +996,7 @@ export function MunshiActiveLeavesView() {
                 type="text"
                 value={returnNote}
                 onChange={(e) => setReturnNote(e.target.value)}
-                placeholder="Optional return remark..."
+                placeholder="Add remark..."
                 className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               />
             </div>

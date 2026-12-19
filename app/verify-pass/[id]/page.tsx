@@ -52,9 +52,8 @@ export default async function VerifyPassPage({
   const banner = !configured
     ? {
         bg: 'border-amber-300 bg-amber-50 text-amber-900',
-        title: 'VERIFICATION SERVICE UNCONFIGURED',
-        subtitle:
-          'Portal environment variables are not configured on this server.',
+        title: 'VERIFICATION UNAVAILABLE',
+        subtitle: 'Server configuration missing.',
         Icon: AlertTriangle,
       }
     : !pass
@@ -75,7 +74,7 @@ export default async function VerifyPassPage({
         ? {
             bg: 'border-red-400 bg-red-50 text-red-900',
             title: 'LEAVE CANCELLED — DO NOT HONOR',
-            subtitle: 'यह अवकाश स्वीकृति के बाद निरस्त कर दिया गया है (CANCELLED)।',
+            subtitle: 'यह अवकाश स्वीकृति के बाद निरस्त कर दिया गया है।',
             Icon: XCircle,
           }
       : pass.status === 'EXPIRED'
@@ -97,8 +96,8 @@ export default async function VerifyPassPage({
             title: 'VALID LEAVE PASS',
             subtitle:
               pass.status === 'DEPARTED'
-                ? 'सत्यापित एवं वैध — कार्मिक अवकाश पर रवाना (DEPARTED)'
-                : 'सत्यापित एवं वैध — स्वीकृत अवकाश (APPROVED)',
+                ? 'कार्मिक अवकाश पर रवाना'
+                : 'स्वीकृत अवकाश',
             Icon: CheckCircle2,
           };
 
@@ -117,7 +116,7 @@ export default async function VerifyPassPage({
               Smart Police — Leave Verification
             </p>
             <p className="text-xs text-slate-500">
-              Ayodhya Police · Official Digital Pass Check (अवकाश सत्यापन)
+              Ayodhya Police · अवकाश सत्यापन
             </p>
           </div>
         </div>
@@ -190,7 +189,7 @@ export default async function VerifyPassPage({
 
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Leave Type &amp; Approved Days
+                  Leave &amp; Days
                 </p>
                 <p className="mt-0.5 font-semibold text-[#0F2744]">
                   {LEAVE_TYPE_NAMES[pass.leave_type].en} · {pass.approved_days} day(s)
@@ -240,7 +239,7 @@ export default async function VerifyPassPage({
 
               <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  स्वीकृतकर्ता अधिकारी (Approved By)
+                  Approved By
                 </p>
                 <p className="mt-0.5 text-sm font-semibold text-slate-900">
                   {pass.approved_by_seat_title ||
@@ -260,7 +259,7 @@ export default async function VerifyPassPage({
 
       <footer className="mx-auto mt-8 w-full max-w-xl text-center">
         <p className="text-xs text-slate-500">
-          © Smart Police · Ayodhya Police | Design &amp; Developed by Smart Cell Ayodhya
+          © Ayodhya Police · Smart Cell
         </p>
       </footer>
     </div>

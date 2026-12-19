@@ -900,11 +900,6 @@ export function MasterLeaveTrackerView({
                 ? 'मास्टर अवकाश ट्रैकर'
                 : 'Master Leave Control Room'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'सभी थानों एवं शाखाओं के प्रत्येक अवकाश आवेदन की लाइव निगरानी एवं अनुवर्ती कार्यवाही'
-                : 'Real-time visibility across every leave application, holding seat, SLA breach, and officer follow-up'}
-            </p>
           </div>
         </div>
 
@@ -1048,14 +1043,13 @@ export function MasterLeaveTrackerView({
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Total Pending
+              {language === 'hi' ? 'कुल लंबित' : 'Total Pending'}
             </span>
             <Clock className="h-4 w-4 text-amber-600" />
           </div>
           <p className="mt-2 text-2xl font-bold text-slate-900">
             {summary.totalPending}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">Awaiting seat action</p>
         </button>
 
         <button
@@ -1079,9 +1073,7 @@ export function MasterLeaveTrackerView({
             {summary.pendingOver12h}
           </p>
           <p className="mt-0.5 text-[11px] text-amber-700">
-            {language === 'hi'
-              ? 'समय-सीमा के निकट (L4 असीमित)'
-              : 'Approaching limit (75%+)'}
+            {language === 'hi' ? '75%+ SLA सीमा' : '75%+ of SLA limit'}
           </p>
         </button>
 
@@ -1106,7 +1098,7 @@ export function MasterLeaveTrackerView({
             {summary.pendingOver24h}
           </p>
           <p className="mt-0.5 text-[11px] text-red-600">
-            L1:{activeSla.l1Hours}h · L2:{activeSla.l2Hours}h · L3:{activeSla.l3Hours}h (L4: ∞)
+            L1:{activeSla.l1Hours}h · L2:{activeSla.l2Hours}h · L3:{activeSla.l3Hours}h
           </p>
         </button>
 
@@ -1129,9 +1121,6 @@ export function MasterLeaveTrackerView({
           </div>
           <p className="mt-2 text-2xl font-bold text-sky-700">
             {summary.departed}
-          </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">
-            {language === 'hi' ? 'जीडी रवानगी दर्ज' : 'GD Departed'}
           </p>
         </button>
 
@@ -1156,9 +1145,6 @@ export function MasterLeaveTrackerView({
           </div>
           <p className="mt-2 text-2xl font-bold text-rose-700">
             {summary.overstay}
-          </p>
-          <p className="mt-0.5 text-[11px] text-rose-600">
-            {language === 'hi' ? 'वापसी समय सीमा समाप्त' : 'Past return deadline'}
           </p>
         </button>
       </div>
@@ -1260,15 +1246,12 @@ export function MasterLeaveTrackerView({
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <div className="flex flex-wrap items-center gap-2">
             <span>
-              Showing{' '}
+              {language === 'hi' ? 'दिखाए गए:' : 'Showing'}{' '}
               <strong className="text-slate-800">
                 {Math.min(displayLimit, filteredApplications.length)}
               </strong>{' '}
-              of{' '}
-              <strong className="text-slate-800">
-                {filteredApplications.length}
-              </strong>{' '}
-              matching applications (Total: {data?.applications.length ?? 0})
+              / <strong className="text-slate-800">{filteredApplications.length}</strong>{' '}
+              ({language === 'hi' ? 'कुल:' : 'Total:'} {data?.applications.length ?? 0})
             </span>
             {kpiSlice === 'TODAY_MOVEMENTS' && (
               <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
@@ -1368,13 +1351,8 @@ export function MasterLeaveTrackerView({
           <ListChecks className="mx-auto h-8 w-8 text-slate-400" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
             {language === 'hi'
-              ? 'फ़िल्टर से मेल खाने वाला कोई आवेदन नहीं मिला'
-              : 'No Leave Applications Match Filters'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {language === 'hi'
-              ? 'लाइव गतिविधि देखने के लिए फ़िल्टर साफ़ करें या रीफ़्रेश करें।'
-              : 'Try clearing filters or refreshing to view live unit activity.'}
+              ? 'कोई आवेदन नहीं मिला'
+              : 'No matching applications'}
           </p>
         </div>
       ) : (
@@ -1871,14 +1849,7 @@ export function MasterLeaveTrackerView({
                       </p>
                     ) : logs.length === 0 ? (
                       <p className="mt-3 text-xs text-slate-500">
-                        No seat actions or reminders logged yet. Currently waiting at{' '}
-                        <strong>
-                          {journeyApp.current_seat_id
-                            ? data.seatsById[journeyApp.current_seat_id]?.title_en ||
-                              'Assigned Seat'
-                            : 'Assigned Seat'}
-                        </strong>
-                        .
+                        {language === 'hi' ? 'अभी कोई कार्यवाही दर्ज नहीं है।' : 'No actions logged yet.'}
                       </p>
                     ) : (
                       <ol className="mt-3 space-y-2.5">
@@ -2024,7 +1995,9 @@ export function MasterLeaveTrackerView({
       >
         <form onSubmit={handleConfirmRecall} className="space-y-4">
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
-            Recording an Emergency Duty Recall closes the active leave as <strong>RETURNED</strong> and logs an official <strong>RECALL</strong> entry in the audit trail.
+            {language === 'hi'
+              ? 'आपात ड्यूटी वापसी दर्ज करने पर यह सक्रिय अवकाश RETURNED के रूप में बंद हो जाएगा।'
+              : 'Closes this active leave immediately as RETURNED.'}
           </div>
 
           <div>

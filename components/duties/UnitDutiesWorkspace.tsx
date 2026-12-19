@@ -857,14 +857,7 @@ export function UnitDutiesWorkspace({
 
           <div>
             <p className="text-sm font-bold text-[#0F2744]">
-              {language === 'hi'
-                ? 'बाहरी ड्यूटी (RJB / Yellow Zone) एवं थाना कार्य-पद'
-                : 'External Duties (RJB / Yellow Zone) & Station Posts'}
-            </p>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'वास्तविक उपलब्ध बल = कुल बल − अवकाश − बाहरी ड्यूटी (लाइव बोर्ड से जुड़ा हुआ)'
-                : 'Actual Present = Total Posted − On Leave − Out-Duty (Synced Live to District Boards)'}
+              {language === 'hi' ? 'बाहरी ड्यूटी व कार्य-पद' : 'Out-Duty & Station Posts'}
             </p>
           </div>
         </div>
@@ -999,9 +992,7 @@ export function UnitDutiesWorkspace({
       {/* Station Desk Post Chips */}
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
         <span className="text-xs font-bold text-slate-600">
-          {language === 'hi'
-            ? 'थाने पर वर्तमान कार्य-पद (उपलब्ध बल में से):'
-            : 'Station Posts (Among Present Force):'}
+          {language === 'hi' ? 'वर्तमान कार्य-पद:' : 'Station Posts:'}
         </span>
         {(data?.dutyPosts ?? [])
           .filter((p) => p.is_station_desk || (metrics.deskPostCounts[p.code] ?? 0) > 0)
@@ -1050,13 +1041,8 @@ export function UnitDutiesWorkspace({
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <span className="sm:hidden">
+              <span>
                 {language === 'hi' ? 'थाना कार्य-पद' : 'Station Posts'}
-              </span>
-              <span className="hidden sm:inline">
-                {language === 'hi'
-                  ? 'थाना कार्य-पद (SSI / CCTNS / GD / मालखाना)'
-                  : 'Station Posts (SSI / CCTNS / GD)'}
               </span>
             </button>
           )}
@@ -1186,7 +1172,7 @@ export function UnitDutiesWorkspace({
                 {language === 'hi' ? 'सभी कार्य-पद' : 'All Duty Posts'}
               </option>
               <option value="UNASSIGNED">
-                {language === 'hi' ? 'पद अचिह्नित (Unassigned)' : 'Unassigned'}
+                {language === 'hi' ? 'अचिह्नित' : 'Unassigned'}
               </option>
               {(data?.dutyPosts ?? []).map((p) => (
                 <option key={p.code} value={p.code}>
@@ -1245,13 +1231,8 @@ export function UnitDutiesWorkspace({
               <MapPin className="mx-auto h-9 w-9 text-slate-300" />
               <p className="mt-2 text-sm font-semibold text-slate-700">
                 {language === 'hi'
-                  ? 'अभी कोई सक्रिय बाहरी ड्यूटी (RJB / Yellow Zone) दर्ज नहीं है।'
-                  : 'No active out-duty deployments currently recorded.'}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                {language === 'hi'
-                  ? 'ऊपर "बाहरी ड्यूटी रवानगी" बटन से RJB या Yellow Zone ड्यूटी दर्ज करें।'
-                  : 'Use "Mark Out-Duty" above whenever staff depart for RJB, Yellow Zone, or VVIP duty.'}
+                  ? 'कोई सक्रिय बाहरी ड्यूटी नहीं।'
+                  : 'No active out-duty deployments.'}
               </p>
             </div>
           ) : (
@@ -1813,9 +1794,7 @@ export function UnitDutiesWorkspace({
                         {language === 'hi' ? 'वर्तमान स्थिति' : 'Current Availability'}
                       </th>
                       <th className="px-3 py-2.5">
-                        {language === 'hi'
-                          ? 'थाना कार्य-पद (सीधे बदलें)'
-                          : 'Station Duty Post (Inline Edit)'}
+                        {language === 'hi' ? 'कार्य-पद' : 'Duty Post'}
                       </th>
                       <th className="px-3 py-2.5">
                         {language === 'hi' ? 'विवरण / चौकी' : 'Post Note / Beat'}
@@ -2078,14 +2057,7 @@ export function UnitDutiesWorkspace({
           if (!isSavingOut) setIsOutModalOpen(false);
         }}
         title={
-          language === 'hi'
-            ? 'बाहरी ड्यूटी रवानगी दर्ज करें (RJB / Yellow Zone)'
-            : 'Mark External Duty Departure'
-        }
-        subtitle={
-          language === 'hi'
-            ? 'अवकाश पर गए या पहले से बाहरी ड्यूटी पर मौजूद कर्मी स्वतः बाहर रखे गए हैं।'
-            : 'Personnel currently on Leave or another Out-Duty are automatically excluded.'
+          language === 'hi' ? 'बाहरी ड्यूटी रवानगी' : 'Mark Out-Duty'
         }
         maxWidthClass="max-w-2xl"
       >
@@ -2293,8 +2265,8 @@ export function UnitDutiesWorkspace({
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
                 <span>
                   {language === 'hi'
-                    ? 'सावधानी: चयनित कार्मिकों में से किसी का आगामी अवकाश स्वीकृत (APPROVED) है।'
-                    : 'Note: One or more selected staff have an upcoming APPROVED leave on record.'}
+                    ? 'चयनित कर्मी का आगामी अवकाश स्वीकृत है।'
+                    : 'Selected staff has upcoming approved leave.'}
                 </span>
               </div>
             )}
@@ -2489,8 +2461,8 @@ export function UnitDutiesWorkspace({
         }}
         title={
           language === 'hi'
-            ? `बाहरी ड्यूटी वापसी (Aamad) — ${returnTargetIds.length} कर्मी`
-            : `Mark Out-Duty Return — ${returnTargetIds.length} Staff`
+            ? `बाहरी ड्यूटी वापसी (${returnTargetIds.length})`
+            : `Mark Out-Duty Return (${returnTargetIds.length})`
         }
       >
         <form onSubmit={handleConfirmReturn} className="space-y-3">
@@ -2579,11 +2551,6 @@ export function UnitDutiesWorkspace({
             ? `बाहरी ड्यूटी प्रविष्टि रद्द करें (${cancelTargetIds.length})`
             : `Cancel Out-Duty Entry (${cancelTargetIds.length})`
         }
-        subtitle={
-          language === 'hi'
-            ? 'त्रुटिवश हुई प्रविष्टि रद्द करने पर कर्मी तुरंत वापस उपलब्ध बल में गिना जाएगा।'
-            : 'Use this when a departure was entered by mistake.'
-        }
       >
         <form onSubmit={handleConfirmCancelOutDuty} className="space-y-3">
           <div>
@@ -2634,7 +2601,7 @@ export function UnitDutiesWorkspace({
             >
               {isSavingCancel && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               <Trash2 className="h-3.5 w-3.5" />
-              {language === 'hi' ? 'हाँ, प्रविष्टि रद्द करें' : 'Confirm Cancel'}
+              {language === 'hi' ? 'प्रविष्टि रद्द करें' : 'Cancel Entry'}
             </button>
           </div>
         </form>
@@ -2727,11 +2694,6 @@ export function UnitDutiesWorkspace({
             : language === 'hi'
               ? 'नया थाना कार्य-पद जोड़ें'
               : 'Add New Station Duty Post'
-        }
-        subtitle={
-          language === 'hi'
-            ? 'यह सभी मुंशी, SHO व Live TV बोर्ड में तुरंत उपलब्ध होगा।'
-            : 'Immediately available across Munshi GD Desk, SHO Unit Force, and District Boards.'
         }
       >
         <form onSubmit={handleAddCustomCatalog} className="space-y-3">

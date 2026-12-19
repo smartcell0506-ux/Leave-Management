@@ -6,8 +6,6 @@ import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   AlertTriangle,
-  Calendar,
-  CheckCircle2,
   Clock,
   FilePlus2,
   Loader2,
@@ -806,11 +804,6 @@ export function ApplyLeaveForm({
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
               {language === 'hi' ? 'अवकाश हेतु आवेदन' : 'Apply for Leave'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'रैंक नियमों एवं यूनिट रूटिंग के अनुसार ऑनलाइन अवकाश आवेदन'
-                : 'Submit leave request routed automatically via your unit hierarchy'}
-            </p>
           </div>
         </div>
 
@@ -826,7 +819,7 @@ export function ApplyLeaveForm({
       <section className="grid grid-cols-2 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:grid-cols-4">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            {language === 'hi' ? 'नाम / Name' : 'Applicant Name'}
+            {language === 'hi' ? 'नाम' : 'Applicant Name'}
           </p>
           <p className="mt-0.5 truncate text-sm font-semibold text-slate-900">
             {profile.full_name}
@@ -834,7 +827,7 @@ export function ApplyLeaveForm({
         </div>
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            {language === 'hi' ? 'पीएनओ / PNO' : 'PNO Number'}
+            {language === 'hi' ? 'पीएनओ' : 'PNO Number'}
           </p>
           <p className="mt-0.5 font-mono text-sm font-semibold text-slate-800">
             {profile.pno_number}
@@ -842,7 +835,7 @@ export function ApplyLeaveForm({
         </div>
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            {language === 'hi' ? 'पद / Rank' : 'Rank'}
+            {language === 'hi' ? 'पद' : 'Rank'}
           </p>
           <p className="mt-0.5 truncate text-sm font-medium text-slate-800">
             {rankDisplay}
@@ -943,8 +936,8 @@ export function ApplyLeaveForm({
                 </p>
                 <p className="mt-0.5 text-red-800">
                   {language === 'hi'
-                    ? 'अवकाश आवेदन से पहले कृपया सुपर एडमिन (स्मार्ट सेल अयोध्या) से अपनी रैंक और यूनिट अपडेट कराएं।'
-                    : 'Please contact Super Admin (Smart Cell Ayodhya) to assign your Rank and Unit before applying.'}
+                    ? 'कृपया सुपर एडमिन (स्मार्ट सेल अयोध्या) से अपनी रैंक व यूनिट अपडेट कराएं।'
+                    : 'Contact Super Admin (Smart Cell Ayodhya) to assign your Rank and Unit.'}
                 </p>
               </div>
             </div>
@@ -980,13 +973,13 @@ export function ApplyLeaveForm({
               <div>
                 <p className="font-semibold">
                   {language === 'hi'
-                    ? `सक्रिय बाहरी ड्यूटी (${routingOverride.dutyNameHi}) — विशेष अनुमोदन एवं GD रूटिंग`
-                    : `Active Out-Duty (${routingOverride.dutyNameEn}) — Special Routing & GD Desk`}
+                    ? `बाहरी ड्यूटी रूटिंग (${routingOverride.dutyNameHi})`
+                    : `Out-Duty Routing (${routingOverride.dutyNameEn})`}
                 </p>
                 <p className="mt-0.5 text-indigo-900">
                   {language === 'hi'
-                    ? `आपकी मूल पोस्टिंग आपके अपने थाने पर ही रहेगी, परंतु सक्रिय ${routingOverride.dutyNameHi} के कारण यह आवेदन "${routingOverride.unitNameHi}" (${firstSeat?.title_hi ?? 'आरजेबी परिसर चौकी प्रभारी'} → CO परिसर → SP सुरक्षा → SSP) को भेजा जाएगा तथा GD रवानगी/आमद ${routingOverride.unitNameHi} कार्यालय से होगी।`
-                    : `Your substantive posting remains on your home Thana, but while on ${routingOverride.dutyNameEn} this leave routes via "${routingOverride.unitNameEn}" (${firstSeat?.title_en ?? 'RJB Parisar Chowki Incharge'} → CO Parisar → SP Security → SSP) with GD departure/return handled by ${routingOverride.unitNameEn}.`}
+                    ? `आवेदन एवं GD कार्यवाही ${routingOverride.unitNameHi} (${firstSeat?.title_hi ?? 'आरजेबी परिसर चौकी प्रभारी'}) से संचालित होगी।`
+                    : `Routed via ${routingOverride.unitNameEn} (${firstSeat?.title_en ?? 'RJB Parisar Chowki Incharge'}), with GD handled by ${routingOverride.unitNameEn}.`}
                 </p>
               </div>
             </div>
@@ -1006,8 +999,8 @@ export function ApplyLeaveForm({
                 </p>
                 <p className="mt-0.5 text-amber-800">
                   {language === 'hi'
-                    ? 'आवेदन जमा हो जाएगा, पर वर्तमान में इस सीट पर कोई अधिकारी नियुक्त न होने के कारण अनुमोदन में देरी हो सकती है या SLA के अनुसार उच्च स्तर पर अग्रेषित होगा।'
-                    : 'You can still submit, but no officer is currently assigned to this seat. Approval may wait until filled or auto-escalate per SLA.'}
+                    ? 'अभी कोई अधिकारी नियुक्त नहीं है; आप आवेदन कर सकते हैं (SLA अनुसार अग्रेषित होगा)।'
+                    : 'No officer assigned yet; you may submit (auto-escalates per SLA).'}
                 </p>
               </div>
             </div>
@@ -1027,8 +1020,8 @@ export function ApplyLeaveForm({
                 </p>
                 <p className="mt-0.5 text-amber-800">
                   {language === 'hi'
-                    ? 'सुपर एडमिन द्वारा आपकी रैंक के लिए अवकाश नियम सक्रिय किए जाने के बाद आवेदन संभव होगा।'
-                    : 'Leave rules for your rank are not active yet. Please contact Super Admin.'}
+                    ? 'आपकी रैंक के अवकाश नियम सक्रिय नहीं हैं। कृपया सुपर एडमिन से संपर्क करें।'
+                    : 'Leave rules for your rank are inactive. Contact Super Admin.'}
                 </p>
               </div>
             </div>
@@ -1043,13 +1036,13 @@ export function ApplyLeaveForm({
               <div className="flex-1">
                 <p className="font-semibold">
                   {language === 'hi'
-                    ? `आपका एक ${activeBlockingLeave.status} अवकाश आवेदन पहले से सक्रिय है`
+                    ? `सक्रिय ${activeBlockingLeave.status} आवेदन पहले से मौजूद`
                     : `Active ${activeBlockingLeave.status} Application Found`}
                 </p>
                 <p className="mt-0.5 text-amber-800">
                   {language === 'hi'
-                    ? `${activeBlockingLeave.leave_type} (${formatDisplayDate(activeBlockingLeave.start_date, 'hi')} – ${formatDisplayDate(activeBlockingLeave.end_date, 'hi')}) के लंबित/सक्रिय रहते नया आवेदन जमा नहीं किया जा सकता।`
-                    : `You already have a ${activeBlockingLeave.status} ${activeBlockingLeave.leave_type} application (${formatDisplayDate(activeBlockingLeave.start_date, 'en')} – ${formatDisplayDate(activeBlockingLeave.end_date, 'en')}).`}
+                    ? `${activeBlockingLeave.leave_type} (${formatDisplayDate(activeBlockingLeave.start_date, 'hi')} – ${formatDisplayDate(activeBlockingLeave.end_date, 'hi')}) पूर्ण होने के बाद ही नया आवेदन होगा।`
+                    : `${activeBlockingLeave.leave_type} (${formatDisplayDate(activeBlockingLeave.start_date, 'en')} – ${formatDisplayDate(activeBlockingLeave.end_date, 'en')}). Complete it before applying again.`}
                 </p>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -1097,7 +1090,7 @@ export function ApplyLeaveForm({
               {/* Leave Type (1-Tap Pills) */}
               <div className="lg:col-span-2">
                 <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                  {language === 'hi' ? 'अवकाश का प्रकार / Leave Type' : 'Leave Type'}{' '}
+                  {language === 'hi' ? 'अवकाश का प्रकार' : 'Leave Type'}{' '}
                   <span className="text-red-500">*</span>
                 </label>
                 {rules.length === 0 ? (
@@ -1146,7 +1139,7 @@ export function ApplyLeaveForm({
                   htmlFor="start_date"
                   className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
                 >
-                  {language === 'hi' ? 'प्रारंभ तिथि / Start Date' : 'Start Date'}{' '}
+                  {language === 'hi' ? 'प्रारंभ तिथि' : 'Start Date'}{' '}
                   <span className="text-red-500">*</span>
                 </label>
                 <input
@@ -1192,7 +1185,7 @@ export function ApplyLeaveForm({
                   htmlFor="applied_days"
                   className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
                 >
-                  {language === 'hi' ? 'दिनों की संख्या / Days' : 'Number of Days'}{' '}
+                  {language === 'hi' ? 'दिनों की संख्या' : 'Number of Days'}{' '}
                   <span className="text-red-500">*</span>
                 </label>
                 <input
@@ -1318,19 +1311,13 @@ export function ApplyLeaveForm({
             {/* Live Departure & Return Schedule Preview Card */}
             {startDate && endDate && appliedDays >= 1 && (
               <div className="rounded-2xl border border-[#0F2744]/15 bg-[#0F2744]/[0.03] p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Clock className="h-4 w-4 text-[#0F2744]" />
-                    <h2 className="text-xs font-semibold uppercase tracking-wider text-[#0F2744]">
-                      {language === 'hi'
-                        ? 'रवानगी एवं आमद समय-सारणी पूर्वावलोकन (IST)'
-                        : 'Departure & Return Schedule Preview (IST)'}
-                    </h2>
-                  </div>
-                  <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 ring-1 ring-slate-200">
-                    {language === 'hi' ? 'समाप्ति तिथि:' : 'End Date:'}{' '}
-                    {formatDisplayDate(endDate, language)}
-                  </span>
+                <div className="flex items-center gap-2">
+                  <Clock className="h-4 w-4 text-[#0F2744]" />
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-[#0F2744]">
+                    {language === 'hi'
+                      ? 'रवानगी एवं आमद समय-सारणी (IST)'
+                      : 'Departure & Return Schedule (IST)'}
+                  </h2>
                 </div>
 
                 <div className="mt-3.5 grid gap-3 sm:grid-cols-3">
@@ -1380,7 +1367,7 @@ export function ApplyLeaveForm({
                 htmlFor="reason"
                 className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
               >
-                {language === 'hi' ? 'अवकाश का कारण / Reason' : 'Reason / Remarks'}{' '}
+                {language === 'hi' ? 'अवकाश का कारण' : 'Reason'}{' '}
                 <span className="text-red-500">*</span>
               </label>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -1608,7 +1595,7 @@ export function ApplyLeaveForm({
             {/* First Routing Destination Strip + Submit */}
             <div className="flex flex-col gap-4 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2 text-xs text-slate-600">
-                {firstSeat ? (
+                {firstSeat && (
                   <>
                     <Shield className="h-4 w-4 text-[#0F2744]" />
                     <span>
@@ -1621,44 +1608,15 @@ export function ApplyLeaveForm({
                       </span>
                     </span>
                   </>
-                ) : (
-                  <>
-                    <Calendar className="h-4 w-4 text-slate-400" />
-                    <span>
-                      {language === 'hi'
-                        ? 'सबमिट करते समय यूनिट रूटिंग लागू होगी'
-                        : 'Routed automatically via unit hierarchy'}
-                    </span>
-                  </>
                 )}
               </div>
 
               <div className="flex flex-col items-stretch sm:items-end gap-1.5">
-                {!canSubmit && !isSubmitting && (
+                {!canSubmit && !isSubmitting && !activeBlockingLeave && !overlappingLeave && !blockingBlackout && !daysValidationError && !startDateError && !reason.trim() && Boolean(firstRoutingTarget) && (
                   <p className="text-[11px] font-medium text-amber-700">
-                    {activeBlockingLeave
-                      ? language === 'hi'
-                        ? 'पहले से सक्रिय आवेदन पूर्ण होने के बाद ही नया आवेदन होगा'
-                        : 'Cannot submit while an active application exists'
-                      : overlappingLeave
-                        ? language === 'hi'
-                          ? 'तिथियां पिछले आवेदन से ओवरलैप हो रही हैं'
-                          : 'Dates overlap an existing leave'
-                        : blockingBlackout
-                          ? language === 'hi'
-                            ? 'प्रतिबंध अवधि में केवल MEDICAL अवकाश अनुमन्य है'
-                            : 'Only MEDICAL leave allowed in restricted dates'
-                          : daysValidationError ||
-                            startDateError ||
-                            (!reason.trim()
-                              ? language === 'hi'
-                                ? 'आवेदन भेजने हेतु कारण लिखें'
-                                : 'Enter a leave reason to submit'
-                              : !firstRoutingTarget
-                                ? language === 'hi'
-                                  ? 'यूनिट रूटिंग कॉन्फ़िगर नहीं है'
-                                  : 'Unit routing is not configured'
-                                : '')}
+                    {language === 'hi'
+                      ? 'आवेदन भेजने हेतु कारण लिखें'
+                      : 'Enter a leave reason to submit'}
                   </p>
                 )}
                 <button
@@ -1684,17 +1642,6 @@ export function ApplyLeaveForm({
               </div>
             </div>
           </form>
-
-          {activeRule && (
-            <div className="flex items-center gap-2 text-xs text-slate-500">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-              <span>
-                {language === 'hi'
-                  ? `चयनित नियम: ${LEAVE_TYPE_NAMES[activeRule.leave_type].hi} — अधिकतम ${activeRule.max_days_per_application} दिन प्रति आवेदन।`
-                  : `Active rule: ${LEAVE_TYPE_NAMES[activeRule.leave_type].en} — up to ${activeRule.max_days_per_application} day(s) per application.`}
-              </span>
-            </div>
-          )}
         </>
       )}
     </div>

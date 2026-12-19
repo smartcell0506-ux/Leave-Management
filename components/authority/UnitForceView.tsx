@@ -603,17 +603,11 @@ export function UnitForceView() {
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
               {language === 'hi' ? 'मेरी यूनिट की फोर्स' : 'My Unit Force'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {selectedUnit
-                ? `${language === 'hi' ? selectedUnit.name_hi : selectedUnit.name_en} (${selectedUnit.unit_type}) · ${
-                    language === 'hi'
-                      ? 'इकाई में तैनात कुल कार्मिक एवं ड्यूटी स्थिति'
-                      : 'Posted unit strength & live duty/leave roster'
-                  }`
-                : language === 'hi'
-                  ? 'थाना/शाखा में तैनात बल का विवरण'
-                  : 'Posted personnel directory for your Thana / Branch'}
-            </p>
+            {selectedUnit && (
+              <p className="text-xs text-slate-500">
+                {`${language === 'hi' ? selectedUnit.name_hi : selectedUnit.name_en} (${selectedUnit.unit_type})`}
+              </p>
+            )}
           </div>
         </div>
 
@@ -696,13 +690,8 @@ export function UnitForceView() {
             className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-3.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] disabled:opacity-50 sm:col-span-1 sm:h-9 sm:min-h-0"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span className="sm:hidden">
-              {language === 'hi' ? 'बल विसंगति रिपोर्ट' : 'Report Force Discrepancy'}
-            </span>
-            <span className="hidden sm:inline">
-              {language === 'hi'
-                ? 'स्मार्ट सेल को बल विसंगति रिपोर्ट करें'
-                : 'Report Force Discrepancy to Smart Cell'}
+            <span>
+              {language === 'hi' ? 'विसंगति रिपोर्ट' : 'Report Discrepancy'}
             </span>
           </button>
         </div>
@@ -715,13 +704,13 @@ export function UnitForceView() {
           <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
             {language === 'hi'
-              ? 'कोई यूनिट / थाना संबद्ध नहीं है'
-              : 'No Unit Assigned to Your Level 1 Seat'}
+              ? 'कोई यूनिट संबद्ध नहीं है'
+              : 'No Unit Assigned'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             {language === 'hi'
-              ? 'कृपया स्मार्ट सेल (सुपर एडमिन) से अपनी यूनिट संबद्ध कराएं।'
-              : 'Please ask Super Admin (Smart Cell) to link your profile/seat to a unit.'}
+              ? 'सुपर एडमिन से यूनिट संबद्ध कराएं।'
+              : 'Ask Super Admin to link your seat to a unit.'}
           </p>
         </div>
       ) : (
@@ -766,8 +755,8 @@ export function UnitForceView() {
                 </span>
                 <span className="hidden sm:inline">
                   {language === 'hi'
-                    ? `बाहरी ड्यूटी (RJB / Yellow Zone) व पद (${summary.outDutyCount})`
-                    : `Out-Duty (RJB / Yellow) & Posts (${summary.outDutyCount})`}
+                    ? `बाहरी ड्यूटी व पद (${summary.outDutyCount})`
+                    : `Out-Duty & Posts (${summary.outDutyCount})`}
                 </span>
               </button>
               {incomingDeployments.length > 0 && (
@@ -802,13 +791,13 @@ export function UnitForceView() {
                 <div>
                   <h2 className="text-sm font-bold text-slate-900">
                     {language === 'hi'
-                      ? `अन्य थानों से वर्तमान ड्यूटी पर तैनात कार्मिक (${incomingDeployments.length})`
-                      : `Personnel Temporarily Deployed Here from Other Thanas (${incomingDeployments.length})`}
+                      ? `अन्य थानों से ड्यूटी (${incomingDeployments.length})`
+                      : `Visiting Staff (${incomingDeployments.length})`}
                   </h2>
                   <p className="text-xs text-slate-500">
                     {language === 'hi'
-                      ? 'इन कार्मिकों की मूल पोस्टिंग व स्ट्रेंथ उनके मूल थाने पर रहेगी, परंतु ड्यूटी अवधि में अवकाश आवेदन एवं GD रवानगी/आमद इसी कार्यालय से होगी।'
-                      : 'These personnel remain counted in their home Thana strength, while their leave approvals and GD departure/return route through this office.'}
+                      ? 'मूल स्ट्रेंथ मूल थाने में; ड्यूटी के दौरान अवकाश व GD यहाँ से।'
+                      : 'Counted in home unit strength; leave & GD route here during duty.'}
                   </p>
                 </div>
                 <div className="relative w-full sm:w-64">
@@ -936,11 +925,6 @@ export function UnitForceView() {
                   / {summary.total} ({summary.actualPct}%)
                 </span>
               </div>
-              <p className="mt-1 text-xs text-slate-500">
-                {language === 'hi'
-                  ? `थाने पर उपस्थित (अवकाश व बाहरी ड्यूटी घटाकर)`
-                  : 'Physically present at unit (excluding Leave & Out-Duty)'}
-              </p>
             </div>
 
             {/* External / Out-Duty Breakdown */}
@@ -1074,19 +1058,13 @@ export function UnitForceView() {
               <p className="mt-2 text-3xl font-bold text-sky-700">
                 {summary.onLeaveTotal}
               </p>
-              <p className="mt-1 text-xs text-slate-500">
-                {summary.overstayCount > 0 ? (
-                  <span className="font-semibold text-rose-700">
-                    {language === 'hi'
-                      ? `${summary.overstayCount} ओवरस्टे अलर्ट`
-                      : `${summary.overstayCount} Overstay Alert(s)`}
-                  </span>
-                ) : language === 'hi' ? (
-                  'जीडी रवानगी सक्रिय अवकाश'
-                ) : (
-                  'Departed via GD Desk'
-                )}
-              </p>
+              {summary.overstayCount > 0 && (
+                <p className="mt-1 text-xs font-semibold text-rose-700">
+                  {language === 'hi'
+                    ? `${summary.overstayCount} ओवरस्टे अलर्ट`
+                    : `${summary.overstayCount} Overstay Alert(s)`}
+                </p>
+              )}
             </button>
           </div>
 
@@ -1155,7 +1133,7 @@ export function UnitForceView() {
                 {language === 'hi' ? 'सभी ड्यूटी स्थिति' : 'All Statuses'}
               </option>
               <option value="ON_DUTY">
-                {language === 'hi' ? 'थाने पर उपस्थित (On Duty)' : 'Present at Unit'}
+                {language === 'hi' ? 'थाने पर उपस्थित' : 'Present at Unit'}
               </option>
               <option value="APPROVED_READY">
                 {language === 'hi' ? 'अवकाश स्वीकृत (रवानगी शेष)' : 'Approved (Not Departed)'}
@@ -1164,10 +1142,10 @@ export function UnitForceView() {
                 {language === 'hi' ? 'बाहरी ड्यूटी (RJB / Yellow)' : 'Out-Duty (RJB / Yellow)'}
               </option>
               <option value="ON_LEAVE">
-                {language === 'hi' ? 'अवकाश पर (On Leave)' : 'On Leave'}
+                {language === 'hi' ? 'अवकाश पर' : 'On Leave'}
               </option>
               <option value="OVERSTAY">
-                {language === 'hi' ? 'ओवरस्टे (Overstay)' : 'Overstay'}
+                {language === 'hi' ? 'ओवरस्टे' : 'Overstay'}
               </option>
             </select>
           </div>
@@ -1355,7 +1333,7 @@ export function UnitForceView() {
                         {language === 'hi' ? 'रैंक' : 'Rank'}
                       </th>
                       <th className="px-4 py-3.5">
-                        {language === 'hi' ? 'कार्य-पद (Duty Post)' : 'Station Duty Post'}
+                        {language === 'hi' ? 'कार्य-पद' : 'Duty Post'}
                       </th>
                       <th className="px-4 py-3.5">
                         {language === 'hi' ? 'मोबाइल' : 'Mobile'}
@@ -1570,14 +1548,9 @@ export function UnitForceView() {
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
                   {language === 'hi'
-                    ? 'पूर्व में भेजी गई बल विसंगति रिपोर्टें'
-                    : 'Submitted Force Discrepancy Reports'}
+                    ? 'बल विसंगति रिपोर्टें'
+                    : 'Discrepancy Reports'}
                 </h2>
-                <p className="text-xs text-slate-500">
-                  {language === 'hi'
-                    ? 'स्मार्ट सेल (सुपर एडमिन) द्वारा समाधान की स्थिति'
-                    : 'Live resolution status updated by Smart Cell (Super Admin)'}
-                </p>
               </div>
               <span className="text-xs font-medium text-slate-500">
                 {reports.length} {language === 'hi' ? 'रिपोर्ट' : 'report(s)'}
@@ -1586,9 +1559,7 @@ export function UnitForceView() {
 
             {reports.length === 0 ? (
               <p className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-6 text-center text-xs text-slate-500">
-                {language === 'hi'
-                  ? 'इस यूनिट से अभी तक कोई बल विसंगति रिपोर्ट नहीं भेजी गई है।'
-                  : 'No discrepancy reports submitted for this unit yet.'}
+                {language === 'hi' ? 'कोई रिपोर्ट नहीं।' : 'No reports submitted.'}
               </p>
             ) : (
               <div className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
@@ -1623,7 +1594,7 @@ export function UnitForceView() {
                             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
                               <CheckCircle2 className="h-3 w-3" />
                               <span>
-                                {language === 'hi' ? 'समाधान पूर्ण (RESOLVED)' : 'RESOLVED'}
+                                {language === 'hi' ? 'समाधान पूर्ण' : 'RESOLVED'}
                               </span>
                             </span>
                             {rep.resolved_at && (
@@ -1636,7 +1607,7 @@ export function UnitForceView() {
                           <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
                             <Clock className="h-3 w-3" />
                             <span>
-                              {language === 'hi' ? 'समीक्षाधीन (OPEN)' : 'OPEN'}
+                              {language === 'hi' ? 'समीक्षाधीन' : 'OPEN'}
                             </span>
                           </span>
                         )}
@@ -1656,8 +1627,8 @@ export function UnitForceView() {
         onClose={() => !isSubmittingReport && setIsReportModalOpen(false)}
         title={
           language === 'hi'
-            ? 'स्मार्ट सेल को बल विसंगति रिपोर्ट करें'
-            : 'Report Force Discrepancy to Smart Cell'
+            ? 'बल विसंगति रिपोर्ट'
+            : 'Report Force Discrepancy'
         }
         subtitle={
           selectedUnit
@@ -1741,7 +1712,7 @@ export function UnitForceView() {
               className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
             >
               {isSubmittingReport && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>{language === 'hi' ? 'स्मार्ट सेल को भेजें' : 'Submit Report'}</span>
+              <span>{language === 'hi' ? 'रिपोर्ट भेजें' : 'Submit Report'}</span>
             </button>
           </div>
         </form>

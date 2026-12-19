@@ -969,11 +969,6 @@ export function SeatsManager({
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
               {language === 'hi' ? 'अधिकारी पद (सीटें)' : 'Authority Seats'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'पद-आधारित सीटें तबादले के बाद भी अवकाश रूटिंग को सुरक्षित रखती हैं'
-                : 'Designation-based seats keep leave routing intact across officer transfers'}
-            </p>
           </div>
         </div>
 
@@ -1221,13 +1216,11 @@ export function SeatsManager({
                 ? 'फ़िल्टर से मेल खाती कोई सीट नहीं मिली'
                 : 'No matching authority seats'}
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {seats.length === 0
-              ? 'Add designation seats such as SHO_KOTWALI, CO_CITY, SP_CITY, and SSP_AYODHYA.'
-              : language === 'hi'
-                ? 'कृपया स्तर, स्थिति या खोज फ़िल्टर बदलकर देखें।'
-                : 'Try adjusting your level, category, status filter, or search term.'}
-          </p>
+          {seats.length === 0 && (
+            <p className="mt-1 text-xs text-slate-500">
+              Add seats (e.g. SHO_KOTWALI, CO_CITY, SSP_AYODHYA).
+            </p>
+          )}
         </div>
       ) : (
         <div className="space-y-3 pb-4">
@@ -1507,7 +1500,6 @@ export function SeatsManager({
         open={isSeatModalOpen}
         onClose={() => !isSavingSeat && setIsSeatModalOpen(false)}
         title={editingSeat ? 'Edit Authority Seat' : 'Add Authority Seat'}
-        subtitle="Seats represent permanent designations (not individual persons)."
         maxWidthClass="max-w-xl"
       >
         <form onSubmit={handleSaveSeat} className="space-y-3.5">
@@ -1534,7 +1526,7 @@ export function SeatsManager({
             <div className="flex items-center justify-between gap-2">
               <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-700">
                 <Building2 className="h-3.5 w-3.5 text-[#0F2744]" />
-                <span>Select Unit / Thana / Office (Auto-fill Seat Details)</span>
+                <span>Auto-fill from Unit</span>
               </label>
               {selectedAutoUnit && (
                 <button
@@ -1649,7 +1641,7 @@ export function SeatsManager({
                   className="h-3.5 w-3.5 rounded border-slate-300 text-[#0F2744] focus:ring-[#0F2744]"
                 />
                 <span>
-                  Automatically assign this seat as Level 1 in Routing Matrix for this unit
+                  Auto-assign as Level 1 in Routing Matrix
                 </span>
               </label>
             )}
@@ -1725,7 +1717,7 @@ export function SeatsManager({
                 className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               />
               <p className="mt-1 text-[11px] text-slate-500">
-                Thana / Seat permanent CUG used for login. Preserved when officers transfer.
+                Permanent seat CUG for login; kept across transfers.
               </p>
             </div>
           </div>
@@ -1739,7 +1731,6 @@ export function SeatsManager({
             selectedOfficer={selectedSeatOfficer}
             fallbackName={officerName}
             unlinkLabel="Clear / Unlink"
-            helperText="Search any active personnel by Name, PNO, CUG/Mobile, or Seat Code (e.g. co_city). Level 2–4 seats pre-load Gazetted Officers."
             defaultDropdownOpen={false}
             onSelect={handleSelectSeatOfficer}
             onClear={handleClearSeatOfficer}
@@ -1754,7 +1745,7 @@ export function SeatsManager({
             selectedUserId={actingUserId}
             selectedOfficer={selectedActingOfficer}
             unlinkLabel="Remove Link Officer"
-            helperText="Assign an existing AUTHORITY officer to also view & approve pending files for this seat (without losing their primary seat)."
+            helperText="Grants secondary approval access without replacing their primary seat."
             defaultDropdownOpen={false}
             onSelect={handleSelectActingOfficer}
             onClear={handleClearActingOfficer}
@@ -1789,7 +1780,7 @@ export function SeatsManager({
         title="Transfer / Change Officer"
         subtitle={
           transferSeat
-            ? `Seat ${transferSeat.seat_code} (${transferSeat.title_en}) — pending leave approvals stay routed to this seat.`
+            ? `${transferSeat.seat_code} · ${transferSeat.title_en}`
             : undefined
         }
         maxWidthClass="max-w-xl"
@@ -1804,7 +1795,7 @@ export function SeatsManager({
             selectedOfficer={selectedTransferOfficer}
             fallbackName={transferName}
             unlinkLabel="Unlink / Mark Seat Vacant"
-            helperText="Search active personnel by Name, PNO, CUG, or Seat Code. Confirming automatically sets role to AUTHORITY and updates this seat."
+            helperText="Sets selected user's role to AUTHORITY."
             defaultDropdownOpen={false}
             onSelect={handleSelectTransferOfficer}
             onClear={handleUnlinkTransferOfficer}
@@ -1858,7 +1849,7 @@ export function SeatsManager({
               className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
             />
             <p className="mt-1 text-[11px] text-slate-500">
-              Permanent Thana / Seat CUG — not overwritten by the incoming officer&apos;s personal mobile.
+              Permanent seat CUG; kept across transfers.
             </p>
           </div>
 
@@ -1888,7 +1879,6 @@ export function SeatsManager({
         open={Boolean(gazettedProvisionResult)}
         onClose={() => setGazettedProvisionResult(null)}
         title="Gazetted Officers (Addl. SP / CO) Provisioning Summary"
-        subtitle="Idempotent Auth + Profile + Seat Link Results"
         maxWidthClass="max-w-lg"
       >
         {gazettedProvisionResult && (
@@ -1916,16 +1906,10 @@ export function SeatsManager({
 
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-slate-700">
               <p className="font-semibold text-slate-900">
-                Login Credentials Summary
+                Login Credentials
               </p>
               <p className="mt-1">
-                Officers can sign in with their <strong>Seat Code</strong> (e.g.{' '}
-                <code className="font-mono">CO_CITY</code>,{' '}
-                <code className="font-mono">ASP_CITY</code>) or their{' '}
-                <strong>10-digit Official CUG Number</strong>.
-              </p>
-              <p className="mt-1">
-                Default temp password for newly created accounts:{' '}
+                Sign in via Seat Code or 10-digit CUG · Default password:{' '}
                 <code className="rounded bg-white px-1.5 py-0.5 font-mono font-bold text-[#0F2744] ring-1 ring-slate-200">
                   {gazettedProvisionResult.defaultPassword}
                 </code>
@@ -1969,8 +1953,8 @@ export function SeatsManager({
         <div className="space-y-4 text-xs text-slate-700">
           <p>
             {language === 'hi'
-              ? 'यह कार्रवाई सभी बिना लिंक वाले CO एवं Addl. SP राजपत्रित पदों के लिए स्वचालित लॉगिन खाते बनाएगी या मौजूदा खातों को सिंक करेगी।'
-              : 'This will idempotently create or synchronize auth login accounts for Addl. SP / CO Gazetted seats across the district.'}
+              ? 'सभी Addl. SP व CO सीटों के लॉगिन खाते बनाएँ या सिंक करें।'
+              : 'Create or sync login accounts for all Addl. SP / CO seats.'}
           </p>
           <div className="flex justify-end gap-2">
             <button

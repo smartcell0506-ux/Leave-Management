@@ -240,8 +240,8 @@ export function DutyCatalogManager() {
           </h2>
           <p className="text-xs text-slate-500">
             {language === 'hi'
-              ? 'मुंशी, SHO व बल बोर्ड के लिए यहाँ से नए कार्य-पद (SSI, CCTNS आदि) या बाहरी ड्यूटी (RJB, Yellow Zone आदि) जोड़ें/संपादित करें।'
-              : 'Add or edit Station Duty Posts (SSI, CCTNS, GD, Malkhana) and External Duties (RJB, Yellow Zone, VVIP) used across Munshi, SHO & Force Boards.'}
+              ? 'मुंशी, SHO व बल बोर्ड में उपयोग होने वाले कार्य-पद व बाहरी ड्यूटी।'
+              : 'Used across Munshi, SHO & Force Boards.'}
           </p>
         </div>
 
@@ -481,7 +481,7 @@ export function DutyCatalogManager() {
           </div>
           <div>
             <label className="text-xs font-semibold text-slate-700">
-              {language === 'hi' ? 'हिन्दी नाम' : 'Hindi Name (हिन्दी नाम)'}
+              {language === 'hi' ? 'हिन्दी नाम' : 'Hindi Name'}
             </label>
             <input
               type="text"
@@ -506,7 +506,7 @@ export function DutyCatalogManager() {
 
             <div>
               <label className="text-xs font-semibold text-slate-700">
-                {language === 'hi' ? 'क्रम संख्या (Sort Order)' : 'Sort Order'}
+                {language === 'hi' ? 'क्रम संख्या' : 'Sort Order'}
               </label>
               <input
                 type="number"
@@ -557,7 +557,7 @@ export function DutyCatalogManager() {
               />
               {language === 'hi'
                 ? 'थाना कार्यालय / स्थिर डेस्क पद है'
-                : 'Station Desk Role (Counted on Desk Summary)'}
+                : 'Station Desk Role'}
             </label>
           )}
 

@@ -432,9 +432,6 @@ export function PersonnelLeaveProfileDrawer({
                 <p className="mt-2.5 text-sm font-semibold text-slate-800">
                   No Leave Applications Found
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  This personnel has not submitted any leave applications yet.
-                </p>
               </div>
             ) : (
               <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -529,16 +526,11 @@ export function PersonnelLeaveProfileDrawer({
 
                             <td className="px-3.5 py-3 text-slate-700">
                               {isPending ? (
-                                <div>
-                                  <p className="font-semibold text-amber-800">
-                                    {pendingSeat
-                                      ? pendingSeat.title_en
-                                      : `Level ${app.current_stage}`}
-                                  </p>
-                                  <p className="text-[11px] text-slate-500">
-                                    Pending review
-                                  </p>
-                                </div>
+                                <p className="font-semibold text-amber-800">
+                                  {pendingSeat
+                                    ? pendingSeat.title_en
+                                    : `Level ${app.current_stage}`}
+                                </p>
                               ) : isSanctioned ? (
                                 <div className="flex items-start justify-between gap-2">
                                   <div>

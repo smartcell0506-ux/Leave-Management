@@ -193,7 +193,9 @@ export function LeaveMotionCard({
         <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-medium text-slate-700">
           <span>
             {language === 'hi' ? 'आवेदित:' : 'Applied:'}{' '}
-            <strong>{application.applied_days} दिन</strong>
+            <strong>
+              {application.applied_days} {language === 'hi' ? 'दिन' : 'd'}
+            </strong>
           </span>
           <span className="text-slate-300">|</span>
           <span
@@ -203,8 +205,8 @@ export function LeaveMotionCard({
                 : 'font-semibold text-emerald-700'
             }
           >
-            {language === 'hi' ? 'वर्तमान अनुशंसित:' : 'Current Recommended:'}{' '}
-            {application.current_recommended_days} दिन
+            {language === 'hi' ? 'अनुशंसित:' : 'Recommended:'}{' '}
+            {application.current_recommended_days} {language === 'hi' ? 'दिन' : 'd'}
           </span>
         </span>
       </div>
@@ -305,9 +307,7 @@ export function LeaveMotionCard({
           >
             <span>
               {actionLabel ||
-                (language === 'hi'
-                  ? 'समीक्षा एवं कार्यवाही करें'
-                  : 'Review & Take Action')}
+                (language === 'hi' ? 'समीक्षा करें' : 'Review')}
             </span>
             <ArrowRight className="h-3.5 w-3.5" />
           </button>

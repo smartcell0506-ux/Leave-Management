@@ -565,15 +565,13 @@ export function UnitLeaveStatusView({
                 ? 'थाना/शाखा अवकाश स्थिति व स्वीकृतियां'
                 : 'Unit Leave Status & Decisions'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {seat
-                ? `${language === 'hi' ? seat.title_hi : seat.title_en} · ${mappedUnits.length} ${
-                    language === 'hi' ? 'संबद्ध इकाइयाँ' : 'mapped unit(s)'
-                  }`
-                : language === 'hi'
-                  ? 'उच्चाधिकारियों द्वारा स्वीकृत/अस्वीकृत, रवाना एवं ओवरस्टे अवकाश विवरण'
-                  : 'Downward visibility of senior authority decisions, departed, and overstay personnel'}
-            </p>
+            {seat && (
+              <p className="text-xs text-slate-500">
+                {`${language === 'hi' ? seat.title_hi : seat.title_en} · ${mappedUnits.length} ${
+                  language === 'hi' ? 'संबद्ध इकाइयाँ' : 'mapped unit(s)'
+                }`}
+              </p>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -639,7 +637,7 @@ export function UnitLeaveStatusView({
           }`}
         >
           <p className="text-xs font-medium text-emerald-700">
-            {language === 'hi' ? 'ऊपर से स्वीकृत' : 'Approved by Senior Authority'}
+            {language === 'hi' ? 'ऊपर से स्वीकृत' : 'Approved'}
           </p>
           <p className="mt-1 text-2xl font-bold text-emerald-700">
             {counts.approved}
@@ -877,15 +875,13 @@ export function UnitLeaveStatusView({
               ? 'कोई अवकाश निर्णय रिकॉर्ड नहीं मिला'
               : 'No leave decision records found'}
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {mappedUnits.length === 0
-              ? language === 'hi'
-                ? 'आपकी सीट से कोई यूनिट रूटिंग मैट्रिक्स में संबद्ध नहीं है।'
-                : 'No units are currently mapped to your seat in the Routing Matrix.'
-              : language === 'hi'
-                ? 'चयनित फ़िल्टर के लिए कोई रिकॉर्ड उपलब्ध नहीं है।'
-                : 'Try adjusting the unit or status filter.'}
-          </p>
+          {mappedUnits.length === 0 && (
+            <p className="mt-1 text-xs text-slate-500">
+              {language === 'hi'
+                ? 'कोई यूनिट संबद्ध नहीं है।'
+                : 'No units mapped to your seat.'}
+            </p>
+          )}
         </div>
       ) : (
         <div className="space-y-3">
@@ -999,9 +995,7 @@ export function UnitLeaveStatusView({
                       : 'Applied vs Final Days'}
                   </th>
                   <th className="px-4 py-3.5">
-                    {language === 'hi'
-                      ? 'कहाँ से स्वीकृत/अस्वीकृत'
-                      : 'Decided By (Decision Source)'}
+                    {language === 'hi' ? 'निर्णयकर्ता' : 'Decided By'}
                   </th>
                   <th className="px-4 py-3.5">
                     {language === 'hi' ? 'स्थिति' : 'Status'}
@@ -1175,9 +1169,7 @@ export function UnitLeaveStatusView({
         title={
           detailApp
             ? `${
-                language === 'hi'
-                  ? 'अवकाश कार्ड एवं कार्यवाही विवरण'
-                  : 'Leave Card Movement & Decision'
+                language === 'hi' ? 'अवकाश विवरण' : 'Leave Details'
               } #${detailApp.id.slice(0, 8).toUpperCase()}`
             : ''
         }
@@ -1250,9 +1242,7 @@ export function UnitLeaveStatusView({
 
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                {language === 'hi'
-                  ? 'पूर्ण अनुमोदन / कार्यवाही लॉग'
-                  : 'Full Approval Audit Trail'}
+                {language === 'hi' ? 'कार्यवाही लॉग' : 'Approval History'}
               </p>
               <div className="mt-2 space-y-2">
                 {(logsByApp[detailApp.id] ?? []).map((log) => {
@@ -1305,9 +1295,7 @@ export function UnitLeaveStatusView({
                 >
                   <Printer className="h-3.5 w-3.5" />
                   <span>
-                    {language === 'hi'
-                      ? 'अवकाश पास प्रिंट / डाउनलोड करें'
-                      : 'Print / Download Leave Pass'}
+                    {language === 'hi' ? 'पास प्रिंट' : 'Print Pass'}
                   </span>
                 </button>
               )}

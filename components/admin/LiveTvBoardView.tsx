@@ -988,7 +988,7 @@ export function LiveTvBoardView({
                 }`}
               >
                 <option value="ALL">
-                  {language === 'hi' ? 'सभी सर्किल (Circle Wise)' : 'All Circles'}
+                  {language === 'hi' ? 'सभी सर्किल' : 'All Circles'}
                 </option>
                 {circleOptions.map((c) => (
                   <option key={c.circleKey} value={c.circleKey}>
@@ -1016,11 +1016,6 @@ export function LiveTvBoardView({
                     ? 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-800'
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
-              title={
-                language === 'hi'
-                  ? 'रवाना हो चुके बनाम आज से स्वीकृत शामिल करें'
-                  : 'Toggle between physically departed vs departed + approved today'
-              }
             >
               <Users className="h-3.5 w-3.5 shrink-0" />
               <span>
@@ -1153,7 +1148,7 @@ export function LiveTvBoardView({
             {isLoading ? '—' : summary.inspOut}
           </p>
           <p className="mt-0.5 text-[11px] opacity-65">
-            {language === 'hi' ? 'प्रभारी के अतिरिक्त' : 'Excl. Prabhari col'}
+            {language === 'hi' ? 'प्रभारी छोड़कर' : 'Excl. SHO'}
           </p>
         </div>
 
@@ -1168,9 +1163,6 @@ export function LiveTvBoardView({
           >
             {isLoading ? '—' : summary.siOut}
           </p>
-          <p className="mt-0.5 text-[11px] opacity-65">
-            {language === 'hi' ? 'अवकाश पर उ०नि०' : 'SIs out on leave'}
-          </p>
         </div>
 
         <div className={`rounded-2xl border p-3.5 shadow-2xs ${cardSurface}`}>
@@ -1183,9 +1175,6 @@ export function LiveTvBoardView({
             }`}
           >
             {isLoading ? '—' : summary.hcOut}
-          </p>
-          <p className="mt-0.5 text-[11px] opacity-65">
-            {language === 'hi' ? 'अवकाश पर मुख्य आरक्षी' : 'HCs out on leave'}
           </p>
         </div>
 

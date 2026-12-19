@@ -1415,11 +1415,6 @@ export function UsersManager({
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
               {language === 'hi' ? 'उपयोगकर्ता प्रबंधन' : 'User Management'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'कार्मिक प्रोफ़ाइल, रैंक, इकाई, भूमिका एवं सीट आवंटन प्रबंधित करें'
-                : 'Manage police personnel profiles, ranks, units, roles, and seat assignments'}
-            </p>
           </div>
         </div>
 
@@ -1681,8 +1676,8 @@ export function UsersManager({
             </h2>
             <p className="text-xs text-slate-500">
               {language === 'hi'
-                ? `जिले में कुल ${directoryStats.total} कार्मिक (${directoryStats.active} सक्रिय) पंजीकृत हैं। त्वरित परिणाम के लिए ऊपर PNO, नाम, मोबाइल सर्च करें या यूनिट चुनें।`
-                : `${directoryStats.total} personnel records (${directoryStats.active} active) loaded cleanly. Search by PNO/Name/Mobile above or choose a Unit/Role to view records immediately.`}
+                ? `कुल ${directoryStats.total} कार्मिक (${directoryStats.active} सक्रिय)`
+                : `${directoryStats.total} personnel (${directoryStats.active} active)`}
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2">
@@ -1731,13 +1726,6 @@ export function UsersManager({
               : language === 'hi'
                 ? 'फ़िल्टर से मेल खाने वाला कोई कार्मिक नहीं मिला'
                 : 'No matching personnel'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {profiles.length === 0
-              ? 'Add police personnel to assign ranks, units, and roles.'
-              : language === 'hi'
-                ? 'कृपया खोज शब्द, यूनिट, भूमिका या स्थिति फ़िल्टर बदलकर देखें।'
-                : 'Try adjusting your PNO/name search or role/unit filters.'}
           </p>
           {hasActiveFilters && (
             <button
@@ -2238,22 +2226,17 @@ export function UsersManager({
           editingProfile
             ? editingProfile.pno_number
               ? `Updating PNO ${editingProfile.pno_number}`
-              : `Updating ${editingProfile.full_name} (Gazetted / No-PNO Officer)`
-            : 'Create a verified login account and assign role, unit, and authority seat.'
+              : `Updating ${editingProfile.full_name} (Gazetted)`
+            : undefined
         }
         maxWidthClass="max-w-xl"
       >
         {!editingProfile && !canCreateAuthUsers && (
-          <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-            <div>
-              <p className="font-semibold">Service Role Key Required for New Users</p>
-              <p className="mt-0.5 text-amber-800">
-                Add <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> to{' '}
-                <code className="font-mono">.env.local</code> and restart the server to
-                create new Auth accounts directly from this form.
-              </p>
-            </div>
+          <div className="mb-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>
+              Requires server <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code>.
+            </span>
           </div>
         )}
 
@@ -2399,7 +2382,7 @@ export function UsersManager({
               />
               {isPnoOptional && (
                 <p className="mt-1 text-[11px] font-medium text-indigo-700">
-                  Gazetted Officers don&apos;t need a PNO — they log in via Seat Code or 10-digit CUG Number.
+                  Optional for Gazetted; sign in via Seat Code or CUG.
                 </p>
               )}
             </div>
@@ -2533,11 +2516,11 @@ export function UsersManager({
           <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
             <div>
               <p className="text-sm font-medium text-slate-900">Account Active</p>
-              <p className="text-xs text-slate-500">
-                {editingProfile?.role === 'SUPER_ADMIN'
-                  ? 'Protected: SUPER_ADMIN account cannot be deactivated'
-                  : 'Inactive accounts cannot sign in to the portal'}
-              </p>
+              {editingProfile?.role === 'SUPER_ADMIN' && (
+                <p className="text-xs text-slate-500">
+                  Protected: SUPER_ADMIN account cannot be deactivated
+                </p>
+              )}
             </div>
             <input
               type="checkbox"
@@ -2651,19 +2634,15 @@ export function UsersManager({
             ? 'CUG खाते एक साथ बनाएँ'
             : 'Bulk Provision CUG Accounts'
         }
-        subtitle="Auto-create designation-based AUTHORITY accounts for all unprovisioned CUG seats."
+        subtitle="Create AUTHORITY logins for unprovisioned CUG seats."
         maxWidthClass="max-w-lg"
       >
         {!canCreateAuthUsers && (
-          <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-            <div>
-              <p className="font-semibold">Service Role Key Required</p>
-              <p className="mt-0.5 text-amber-800">
-                Configure <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> on
-                the server before provisioning CUG accounts.
-              </p>
-            </div>
+          <div className="mb-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>
+              Requires server <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code>.
+            </span>
           </div>
         )}
 
@@ -2678,15 +2657,15 @@ export function UsersManager({
           </div>
           <p className="mt-1.5 text-xs text-slate-500">
             {unprovisionedCugSeats.length > 0
-              ? 'Each seat will receive a designation-based AUTHORITY profile linked to its official CUG number (no personal names).'
-              : 'All seats with CUG numbers already have linked user accounts (or run supabase/seed_cug_numbers.sql first).'}
+              ? "Links an AUTHORITY account to each seat's official CUG."
+              : 'All CUG seats already have linked accounts.'}
           </p>
           <div className="mt-2">
             <Link
               href="/admin/seats?filter=missing_phone"
               className="text-[11px] font-semibold text-[#0F2744] underline-offset-2 hover:underline"
             >
-              Inspect seats missing CUG / mobile in Authority Seats →
+              View seats missing CUG →
             </Link>
           </div>
         </div>
@@ -2796,31 +2775,22 @@ export function UsersManager({
             ? 'स्टाफ Excel / CSV बल्क आयात'
             : 'Bulk Import Staff (Excel / CSV)'
         }
-        subtitle="Upload .xlsx or .csv to create APPLICANT accounts (e.g. 182045678@pno.ayodhyapolice.in)."
+        subtitle="Create APPLICANT accounts from .xlsx or .csv"
         maxWidthClass="max-w-4xl"
       >
         {!canCreateAuthUsers && (
-          <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-            <div>
-              <p className="font-semibold">Service Role Key Required</p>
-              <p className="mt-0.5 text-amber-800">
-                Configure <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> on
-                the server before importing staff accounts.
-              </p>
-            </div>
+          <div className="mb-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>
+              Requires server <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code>.
+            </span>
           </div>
         )}
 
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-          <div className="text-xs text-slate-600">
-            <p className="font-semibold text-slate-900">
-              Expected Columns: <span className="font-mono">PNO Number, Full Name, Rank, Unit/Thana Name, Mobile</span>
-            </p>
-            <p className="mt-0.5">
-              Download the template to ensure exact rank and unit names match cleanly.
-            </p>
-          </div>
+          <p className="text-xs font-semibold text-slate-900">
+            Columns: <span className="font-mono font-normal text-slate-600">PNO Number, Full Name, Rank, Unit/Thana Name, Mobile</span>
+          </p>
           <button
             type="button"
             onClick={handleDownloadSampleTemplate}
@@ -2961,7 +2931,7 @@ export function UsersManager({
               </div>
               {parsedImportRows.length > 100 && (
                 <p className="text-[11px] text-slate-500">
-                  Showing first 100 rows in preview; all {parsedImportRows.length} rows will be imported.
+                  Previewing first 100 of {parsedImportRows.length} rows.
                 </p>
               )}
             </div>
@@ -2979,11 +2949,11 @@ export function UsersManager({
                   <span>
                     {isImportingStaff
                       ? isStoppingImport
-                        ? 'Stopping after current 50-row batch...'
-                        : 'Importing Staff in 50-Row Batches...'
+                        ? 'Stopping...'
+                        : 'Importing...'
                       : importProgress.cancelled
-                        ? 'Import Stopped / Paused Safely'
-                        : 'Staff Import Complete'}
+                        ? 'Import Paused'
+                        : 'Import Complete'}
                   </span>
                 </div>
                 <span className="font-mono font-bold text-[#0F2744]">
@@ -3153,8 +3123,8 @@ export function UsersManager({
 
           <p className="text-[11px] text-slate-500">
             {language === 'hi'
-              ? 'ऐतिहासिक अवकाश आवेदनों पर मूल यूनिट रिकॉर्ड सुरक्षित रहेगा; नई यूनिट के अनुसार सक्रिय बाहरी ड्यूटी व डेस्क पद स्वतः रीसेट होंगे।'
-              : 'Historical leave applications retain their original unit snapshot; old station desk tags and active out-duties will close automatically.'}
+              ? 'पुराने अवकाश रिकॉर्ड में मूल यूनिट रहेगी; सक्रिय डेस्क व बाहरी ड्यूटी हट जाएँगी।'
+              : 'Past leave records keep old unit; active desk tags & out-duties clear.'}
           </p>
 
           <div className="flex justify-end gap-2.5 pt-2">
@@ -3205,8 +3175,8 @@ export function UsersManager({
           <div className="space-y-4 text-xs text-slate-700">
             <p>
               {language === 'hi'
-                ? `क्या आप वाकई "${confirmToggleTarget.full_name}" का खाता निष्क्रिय करना चाहते हैं? इससे उनकी सभी अधिकारी सीटें, मुंशी प्रभार और बाहरी ड्यूटी लिंक स्वतः हट जाएंगे।`
-                : `Deactivating "${confirmToggleTarget.full_name}" will block login and automatically clear their linked authority seat(s), Munshi desk assignment, and active out-duty records.`}
+                ? `"${confirmToggleTarget.full_name}" को निष्क्रिय करें? लॉगिन बंद होगा और लिंक सीटें, मुंशी डेस्क व बाहरी ड्यूटी हट जाएँगी।`
+                : `Deactivate "${confirmToggleTarget.full_name}"? Blocks login and clears linked seats, Munshi desk & active out-duties.`}
             </p>
             <div className="flex justify-end gap-2">
               <button

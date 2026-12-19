@@ -3,7 +3,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  CheckCircle2,
   FilePlus2,
   Loader2,
   Phone,
@@ -268,11 +267,6 @@ export function ApplicantProfileView() {
                 ? 'मेरी प्रोफ़ाइल व अवकाश कोटा'
                 : 'My Profile & Leave Quota'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? `सेवा विवरण एवं वर्ष ${selectedYear} का अवकाश कोटा संतुलन`
-                : `Official posting identity and ${selectedYear} annual leave balance`}
-            </p>
           </div>
         </div>
 
@@ -292,13 +286,8 @@ export function ApplicantProfileView() {
               className="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] sm:h-9 sm:min-h-0"
             >
               <Send className="h-3.5 w-3.5" />
-              <span className="sm:hidden">
-                {language === 'hi' ? 'सुधार अनुरोध' : 'Request Fix'}
-              </span>
-              <span className="hidden sm:inline">
-                {language === 'hi'
-                  ? 'प्रोफ़ाइल / मोबाइल / इकाई सुधार अनुरोध'
-                  : 'Request Profile / Mobile Correction'}
+              <span>
+                {language === 'hi' ? 'सुधार अनुरोध' : 'Request Correction'}
               </span>
             </button>
           )}
@@ -362,10 +351,6 @@ export function ApplicantProfileView() {
             <Phone className="h-3.5 w-3.5 text-slate-400" />
             {profile.mobile || profile.cug_number || '—'}
           </p>
-          <p className="mt-0.5 text-[11px] text-emerald-700">
-            <CheckCircle2 className="mr-1 inline h-3 w-3" />
-            {language === 'hi' ? 'सक्रिय खाता' : 'Active Account'}
-          </p>
         </div>
       </div>
 
@@ -374,8 +359,8 @@ export function ApplicantProfileView() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
           <h2 className="text-sm font-semibold text-slate-900">
             {language === 'hi'
-              ? `वर्ष ${selectedYear} — वार्षिक अवकाश कोटा एवं उपयोग विवरण`
-              : `${selectedYear} Annual Leave Quota & Utilization`}
+              ? `वर्ष ${selectedYear} अवकाश कोटा`
+              : `${selectedYear} Leave Quota`}
           </h2>
           <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
             {[currentIstYear - 1, currentIstYear].map((yr) => (
@@ -579,17 +564,6 @@ export function ApplicantProfileView() {
         subtitle={`${profile.full_name} (${profile.pno_number})`}
       >
         <form onSubmit={handleSubmitCorrection} className="space-y-4">
-          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-[11px] text-slate-700 space-y-0.5">
-            <p>
-              <strong>{language === 'hi' ? 'वर्तमान मोबाइल:' : 'Current Mobile:'}</strong>{' '}
-              <span className="font-mono">{profile.mobile || profile.cug_number || '—'}</span>
-            </p>
-            <p>
-              <strong>{language === 'hi' ? 'वर्तमान रैंक / इकाई:' : 'Current Rank / Unit:'}</strong>{' '}
-              {profile.rank?.code ?? '—'} · {profile.unit ? (language === 'hi' ? profile.unit.name_hi : profile.unit.name_en) : '—'}
-            </p>
-          </div>
-
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
               {language === 'hi' ? 'सुधार का विषय' : 'Correction Type'}
@@ -648,8 +622,8 @@ export function ApplicantProfileView() {
               onChange={(e) => setDetails(e.target.value)}
               placeholder={
                 language === 'hi'
-                  ? 'उदा. मेरा नया मोबाइल नंबर 98XXXXXXXX है / मेरी वर्तमान तैनाती थाना ... में है।'
-                  : 'e.g. Please update my mobile number to 98XXXXXXXX or current rank/unit posting...'
+                  ? 'सुधार का संक्षिप्त विवरण लिखें...'
+                  : 'Brief reason or context...'
               }
               className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
             />

@@ -178,20 +178,20 @@ export function ApplicantLeaveModals({
                   <Clock className="h-4 w-4 shrink-0 text-amber-600" />
                   <span>
                     {language === 'hi'
-                      ? `वर्तमान स्थिति: ${getApplicantSeatLabel(
+                      ? `${getApplicantSeatLabel(
                           seatsById,
                           trackingApp.current_seat_id,
                           language
-                        )} के पास विचाराधीन · ${formatPendingSinceLabel(
+                        )} के पास · ${formatPendingSinceLabel(
                           trackingApp.stage_received_at,
                           nowMs,
                           language
-                        )} से`
-                      : `Currently with ${getApplicantSeatLabel(
+                        )}`
+                      : `With ${getApplicantSeatLabel(
                           seatsById,
                           trackingApp.current_seat_id,
                           language
-                        )} · Pending for ${formatPendingSinceLabel(
+                        )} · ${formatPendingSinceLabel(
                           trackingApp.stage_received_at,
                           nowMs,
                           language
@@ -201,19 +201,7 @@ export function ApplicantLeaveModals({
               )}
 
               {/* Overview Banner */}
-              <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-4">
-                <div>
-                  <p className="text-slate-500">
-                    {language === 'hi' ? 'स्थिति' : 'Status'}
-                  </p>
-                  <span
-                    className={`mt-1 inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-                      STATUS_BADGE_STYLES[trackingApp.status]
-                    }`}
-                  >
-                    {trackingApp.status}
-                  </span>
-                </div>
+              <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
                 <div>
                   <p className="text-slate-500">
                     {language === 'hi' ? 'आवेदित दिन' : 'Applied Days'}
@@ -224,7 +212,7 @@ export function ApplicantLeaveModals({
                 </div>
                 <div>
                   <p className="text-slate-500">
-                    {language === 'hi' ? 'अनुशंसित दिन' : 'Sanctioned / Rec.'}
+                    {language === 'hi' ? 'अनुशंसित / स्वीकृत दिन' : 'Sanctioned / Rec.'}
                   </p>
                   <p
                     className={`mt-1 font-semibold ${
@@ -235,14 +223,6 @@ export function ApplicantLeaveModals({
                     }`}
                   >
                     {trackingApp.current_recommended_days}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-slate-500">
-                    {language === 'hi' ? 'वर्तमान स्तर' : 'Stage'}
-                  </p>
-                  <p className="mt-1 font-semibold text-slate-900">
-                    Level {trackingApp.current_stage}
                   </p>
                 </div>
               </div>
@@ -289,9 +269,7 @@ export function ApplicantLeaveModals({
               {/* Step-by-Step Progress Bar */}
               <div>
                 <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  {language === 'hi'
-                    ? 'लाइव चरण-दर-चरण प्रगति (Progress Tracker)'
-                    : 'Live Step-by-Step Progress'}
+                  {language === 'hi' ? 'प्रगति' : 'Progress'}
                 </h3>
                 <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
                   <LeaveLiveStepper steps={progressSteps} />
@@ -352,9 +330,7 @@ export function ApplicantLeaveModals({
               {/* Complete Approval Audit Trail */}
               <div>
                 <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  {language === 'hi'
-                    ? 'अधिकारी कार्यवाही एवं टिप्पणी विवरण (Approval Logs)'
-                    : 'Complete Approval & Action Timeline'}
+                  {language === 'hi' ? 'कार्यवाही विवरण' : 'Approval Timeline'}
                 </h3>
                 <ApprovalLogsTimeline
                   application={trackingApp}
@@ -455,8 +431,8 @@ export function ApplicantLeaveModals({
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
             <p>
               {language === 'hi'
-                ? 'यह लंबित आवेदन स्थायी रूप से हटा दिया जाएगा। यदि किसी अधिकारी ने कार्यवाही शुरू कर दी है, तो आवेदन वापस नहीं लिया जा सकेगा।'
-                : 'This pending application will be permanently deleted. Once an authority logs an action, withdrawal is no longer permitted.'}
+                ? 'यह लंबित आवेदन स्थायी रूप से हटा दिया जाएगा।'
+                : 'This pending application will be permanently deleted.'}
             </p>
           </div>
 
@@ -504,8 +480,8 @@ export function ApplicantLeaveModals({
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
             <p>
               {language === 'hi'
-                ? 'रवानगी (GD Departure) से पूर्व स्वीकृत अवकाश निरस्त होने पर यह स्वतः निष्क्रिय (CANCELLED) हो जाएगा।'
-                : 'Cancelling an approved leave before GD departure marks it CANCELLED and frees you to apply again later.'}
+                ? 'निरस्त होने के बाद आप पुनः नया आवेदन कर सकेंगे।'
+                : 'Once cancelled, you can submit a new application later.'}
             </p>
           </div>
 

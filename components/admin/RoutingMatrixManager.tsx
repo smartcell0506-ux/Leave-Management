@@ -697,11 +697,6 @@ export function RoutingMatrixManager({
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
               {language === 'hi' ? 'रूटिंग मैट्रिक्स' : 'Routing Matrix'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'प्रत्येक सक्रिय इकाई को स्तर 1–4 अधिकारी सीटों से जोड़ें'
-                : 'Map each active unit to designation seats across approval Levels 1–4'}
-            </p>
           </div>
         </div>
 
@@ -771,8 +766,8 @@ export function RoutingMatrixManager({
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
             <span>
               {language === 'hi'
-                ? `${conflictUnitIds.size} इकाई में दोहरी/स्व-रूटिंग या क्रम त्रुटि मिली है। नीचे "स्वतः ठीक करें" से सुधारें।`
-                : `${conflictUnitIds.size} unit(s) have duplicate/self-routing or invalid hierarchy order.`}
+                ? `${conflictUnitIds.size} इकाई में रूटिंग त्रुटि है।`
+                : `${conflictUnitIds.size} unit(s) have routing conflicts.`}
             </span>
           </div>
           <button
@@ -798,8 +793,8 @@ export function RoutingMatrixManager({
         <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
           <p>
-            No Level 4 (SSP) authority seat exists yet. Create at least one Level 4 seat in{' '}
-            <span className="font-semibold">Authority Seats</span> before saving routing rows.
+            Create a Level 4 (SSP) seat in{' '}
+            <span className="font-semibold">Authority Seats</span> before saving routing.
           </p>
         </div>
       )}
@@ -950,11 +945,11 @@ export function RoutingMatrixManager({
                 ? 'फ़िल्टर से मेल खाती कोई इकाई नहीं मिली'
                 : 'No matching units'}
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {units.length === 0
-              ? 'Add and activate units in Units & Thanas first to configure their routing chain.'
-              : 'Try changing the unit filter or search term.'}
-          </p>
+          {units.length === 0 && (
+            <p className="mt-1 text-xs text-slate-500">
+              Add active units in Units first.
+            </p>
+          )}
           {(unitFilter !== 'ALL' || statusFilter !== 'ALL' || searchQuery) && (
             <button
               type="button"

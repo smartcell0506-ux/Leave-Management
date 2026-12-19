@@ -1425,17 +1425,17 @@ export function PendingApprovalsInbox({
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
               {language === 'hi' ? 'लंबित स्वीकृतियाँ' : 'Pending Approvals'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {data?.mySeats && data.mySeats.length > 1
-                ? data.mySeats
-                    .map((s) => (language === 'hi' ? s.title_hi : s.title_en))
-                    .join(' · ')
-                : data?.seat
-                  ? `${language === 'hi' ? data.seat.title_hi : data.seat.title_en} (${data.seat.seat_code})`
-                  : language === 'hi'
-                    ? 'आपके पद पर लंबित अवकाश आवेदन'
-                    : 'Leave applications awaiting action at your authority seat'}
-            </p>
+            {(data?.mySeats && data.mySeats.length > 0) || data?.seat ? (
+              <p className="text-xs text-slate-500">
+                {data?.mySeats && data.mySeats.length > 1
+                  ? data.mySeats
+                      .map((s) => (language === 'hi' ? s.title_hi : s.title_en))
+                      .join(' · ')
+                  : data?.seat
+                    ? `${language === 'hi' ? data.seat.title_hi : data.seat.title_en} (${data.seat.seat_code})`
+                    : null}
+              </p>
+            ) : null}
           </div>
         </div>
 
@@ -1615,7 +1615,7 @@ export function PendingApprovalsInbox({
                 className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
               >
               <option value="ALL">
-                {language === 'hi' ? 'सभी अवधि (All SLA)' : 'All Pending Durations'}
+                {language === 'hi' ? 'सभी अवधि' : 'All Durations'}
               </option>
               <option value="OVER_12H">
                 {language === 'hi'
@@ -1664,8 +1664,8 @@ export function PendingApprovalsInbox({
           </h2>
           <p className="mt-1 text-xs text-slate-500">
             {language === 'hi'
-              ? 'सुपर एडमिन से अपने प्रोफ़ाइल को किसी Authority Seat से लिंक कराएं।'
-              : 'Please ask Super Admin to assign an Authority Seat to your account in Authority Seats / User Management.'}
+              ? 'सुपर एडमिन से अपनी सीट लिंक कराएं।'
+              : 'Ask Super Admin to assign an authority seat to your account.'}
           </p>
         </div>
       ) : filteredInboxApps.length === 0 ? (
@@ -1679,15 +1679,6 @@ export function PendingApprovalsInbox({
               : language === 'hi'
                 ? 'फ़िल्टर से मेल खाती कोई फ़ाइल नहीं मिली'
                 : 'No pending files match your filters'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {data.applications.length === 0
-              ? language === 'hi'
-                ? 'आपके पद पर इस समय कोई अवकाश आवेदन लंबित नहीं है।'
-                : 'There are currently no leave files waiting at your seat.'
-              : language === 'hi'
-                ? 'कृपया खोज या यूनिट फ़िल्टर बदलकर देखें।'
-                : 'Try adjusting your search or SLA filter.'}
           </p>
         </div>
       ) : (
@@ -2250,11 +2241,11 @@ export function PendingApprovalsInbox({
                       placeholder={
                         requiresRemarks
                           ? language === 'hi'
-                            ? 'स्पष्ट कारण दर्ज करें...'
-                            : 'Enter mandatory reason or remarks...'
+                            ? 'कारण लिखें...'
+                            : 'Enter reason...'
                           : language === 'hi'
-                            ? 'वैकल्पिक टिप्पणी लिखें या सीधे पुष्टि करें...'
-                            : 'Optional remarks (or tap Confirm directly)...'
+                            ? 'टिप्पणी लिखें...'
+                            : 'Add remarks...'
                       }
                       className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
                     />
@@ -2466,19 +2457,15 @@ export function PendingApprovalsInbox({
                   <div>
                     {(isCritical || isCaution) && (
                       <p className="font-bold">
-                        {isCritical
-                          ? language === 'hi'
-                            ? `⚠️ इकाई बल सीमा चेतावनी (स्वीकृति पर ${overlap.projectedPct}% बल अवकाश पर)`
-                            : `⚠️ Unit Strength Guardrail (${overlap.projectedPct}% on leave if sanctioned)`
-                          : language === 'hi'
-                            ? `⚠️ इकाई बल सतर्कता (स्वीकृति पर ${overlap.projectedPct}% बल अवकाश पर)`
-                            : `⚠️ Unit Strength Caution (${overlap.projectedPct}% on leave if sanctioned)`}
+                        {language === 'hi'
+                          ? `⚠️ स्वीकृति पर ${overlap.projectedPct}% बल अवकाश पर`
+                          : `⚠️ ${overlap.projectedPct}% on leave if approved`}
                       </p>
                     )}
                     <p className={isCritical || isCaution ? 'mt-0.5' : ''}>
                       {language === 'hi'
-                        ? `इकाई बल स्थिति (${formatDisplayDate(reviewApp.start_date, language)} – ${formatDisplayDate(reviewApp.end_date, language)}): कुल ${overlap.totalStaff} में से ${overlap.overlapCount} कार्मिक (${overlap.pct}%) पहले से अवकाश/स्वीकृत पर हैं (समान रैंक: ${overlap.sameRankCount})।`
-                        : `Unit Deployment Check (${formatDisplayDate(reviewApp.start_date, language)} – ${formatDisplayDate(reviewApp.end_date, language)}): ${overlap.overlapCount} of ${overlap.totalStaff} staff (${overlap.pct}%) are already approved/on leave (same rank: ${overlap.sameRankCount}).`}
+                        ? `इकाई अवकाश: ${overlap.overlapCount}/${overlap.totalStaff} (${overlap.pct}%) · समान रैंक: ${overlap.sameRankCount}`
+                        : `On leave: ${overlap.overlapCount}/${overlap.totalStaff} (${overlap.pct}%) · Same rank: ${overlap.sameRankCount}`}
                     </p>
                   </div>
                 </div>
@@ -2493,7 +2480,7 @@ export function PendingApprovalsInbox({
                   className="block text-xs font-semibold uppercase tracking-wide text-slate-700"
                 >
                   {language === 'hi'
-                    ? 'स्वीकृत / अनुशंसित दिन (Days to Grant)'
+                    ? 'स्वीकृत / अनुशंसित दिन'
                     : 'Days to Grant / Recommend'}
                 </label>
                 <input
@@ -2544,11 +2531,6 @@ export function PendingApprovalsInbox({
                     )}
                   </div>
                 )}
-                <p className="mt-1 text-[11px] text-slate-500">
-                  {language === 'hi'
-                    ? `न्यूनतम 1, अधिकतम ${reviewApp.applied_days} दिन (आवेदित सीमा)`
-                    : `Allowed range: 1 to ${reviewApp.applied_days} days (applied days)`}
-                </p>
                 {daysBoundaryError && (
                   <p className="mt-1 text-xs font-medium text-red-600">
                     {daysBoundaryError}
@@ -2558,9 +2540,7 @@ export function PendingApprovalsInbox({
 
               <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3 text-xs">
                 <p className="font-semibold text-slate-500">
-                  {language === 'hi'
-                    ? 'संशोधित अवकाश एवं आमद पूर्वावलोकन'
-                    : 'Schedule Preview for Selected Days'}
+                  {language === 'hi' ? 'अवकाश कार्यक्रम' : 'Schedule Preview'}
                 </p>
                 <p className="text-slate-700">
                   <span className="font-medium">
@@ -2601,9 +2581,7 @@ export function PendingApprovalsInbox({
 
               {isPastHistoryLoading ? (
                 <p className="text-xs text-slate-500">
-                  {language === 'hi'
-                    ? 'पिछला अवकाश इतिहास लोड हो रहा है...'
-                    : 'Loading applicant past leave history...'}
+                  {language === 'hi' ? 'लोड हो रहा है...' : 'Loading...'}
                 </p>
               ) : activePastHistory?.error ? (
                 <p className="text-xs text-rose-600">{activePastHistory.error}</p>
@@ -2766,14 +2744,12 @@ export function PendingApprovalsInbox({
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                 {language === 'hi'
-                  ? 'पूर्व अधिकारी टिप्पणियाँ (Approval History)'
-                  : 'Previous Approval History'}
+                  ? 'पूर्व अधिकारी टिप्पणियाँ'
+                  : 'Approval History'}
               </p>
               {reviewLogs.length === 0 ? (
                 <p className="mt-1.5 text-xs italic text-slate-400">
-                  {language === 'hi'
-                    ? 'अभी तक कोई पूर्व कार्यवाही दर्ज नहीं है।'
-                    : 'First level review — no prior officer actions.'}
+                  {language === 'hi' ? 'कोई पूर्व कार्यवाही नहीं।' : 'No prior actions.'}
                 </p>
               ) : (
                 <div className="mt-2 space-y-2">
@@ -2804,7 +2780,7 @@ export function PendingApprovalsInbox({
                           >
                             {log.action === 'NOT_RECOMMEND' || log.action === 'NOT_RECOMMENDED'
                               ? language === 'hi'
-                                ? 'असंस्तुत (Not Recommended)'
+                                ? 'असंस्तुत'
                                 : 'Not Recommended'
                               : log.action}
                             {log.days_recommended ? ` · ${log.days_recommended}d` : ''}
@@ -2861,9 +2837,7 @@ export function PendingApprovalsInbox({
                 }}
                 disabled={Boolean(actingAction)}
                 placeholder={
-                  language === 'hi'
-                    ? 'अपनी टिप्पणी या निर्देश दर्ज करें...'
-                    : 'Enter review remarks or instructions...'
+                  language === 'hi' ? 'टिप्पणी लिखें...' : 'Add remarks...'
                 }
                 className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               />
@@ -2881,8 +2855,8 @@ export function PendingApprovalsInbox({
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
                 <span>
                   {language === 'hi'
-                    ? `अधिकतम स्वीकृति सीमा (${authorityLimitInfo.maxApprovalDays} दिन) से अधिक। कृपया संस्तुति या असंस्तुति कर वरिष्ठ अधिकारी को अग्रेषित करें।`
-                    : `Limit exceeded (Max ${authorityLimitInfo.maxApprovalDays} days). Please Recommend or Not Recommend & Forward to senior authority.`}
+                    ? `आपकी सीमा (${authorityLimitInfo.maxApprovalDays} दिन) से अधिक — केवल अग्रेषित या अस्वीकृत करें।`
+                    : `Exceeds your ${authorityLimitInfo.maxApprovalDays}d limit — forward or reject only.`}
                 </span>
               </div>
             )}
@@ -2911,9 +2885,7 @@ export function PendingApprovalsInbox({
                   className="h-3.5 w-3.5 rounded border-slate-300 text-[#0F2744]"
                 />
                 <span>
-                  {language === 'hi'
-                    ? 'निर्णय के बाद अगली लंबित फ़ाइल अपने-आप खोलें'
-                    : 'Auto-open next pending file after acting'}
+                  {language === 'hi' ? 'अगली फ़ाइल स्वतः खोलें' : 'Auto-open next file'}
                 </span>
               </label>
             </div>

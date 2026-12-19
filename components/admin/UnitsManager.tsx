@@ -1222,11 +1222,6 @@ export function UnitsManager({
                 ? 'इकाइयाँ, थाने एवं शाखा अधिकार'
                 : 'Units, Offices & Branch Authorities'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'थाने, प्रमुख विंग, सीओ कार्यालय व एसएसपी कार्यालय शाखाओं के प्रभारी और स्वीकृति श्रृंखला सेट करें'
-                : 'Assign Level 1 Incharges and approval chains for Thanas, Wings, CO Offices, and SSP Office Branches'}
-            </p>
           </div>
         </div>
 
@@ -1355,11 +1350,6 @@ export function UnitsManager({
             {units.length === 0
               ? 'No units configured yet'
               : 'No matching units found'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {units.length === 0
-              ? 'Click "Add Unit" to register your first Thana, Office, or SSP Office branch.'
-              : 'Try adjusting your category filter or search query.'}
           </p>
         </div>
       ) : (
@@ -1815,18 +1805,11 @@ export function UnitsManager({
           <form onSubmit={handleSaveUnitAuthority} className="space-y-5">
             {/* Section A: Level 1 Authority */}
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F2744]">
-                  {language === 'hi'
-                    ? 'भाग A — इकाई प्रभारी (लेवल 1 अधिकार)'
-                    : 'Section A — Unit Incharge (Level 1 Authority)'}
-                </h3>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  {language === 'hi'
-                    ? 'प्रत्येक आवेदन की प्रथम जांच एवं संस्तुति हेतु प्रभारी सीट चुनें।'
-                    : 'Choose whether this unit has its own dedicated Level 1 Incharge or reports directly to a senior seat.'}
-                </p>
-              </div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F2744]">
+                {language === 'hi'
+                  ? 'भाग A — इकाई प्रभारी (लेवल 1 अधिकार)'
+                  : 'Section A — Unit Incharge (Level 1 Authority)'}
+              </h3>
 
               <div className="grid gap-2.5 sm:grid-cols-2">
                 <button
@@ -1893,13 +1876,12 @@ export function UnitsManager({
                     key={`unit-incharge-${authorityUnit.id}`}
                     active={Boolean(authorityUnit)}
                     authorityLevel={1}
-                    label="Select Incharge Officer (Optional / Vacant Allowed)"
+                    label="Incharge Officer (Optional)"
                     selectedUserId={inchargeUserId}
                     selectedOfficer={inchargeOfficer}
                     fallbackName={inchargeOfficerName || undefined}
                     unlinkLabel="Mark Vacant"
                     defaultDropdownOpen={false}
-                    helperText="Supports all ranks (Inspector, SI, Constable Clerk, Gazetted). Search by Name, PNO, CUG/Mobile, or Email."
                     onSelect={(off) => {
                       setInchargeUserId(off.id);
                       setInchargeOfficer(off);
@@ -1952,16 +1934,11 @@ export function UnitsManager({
 
             {/* Section B: Higher Approval Chain */}
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F2744]">
-                  {language === 'hi'
-                    ? 'भाग B — उच्च स्वीकृति श्रृंखला (Routing Matrix)'
-                    : 'Section B — Higher Approval Chain (Routing Matrix)'}
-                </h3>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  Applications exceeding the Level 1 limit forward sequentially through non-empty levels below.
-                </p>
-              </div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#0F2744]">
+                {language === 'hi'
+                  ? 'भाग B — उच्च स्वीकृति श्रृंखला (Routing Matrix)'
+                  : 'Section B — Higher Approval Chain (Routing Matrix)'}
+              </h3>
 
               <div className="grid gap-3 sm:grid-cols-3">
                 <div>
@@ -2050,19 +2027,13 @@ export function UnitsManager({
         open={isBulkSspModalOpen}
         onClose={() => !isRunningBulkSsp && setIsBulkSspModalOpen(false)}
         title="Bulk Configure SSP Office Branches"
-        subtitle="Create Level 1 Incharge seats & routing chains for unconfigured SSP Office cells"
         maxWidthClass="max-w-lg"
       >
         <form onSubmit={handleBulkConfigureSsp} className="space-y-4">
           {unconfiguredSspBranches.length === 0 ? (
             <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-              <div>
-                <p className="font-semibold">All SSP Office Branches Configured</p>
-                <p className="mt-0.5 text-emerald-800">
-                  Every SSP Office branch/cell already has a routing matrix entry configured.
-                </p>
-              </div>
+              <p className="font-semibold">All SSP Office Branches Configured</p>
             </div>
           ) : (
             <>
@@ -2164,7 +2135,6 @@ export function UnitsManager({
         open={isModalOpen}
         onClose={() => !isSaving && setIsModalOpen(false)}
         title={editingUnit ? 'Edit Unit' : 'Add New Unit'}
-        subtitle="Configure police station, office, or SSP office branch details."
       >
         <form onSubmit={handleSave} className="space-y-4">
           <div>
@@ -2283,7 +2253,7 @@ export function UnitsManager({
               >
                 <p className="text-xs font-bold text-slate-900">
                   {language === 'hi'
-                    ? 'स्वतंत्र जीडी (Own Independent GD)'
+                    ? 'स्वतंत्र जीडी'
                     : 'Own Independent GD'}
                 </p>
                 <p className="mt-1 text-[11px] text-slate-500">
@@ -2323,8 +2293,8 @@ export function UnitsManager({
                   authorityLevel={1}
                   label={
                     language === 'hi'
-                      ? 'जीडी मुंशी नियुक्त करें (PNO / नाम / मोबाइल से खोजें)'
-                      : 'Appoint GD Munshi (Search by PNO, Name, Mobile)'
+                      ? 'जीडी मुंशी नियुक्त करें'
+                      : 'Appoint GD Munshi'
                   }
                   selectedUserId={munshiUserId}
                   selectedOfficer={munshiOfficer}
@@ -2337,8 +2307,8 @@ export function UnitsManager({
                   defaultDropdownOpen={false}
                   helperText={
                     language === 'hi'
-                      ? 'नियुक्त करने पर कर्मचारी की भूमिका MUNSHI हो जाएगी; हटाए गए मुंशी (यदि अन्य जीडी न हो) वापस APPLICANT हो जाएंगे।'
-                      : 'Appointing updates APPLICANT role to MUNSHI; an unassigned Munshi with no other GD desk reverts to APPLICANT.'
+                      ? 'नियुक्ति पर भूमिका APPLICANT से MUNSHI (व हटने पर वापस) बदल जाएगी।'
+                      : 'Updates role between APPLICANT and MUNSHI.'
                   }
                   onSelect={(off) => {
                     setMunshiUserId(off.id);

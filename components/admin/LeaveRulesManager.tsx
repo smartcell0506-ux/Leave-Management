@@ -970,11 +970,6 @@ export function LeaveRulesManager() {
                 ? 'अवकाश नियम, कोटा एवं नीतियाँ'
                 : 'Leave Rules, Quotas & Policies'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'रैंक-वार अवकाश सीमा (CL अधिकतम 14 दिन), SLA समय-सीमा, ब्लैकआउट, रैंक व ड्यूटी कैटलॉग'
-                : 'Manage rank-wise leave limits (CL max 14d), quotas, SLA timers, blackouts, ranks & duty catalog'}
-            </p>
           </div>
         </div>
 
@@ -1452,18 +1447,11 @@ export function LeaveRulesManager() {
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#0F2744]/15 bg-[#0F2744]/5 text-[#0F2744]">
                 <Clock className="h-4 w-4" />
               </div>
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900">
-                  {language === 'hi'
-                    ? 'निस्तारण समय-सीमा (SLA) नियम'
-                    : 'Approval Time Limit (SLA) Rules'}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {language === 'hi'
-                    ? 'स्तर 1, 2 और 3 अधिकारियों के लिए लंबित समय-सीमा तय करें (SSP स्तर असीमित रहेगा)'
-                    : 'Configure pending action time limits for Levels 1–3 only (Level 4 SSP has Unlimited Time)'}
-                </p>
-              </div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                {language === 'hi'
+                  ? 'निस्तारण समय-सीमा (SLA) नियम'
+                  : 'Approval Time Limit (SLA) Rules'}
+              </h2>
             </div>
 
             <button
@@ -1618,8 +1606,8 @@ export function LeaveRulesManager() {
                     </p>
                     <p className="mt-0.5 text-[11px] text-slate-500">
                       {language === 'hi'
-                        ? 'फ़ाइल उसी अधिकारी के पास रहेगी और लाल ओवरड्यू बैज के साथ दिखेगी।'
-                        : 'Keep file on current officer desk and highlight with red Overdue SLA badge.'}
+                        ? 'फ़ाइल वर्तमान डेस्क पर रहेगी और लाल ओवरड्यू बैज दिखेगा।'
+                        : 'Keep on current desk with red overdue badge.'}
                     </p>
                   </button>
 
@@ -1634,21 +1622,21 @@ export function LeaveRulesManager() {
                   >
                     <p className="text-xs font-bold text-slate-900">
                       {language === 'hi'
-                        ? 'अगले स्तर पर स्वतः एस्केलेट करें (L1→L2, L2→L3, L3→L4)'
-                        : 'Auto-Escalate to Next Level (L1→L2, L2→L3, L3→L4 if required)'}
+                        ? 'अगले स्तर पर स्वतः एस्केलेट करें (L1→L4)'
+                        : 'Auto-Escalate to Next Level (L1→L4)'}
                     </p>
                     <p className="mt-0.5 text-[11px] text-slate-500">
                       {language === 'hi'
-                        ? 'केवल सक्रिय भविष्य/आज की तिथियों वाले आवेदन अगले स्तर पर बढ़ेंगे; SSP स्तर असीमित रहेगा।'
-                        : 'Automatically advances pending active-date files to the next seat; never escalates L4 SSP.'}
+                        ? 'सक्रिय/आगामी तिथियों वाले लंबित आवेदन अगले स्तर पर भेजें।'
+                        : 'Forwards active-date pending files to the next seat.'}
                     </p>
                   </button>
                 </div>
 
                 <p className="mt-2.5 text-[11px] text-slate-500">
                   {language === 'hi'
-                    ? 'नोट: मध्यरात्रि स्वतः निरस्तीकरण (Midnight Auto-Expiry) नियम पूर्ववत प्रभावी रहेगा — प्रस्थान तिथि निकलने पर किसी भी स्तर (L1–L4) का लंबित आवेदन स्वतः निरस्त (EXPIRED) हो जाएगा।'
-                    : 'Note: Midnight Auto-Expiry strictly takes priority — if a leave start date passes without approval/departure at any level (L1–L4), the application expires automatically at midnight.'}
+                    ? 'नोट: प्रस्थान तिथि बीतने पर लंबित आवेदन (L1–L4) मध्यरात्रि में स्वतः निरस्त (EXPIRED) हो जाएंगे।'
+                    : 'Note: Pending applications expire at midnight if the start date passes without departure (L1–L4).'}
                 </p>
               </div>
             </div>
@@ -1674,8 +1662,8 @@ export function LeaveRulesManager() {
                 </h2>
                 <p className="text-xs text-slate-500">
                   {language === 'hi'
-                    ? 'मेले, पर्व या विशेष ड्यूटी के दौरान गैर-मेडिकल अवकाश प्रतिबंधित या सचेत करें'
-                    : 'Restrict non-medical leaves or show high-alert duty notices for district/unit dates'}
+                    ? 'चुनी तिथियों पर गैर-मेडिकल अवकाश रोकें या चेतावनी दिखाएँ'
+                    : 'Block non-medical leave or show alerts for selected dates'}
                 </p>
               </div>
               {isBlackoutsOpen ? (
@@ -1836,11 +1824,6 @@ export function LeaveRulesManager() {
                 <h2 className="text-sm font-semibold text-slate-900">
                   {language === 'hi' ? 'पुलिस रैंक निर्देशिका' : 'Police Ranks Directory'}
                 </h2>
-                <p className="text-xs text-slate-500">
-                  {language === 'hi'
-                    ? `${ranks.length} में से ${activeRanks.length} रैंक सक्रिय हैं`
-                    : `${activeRanks.length} of ${ranks.length} ranks active`}
-                </p>
               </div>
               {isRanksOpen ? (
                 <ChevronUp className="ml-1 h-4 w-4 shrink-0 text-slate-500" />
@@ -2045,7 +2028,7 @@ export function LeaveRulesManager() {
         open={isModalOpen}
         onClose={() => !isModalSaving && setIsModalOpen(false)}
         title="Add / Edit Leave Rule"
-        subtitle="Set per-application maximum days and authority sanction limits (0 = forward-only)."
+        subtitle="Authority limit 0 = forward-only."
       >
         <form onSubmit={handleModalSubmit} className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
@@ -2225,11 +2208,6 @@ export function LeaveRulesManager() {
             : language === 'hi'
               ? 'नई पुलिस रैंक जोड़ें'
               : 'Add Police Rank'
-        }
-        subtitle={
-          language === 'hi'
-            ? 'रैंक नाम, कोड और श्रेणी प्रबंधित करें'
-            : 'Manage rank details for leave rules and personnel assignment.'
         }
         maxWidthClass="max-w-md"
       >

@@ -392,11 +392,6 @@ export function HobRegisterView({
                 ? 'एचओबी / उपार्जित अवकाश (EL) रजिस्टर'
                 : 'HOB / Earned Leave (EL) Register'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'स्वीकृत, रवाना एवं आमद उपार्जित अवकाश (EL) का आधिकारिक अभिलेख'
-                : 'Official register of sanctioned, departed, returned, and overstay Earned Leave (EL) records'}
-            </p>
           </div>
         </div>
 
@@ -434,9 +429,7 @@ export function HobRegisterView({
           >
             <Download className="h-3.5 w-3.5" />
             <span>
-              {language === 'hi'
-                ? 'HOB Excel निर्यात (CSV UTF-8)'
-                : 'Export HOB Excel (CSV)'}
+              {language === 'hi' ? 'CSV निर्यात' : 'Export CSV'}
             </span>
           </button>
         </div>
@@ -578,7 +571,7 @@ export function HobRegisterView({
               htmlFor="hob-from-date"
               className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500"
             >
-              {language === 'hi' ? 'कब से (दिनांक)' : 'From Date'}
+              {language === 'hi' ? 'कब से' : 'From Date'}
             </label>
             <input
               id="hob-from-date"
@@ -594,7 +587,7 @@ export function HobRegisterView({
               htmlFor="hob-to-date"
               className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500"
             >
-              {language === 'hi' ? 'कब तक (दिनांक)' : 'To Date'}
+              {language === 'hi' ? 'कब तक' : 'To Date'}
             </label>
             <input
               id="hob-to-date"
@@ -609,8 +602,8 @@ export function HobRegisterView({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
           <span>
             {language === 'hi'
-              ? `प्रदर्शित अभिलेख: ${filteredRows.length} / ${summaryCounts.total}`
-              : `Showing ${filteredRows.length} of ${summaryCounts.total} sanctioned EL record(s)`}
+              ? `अभिलेख: ${filteredRows.length} / ${summaryCounts.total}`
+              : `Showing ${filteredRows.length} of ${summaryCounts.total}`}
           </span>
           {hasActiveFilters && (
             <button
@@ -661,25 +654,19 @@ export function HobRegisterView({
           <p className="mt-3 text-sm font-semibold text-slate-900">
             {hasActiveFilters
               ? language === 'hi'
-                ? 'चयनित फ़िल्टर के लिए कोई EL रिकॉर्ड नहीं मिला'
-                : 'No Earned Leave (EL) records match your filters'
+                ? 'कोई EL रिकॉर्ड नहीं मिला'
+                : 'No matching EL records'
               : language === 'hi'
-                ? 'अभी तक कोई उपार्जित अवकाश (EL) स्वीकृत नहीं हुआ है'
-                : 'No Sanctioned Earned Leave (EL) Records Yet'}
+                ? 'अभी कोई स्वीकृत EL रिकॉर्ड नहीं'
+                : 'No sanctioned EL records yet'}
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {hasActiveFilters
-              ? language === 'hi'
-                ? 'सही रिकॉर्ड देखने के लिए फ़िल्टर रीसेट करें।'
-                : 'Reset or adjust the unit, status, or date-range filters.'
-              : summaryCounts.pendingEl > 0
-                ? language === 'hi'
-                  ? `वर्तमान में ${summaryCounts.pendingEl} EL आवेदन अधिकारियों के पास स्वीकृति हेतु लंबित हैं — स्वीकृत होते ही वे यहाँ HOB रजिस्टर में दर्ज हो जाएँगे।`
-                  : `${summaryCounts.pendingEl} EL application(s) are currently PENDING officer action — records appear here automatically once sanctioned.`
-                : language === 'hi'
-                  ? 'जब किसी कार्मिक की EL स्वीकृत होगी (या रवाना/आमद होगी), वह स्वतः यहाँ दर्ज हो जाएगी।'
-                  : 'Sanctioned, departed, returned, and overstay Earned Leave (EL) applications appear here automatically.'}
-          </p>
+          {!hasActiveFilters && summaryCounts.pendingEl > 0 && (
+            <p className="mt-1 text-xs text-slate-500">
+              {language === 'hi'
+                ? `${summaryCounts.pendingEl} EL आवेदन लंबित हैं।`
+                : `${summaryCounts.pendingEl} EL pending approval.`}
+            </p>
+          )}
           {hasActiveFilters && (
             <button
               type="button"

@@ -327,11 +327,6 @@ export function HqNoticesManager() {
                 ? 'मुख्यालय आदेश एवं सूचना पट'
                 : 'HQ Notices & Circulars'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'एसएसपी / स्मार्ट सेल द्वारा सभी थानों एवं कार्मिकों हेतु आधिकारिक परिपत्र'
-                : 'Broadcast official SSP orders, circulars, and PDF notices across the portal'}
-            </p>
           </div>
         </div>
 
@@ -356,11 +351,6 @@ export function HqNoticesManager() {
             {language === 'hi'
               ? 'अभी कोई मुख्यालय सूचना प्रकाशित नहीं है'
               : 'No HQ Circulars Published Yet'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {language === 'hi'
-              ? 'सभी थानों, अधिकारियों या मुंशियों के डैशबोर्ड पर आधिकारिक आदेश दिखाने के लिए प्रथम परिपत्र प्रकाशित करें।'
-              : 'Publish an official order or circular to display a pinned announcement across dashboards.'}
           </p>
           <button
             type="button"
@@ -508,9 +498,7 @@ export function HqNoticesManager() {
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              {language === 'hi'
-                ? 'परिपत्र विवरण / आदेश पाठ'
-                : 'Circular Details / Order Text'}{' '}
+              {language === 'hi' ? 'आदेश पाठ' : 'Notice Text'}{' '}
               <span className="text-red-500">*</span>
             </label>
             <textarea
@@ -692,7 +680,7 @@ export function HqNoticesManager() {
                 className="h-4 w-4 rounded border-red-300 text-red-600"
               />
               <span>
-                {language === 'hi' ? 'अति आवश्यक (URGENT) चिह्नित करें' : 'Mark as URGENT'}
+                {language === 'hi' ? 'अति आवश्यक चिह्नित करें' : 'Mark as URGENT'}
               </span>
             </label>
           </div>
@@ -745,8 +733,8 @@ export function HqNoticesManager() {
                 </p>
                 <p className="mt-1 text-red-700">
                   {language === 'hi'
-                    ? 'यह आदेश पोर्टल और संबद्ध फ़ाइल से स्थायी रूप से हट जाएगा।'
-                    : 'This circular and any attached file will be permanently removed from the portal.'}
+                    ? 'यह आदेश और संलग्न फ़ाइल स्थायी रूप से हट जाएगी।'
+                    : 'Permanently deletes this notice and any attachment.'}
                 </p>
               </div>
             </div>

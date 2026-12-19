@@ -28,8 +28,8 @@ interface HeaderAlertItem {
   count?: number;
   titleEn: string;
   titleHi: string;
-  detailEn: string;
-  detailHi: string;
+  detailEn?: string;
+  detailHi?: string;
   href: string;
 }
 
@@ -98,8 +98,8 @@ async function loadRoleAlerts(
         count: overstayCount,
         titleEn: `${overstayCount} Overstay Personnel Alert`,
         titleHi: `${overstayCount} ओवरस्टे कार्मिक अलर्ट`,
-        detailEn: 'Personnel past return deadline requiring action',
-        detailHi: 'निर्धारित समय-सीमा से अधिक विलंबित कार्मिक',
+        detailEn: 'Past return deadline',
+        detailHi: 'आमद समय-सीमा पार',
         href: '/admin/master-leaves?status=OVERSTAY',
       });
     }
@@ -110,8 +110,8 @@ async function loadRoleAlerts(
         count: overdueCount,
         titleEn: `${overdueCount} Overdue SLA File(s) (L1–L3)`,
         titleHi: `${overdueCount} SLA समय-सीमा से अधिक लंबित फ़ाइलें`,
-        detailEn: 'Review & send officer reminder in Control Room',
-        detailHi: 'मास्टर कंट्रोल रूम से रिमाइंडर भेजें',
+        detailEn: 'Send reminder in Control Room',
+        detailHi: 'कंट्रोल रूम से रिमाइंडर भेजें',
         href: '/admin/master-leaves?slice=PENDING_24H',
       });
     }
@@ -122,8 +122,8 @@ async function loadRoleAlerts(
         count: pendingTransfers,
         titleEn: `${pendingTransfers} Transfer Ravanagi Request(s)`,
         titleHi: `${pendingTransfers} स्थानान्तरण रवानगी अनुरोध`,
-        detailEn: 'Submitted by Unit Munshi awaiting approval',
-        detailHi: 'मुंशी द्वारा भेजे गए स्थानान्तरण अनुरोध देखें',
+        detailEn: 'From Munshi · awaiting approval',
+        detailHi: 'मुंशी द्वारा प्रेषित',
         href: '/admin/transfer-requests?tab=transfers',
       });
     }
@@ -134,8 +134,8 @@ async function loadRoleAlerts(
         count: openReports,
         titleEn: `${openReports} Unit Force Discrepancy Report(s)`,
         titleHi: `${openReports} बल विसंगति रिपोर्ट (SHO)`,
-        detailEn: 'Reported by SHO / Unit Incharge',
-        detailHi: 'थानाध्यक्ष / प्रभारी की बल विसंगति रिपोर्ट देखें',
+        detailEn: 'From SHO / Incharge',
+        detailHi: 'थानाध्यक्ष / प्रभारी द्वारा',
         href: '/admin/transfer-requests?tab=discrepancies',
       });
     }
@@ -146,8 +146,6 @@ async function loadRoleAlerts(
         count: openPwdTickets,
         titleEn: `${openPwdTickets} Open Password Reset Ticket(s)`,
         titleHi: `${openPwdTickets} लंबित पासवर्ड रीसेट अनुरोध`,
-        detailEn: 'Personnel requesting 1-click password reset',
-        detailHi: 'सीधे पासवर्ड रीसेट करने हेतु क्लिक करें',
         href: '/admin/transfer-requests?tab=password_resets',
       });
     }
@@ -217,16 +215,16 @@ async function loadRoleAlerts(
         titleHi: `${rows.length} लंबित अवकाश आवेदन`,
         detailEn:
           overdueCount > 0
-            ? `${overdueCount} overdue SLA awaiting your action`
+            ? `${overdueCount} overdue SLA`
             : warningCount > 0
               ? `${warningCount} approaching SLA limit`
-              : 'Waiting at your authority seat(s)',
+              : undefined,
         detailHi:
           overdueCount > 0
-            ? `${overdueCount} आवेदन SLA समय-सीमा से अधिक लंबित`
+            ? `${overdueCount} SLA समय-सीमा से अधिक`
             : warningCount > 0
-              ? `${warningCount} आवेदन SLA सीमा के निकट`
-              : 'आपकी सीट पर निर्णय हेतु प्रतीक्षारत',
+              ? `${warningCount} SLA सीमा के निकट`
+              : undefined,
         href:
           overdueCount > 0 || warningCount > 0
             ? '/authority/pending?sla=OVER_12H'
@@ -256,8 +254,8 @@ async function loadRoleAlerts(
         count: 0,
         titleEn: `${activeReminderCount} Follow-Up Reminder(s)`,
         titleHi: `${activeReminderCount} अनुवर्ती रिमाइंडर`,
-        detailEn: 'Reminders logged on active pending applications',
-        detailHi: 'सुपर एडमिन द्वारा भेजे गए रिमाइंडर',
+        detailEn: 'From Super Admin',
+        detailHi: 'सुपर एडमिन द्वारा',
         href:
           overdueCount > 0 || warningCount > 0
             ? '/authority/pending?sla=OVER_12H'
@@ -318,8 +316,6 @@ async function loadRoleAlerts(
         count: readyDep,
         titleEn: `${readyDep} Ready for GD Departure`,
         titleHi: `${readyDep} रवानगी हेतु स्वीकृत`,
-        detailEn: 'Approved leaves awaiting GD Departure entry',
-        detailHi: 'जीडी रवानगी दर्ज करने हेतु लंबित',
         href: '/munshi/gd-desk',
       });
     }
@@ -345,8 +341,6 @@ async function loadRoleAlerts(
             : 'info',
         titleEn: `${row.leave_type} (${row.start_date}) — ${row.status}`,
         titleHi: `${row.leave_type} (${row.start_date}) — ${row.status}`,
-        detailEn: 'View details in My Leave History',
-        detailHi: 'अवकाश इतिहास में विवरण देखें',
         href: `/applicant/history?app=${row.id}`,
       });
     }
@@ -486,7 +480,7 @@ export function HeaderNotifications() {
         <div className="sp-toast-in fixed inset-x-3 top-14 z-50 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:w-80">
           <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-2.5">
             <span className="text-xs font-semibold text-slate-800">
-              {language === 'hi' ? 'सूचनाएँ (Alerts)' : 'Notifications'}
+              {language === 'hi' ? 'सूचनाएँ' : 'Notifications'}
             </span>
             <button
               type="button"
@@ -505,9 +499,7 @@ export function HeaderNotifications() {
 
           {alerts.length === 0 ? (
             <p className="px-4 py-6 text-center text-xs text-slate-500">
-              {language === 'hi'
-                ? 'कोई नई सूचना नहीं है।'
-                : 'No pending notifications.'}
+              {language === 'hi' ? 'कोई सूचना नहीं' : 'No notifications'}
             </p>
           ) : (
             <ul className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
@@ -530,9 +522,11 @@ export function HeaderNotifications() {
                       <p className="text-xs font-semibold text-slate-900">
                         {language === 'hi' ? item.titleHi : item.titleEn}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-slate-500">
-                        {language === 'hi' ? item.detailHi : item.detailEn}
-                      </p>
+                      {(language === 'hi' ? item.detailHi : item.detailEn) && (
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          {language === 'hi' ? item.detailHi : item.detailEn}
+                        </p>
+                      )}
                     </div>
                   </Link>
                 </li>

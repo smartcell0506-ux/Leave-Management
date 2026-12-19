@@ -110,7 +110,7 @@ export function AttachmentPreviewModal({
             </div>
             <div className="min-w-0">
               <h2 className="truncate text-sm font-semibold text-slate-900">
-                दस्तावेज़ (Supporting Document)
+                {language === 'hi' ? 'दस्तावेज़' : 'Supporting Document'}
               </h2>
               <p className="truncate text-[11px] text-slate-500">{displayName}</p>
             </div>
@@ -152,9 +152,7 @@ export function AttachmentPreviewModal({
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
                   <Loader2 className="h-7 w-7 animate-spin text-[#0F2744]" />
                   <span className="text-xs font-medium text-slate-500">
-                    {language === 'hi'
-                      ? 'दस्तावेज़ लोड हो रहा है...'
-                      : 'Loading document...'}
+                    {language === 'hi' ? 'लोड हो रहा है...' : 'Loading...'}
                   </span>
                 </div>
               )}
@@ -213,9 +211,7 @@ export function AttachmentPreviewModal({
               />
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs">
                 <span className="text-slate-600">
-                  {language === 'hi'
-                    ? 'यदि पीडीएफ पूर्वावलोकन दिखाई न दे, तो नीचे से खोलें या डाउनलोड करें।'
-                    : 'If PDF preview does not render inline on your device:'}
+                  {language === 'hi' ? 'पूर्वावलोकन नहीं दिख रहा?' : 'Preview not visible?'}
                 </span>
                 <div className="flex items-center gap-2">
                   <a
@@ -252,11 +248,6 @@ export function AttachmentPreviewModal({
               <FileText className="h-10 w-10 text-[#0F2744]" />
               <p className="mt-3 text-sm font-semibold text-slate-900">
                 {displayName}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                {language === 'hi'
-                  ? 'यह फ़ाइल सीधे डाउनलोड या नई विंडो में खोलने के लिए तैयार है।'
-                  : 'Open or download this document using the secure portal link.'}
               </p>
               <div className="mt-4 flex flex-wrap justify-center gap-2.5">
                 <a

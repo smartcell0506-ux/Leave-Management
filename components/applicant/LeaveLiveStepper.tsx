@@ -209,8 +209,8 @@ export function ApprovalLogsTimeline({
       <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-4 text-center text-xs text-slate-500">
         <Clock className="mx-auto mb-1.5 h-4 w-4 text-slate-400" />
         {language === 'hi'
-          ? 'अभी तक किसी अधिकारी द्वारा कोई कार्यवाही दर्ज नहीं हुई है।'
-          : 'No officer actions logged yet. Awaiting initial review.'}
+          ? 'अभी कोई कार्यवाही दर्ज नहीं हुई है।'
+          : 'No officer actions yet.'}
       </div>
     );
   }
@@ -258,7 +258,7 @@ export function ApprovalLogsTimeline({
                 >
                   {log.action === 'NOT_RECOMMEND' || log.action === 'NOT_RECOMMENDED'
                     ? language === 'hi'
-                      ? 'असंस्तुत (Not Recommended)'
+                      ? 'असंस्तुत'
                       : 'Not Recommended'
                     : log.action}
                 </span>
@@ -267,12 +267,8 @@ export function ApprovalLogsTimeline({
 
             <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
               <span>
-                {log.days_recommended !== null
-                  ? `${
-                      language === 'hi'
-                        ? 'अनुशंसित / स्वीकृत दिन:'
-                        : 'Recommended / Sanctioned:'
-                    } ${log.days_recommended} ${language === 'hi' ? 'दिन' : 'days'}`
+                {!hasDaysChange && log.days_recommended !== null
+                  ? `${log.days_recommended} ${language === 'hi' ? 'दिन' : 'days'}`
                   : ''}
               </span>
               <span>{formatTimestampIst(log.created_at, language)}</span>

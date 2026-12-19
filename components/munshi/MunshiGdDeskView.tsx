@@ -1093,39 +1093,33 @@ export function MunshiGdDeskView() {
   const tabs: { key: DeskTab; label: string; count: number; isAlert?: boolean }[] = [
     {
       key: 'APPROVED',
-      label: 'रवानगी हेतु लंबित (Ready for Departure)',
+      label: language === 'hi' ? 'रवानगी शेष' : 'Ready for Departure',
       count: counts.APPROVED,
     },
     {
       key: 'DEPARTED',
-      label: 'अवकाश पर (Currently On Leave)',
+      label: language === 'hi' ? 'अवकाश पर' : 'On Leave',
       count: counts.DEPARTED,
     },
     {
       key: 'OVERSTAY',
-      label: 'विलंब / ओवरस्टे (Overstay Alert)',
+      label: language === 'hi' ? 'ओवरस्टे' : 'Overstay',
       count: counts.OVERSTAY,
       isAlert: true,
     },
     {
       key: 'RETURNED',
-      label: 'आमद पूर्ण (Returned)',
+      label: language === 'hi' ? 'आमद पूर्ण' : 'Returned',
       count: counts.RETURNED,
     },
     {
       key: 'TRANSFER_RAVANAGI',
-      label:
-        language === 'hi'
-          ? 'स्थानान्तरण रवानगी (Transfer Ravanagi)'
-          : 'Transfer Ravanagi (स्थानान्तरण रवानगी)',
+      label: language === 'hi' ? 'स्थानान्तरण रवानगी' : 'Transfer Ravanagi',
       count: counts.TRANSFER_RAVANAGI,
     },
     {
       key: 'UNIT_DUTIES',
-      label:
-        language === 'hi'
-          ? 'बाहरी ड्यूटी (RJB / Yellow Zone) व पद'
-          : 'Out-Duty (RJB / Yellow) & Posts',
+      label: language === 'hi' ? 'बाहरी ड्यूटी व पद' : 'Out-Duty & Posts',
       count: activeOutDutyCount,
     },
   ];
@@ -1154,19 +1148,21 @@ export function MunshiGdDeskView() {
                 ? 'जीडी रवानगी / आमद डेस्क'
                 : 'GD Departure / Return Desk'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {gdUnits.length > 0
-                ? `${gdUnits.map((u) => (language === 'hi' ? u.name_hi : u.name_en)).join(' + ')} · ${
-                    coveredUnits.length > 1
-                      ? language === 'hi'
-                        ? `${coveredUnits.length} संबद्ध इकाइयाँ / शाखाएँ`
-                        : `Covering ${coveredUnits.length} linked units & offices`
-                      : 'General Diary Leave Movement Register'
-                  }`
-                : unitName
-                  ? `${unitName} · General Diary Leave Movement Register`
-                  : 'General Diary Leave Movement Register'}
-            </p>
+            {(gdUnits.length > 0 || unitName) && (
+              <p className="text-xs text-slate-500">
+                {gdUnits.length > 0
+                  ? `${gdUnits.map((u) => (language === 'hi' ? u.name_hi : u.name_en)).join(' + ')}${
+                      coveredUnits.length > 1
+                        ? ` · ${
+                            language === 'hi'
+                              ? `${coveredUnits.length} संबद्ध इकाइयाँ`
+                              : `${coveredUnits.length} linked units`
+                          }`
+                        : ''
+                    }`
+                  : unitName}
+              </p>
+            )}
           </div>
         </div>
 
@@ -1194,8 +1190,8 @@ export function MunshiGdDeskView() {
               </span>
               <span className="hidden sm:inline">
                 {language === 'hi'
-                  ? 'दैनिक जीडी अवकाश रजिस्टर प्रिंट'
-                  : 'Print Daily GD Register'}
+                  ? 'जीडी रजिस्टर प्रिंट'
+                  : 'Print GD Register'}
               </span>
             </button>
           </div>
@@ -1225,10 +1221,12 @@ export function MunshiGdDeskView() {
         <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
           <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
           <p className="mt-3 text-sm font-semibold text-slate-900">
-            Unit Not Assigned
+            {language === 'hi' ? 'इकाई आवंटित नहीं है' : 'Unit Not Assigned'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Please ask Super Admin to assign your Unit/Thana to access the GD Desk.
+            {language === 'hi'
+              ? 'सुपर एडमिन से इकाई संबद्ध कराएं।'
+              : 'Ask Super Admin to assign your unit.'}
           </p>
         </div>
       ) : (
@@ -1255,18 +1253,9 @@ export function MunshiGdDeskView() {
                   : 'border-emerald-200/80 bg-white hover:border-emerald-300'
               }`}
             >
-              <div>
-                <p className="text-xs font-semibold text-emerald-800">
-                  {language === 'hi'
-                    ? 'आज रवानगी हेतु पात्र (Eligible to Depart Today)'
-                    : 'Eligible to Depart Today'}
-                </p>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  {language === 'hi'
-                    ? 'फ़िल्टर करने के लिए क्लिक करें'
-                    : 'Click to filter Ready for Departure list'}
-                </p>
-              </div>
+              <p className="text-xs font-semibold text-emerald-800">
+                {language === 'hi' ? 'आज रवानगी पात्र' : 'Departing Today'}
+              </p>
               <span className="rounded-xl bg-emerald-50 px-3 py-1.5 text-lg font-bold text-emerald-700">
                 {todayPriority.departingTodaySet.size}
               </span>
@@ -1292,18 +1281,9 @@ export function MunshiGdDeskView() {
                   : 'border-amber-200/80 bg-white hover:border-amber-300'
               }`}
             >
-              <div>
-                <p className="text-xs font-semibold text-amber-800">
-                  {language === 'hi'
-                    ? 'आज 12:00 PM तक आमद देय (Due to Return Today)'
-                    : 'Due to Return Today by 12:00 PM'}
-                </p>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  {language === 'hi'
-                    ? 'ओवरस्टे से पहले जीडी आमद हेतु संपर्क करें'
-                    : 'Track today’s returns before 12 PM overstay cutoff'}
-                </p>
-              </div>
+              <p className="text-xs font-semibold text-amber-800">
+                {language === 'hi' ? 'आज आमद देय (12 PM)' : 'Due Today (12 PM)'}
+              </p>
               <span className="rounded-xl bg-amber-50 px-3 py-1.5 text-lg font-bold text-amber-700">
                 {todayPriority.returningTodaySet.size}
               </span>
@@ -1325,22 +1305,13 @@ export function MunshiGdDeskView() {
                     : 'border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
-              <div>
-                <p
-                  className={`text-xs font-semibold ${
-                    counts.OVERSTAY > 0 ? 'text-red-800' : 'text-slate-700'
-                  }`}
-                >
-                  {language === 'hi'
-                    ? 'विलंब / ओवरस्टे अलर्ट (Overstay)'
-                    : 'Overstay Alert (>12:00 PM)'}
-                </p>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  {language === 'hi'
-                    ? 'समय-सीमा से अधिक पर कार्मिक'
-                    : 'Immediate GD Return / follow-up needed'}
-                </p>
-              </div>
+              <p
+                className={`text-xs font-semibold ${
+                  counts.OVERSTAY > 0 ? 'text-red-800' : 'text-slate-700'
+                }`}
+              >
+                {language === 'hi' ? 'ओवरस्टे (>12 PM)' : 'Overstay (>12 PM)'}
+              </p>
               <span
                 className={`rounded-xl px-3 py-1.5 text-lg font-bold ${
                   counts.OVERSTAY > 0
@@ -1496,7 +1467,7 @@ export function MunshiGdDeskView() {
                       </span>
                       <span className="hidden sm:inline">
                         {language === 'hi'
-                          ? 'स्थानान्तरण आमद (Incoming)'
+                          ? 'स्थानान्तरण आमद'
                           : 'Incoming Joining (Aamad)'}
                       </span>
                       {counts.awaitingIncomingJoining > 0 && (
@@ -1553,15 +1524,6 @@ export function MunshiGdDeskView() {
                     : language === 'hi'
                       ? 'कोई स्थानान्तरण रवानगी अनुरोध नहीं'
                       : 'No Transfer Ravanagi Requests'}
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  {transferSubTab === 'INCOMING'
-                    ? language === 'hi'
-                      ? 'स्मार्ट सेल द्वारा अन्य थानों से आपके थाने में स्वीकृत स्थानान्तरण यहाँ दिखेंगे।'
-                      : 'Transfers approved by Smart Cell into your unit will appear here for Joining GD confirmation.'
-                    : language === 'hi'
-                      ? 'स्थानान्तरित कार्मिक की रवानगी दर्ज करने के लिए "+ स्थानान्तरण रवानगी अनुरोध" पर क्लिक करें।'
-                      : 'Click "+ Request Transfer Ravanagi" to submit an outward transfer request to Smart Cell.'}
                 </p>
               </div>
             ) : (
@@ -1855,11 +1817,6 @@ export function MunshiGdDeskView() {
                   ? 'इस श्रेणी में कोई प्रविष्टि नहीं है'
                   : 'No records in this category'}
               </p>
-              <p className="mt-1 text-xs text-slate-500">
-                {language === 'hi'
-                  ? `${activeTab} स्थिति वाले आवेदन यहाँ दिखाई देंगे।`
-                  : `Applications in your unit with status ${activeTab} will appear here.`}
-              </p>
             </div>
           ) : (
             <>
@@ -1978,7 +1935,7 @@ export function MunshiGdDeskView() {
                             className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0F2744] px-3 text-xs font-semibold text-white hover:bg-[#16365C]"
                           >
                             <LogOutIcon className="h-3.5 w-3.5" />
-                            <span>रवानगी (Depart)</span>
+                            <span>{language === 'hi' ? 'रवानगी' : 'Depart'}</span>
                           </button>
                         )}
 
@@ -1995,7 +1952,7 @@ export function MunshiGdDeskView() {
                               }`}
                             >
                               <LogIn className="h-3.5 w-3.5" />
-                              <span>आमद दर्ज (Return)</span>
+                              <span>{language === 'hi' ? 'आमद' : 'Return'}</span>
                             </button>
                             <button
                               type="button"
@@ -2007,7 +1964,7 @@ export function MunshiGdDeskView() {
                               className="col-span-2 inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100"
                             >
                               <RotateCcw className="h-3.5 w-3.5" />
-                              <span>{language === 'hi' ? 'आपात ड्यूटी वापसी (Duty Recall)' : 'Emergency Duty Recall'}</span>
+                              <span>{language === 'hi' ? 'आपात वापसी' : 'Duty Recall'}</span>
                             </button>
                           </>
                         )}
@@ -2171,7 +2128,7 @@ export function MunshiGdDeskView() {
                                   className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F2744] px-3 text-xs font-semibold text-white hover:bg-[#16365C]"
                                 >
                                   <LogOutIcon className="h-3.5 w-3.5" />
-                                  <span>रवानगी दर्ज करें (Depart)</span>
+                                  <span>{language === 'hi' ? 'रवानगी दर्ज करें' : 'Depart'}</span>
                                 </button>
                               )}
 
@@ -2188,7 +2145,7 @@ export function MunshiGdDeskView() {
                                     }`}
                                   >
                                     <LogIn className="h-3.5 w-3.5" />
-                                    <span>आमद दर्ज करें (Return)</span>
+                                    <span>{language === 'hi' ? 'आमद दर्ज करें' : 'Return'}</span>
                                   </button>
                                   <button
                                     type="button"
@@ -2237,7 +2194,7 @@ export function MunshiGdDeskView() {
       <Modal
         open={Boolean(departApp)}
         onClose={() => !isSavingDeparture && setDepartApp(null)}
-        title="रवानगी दर्ज करें / Mark Departed"
+        title={language === 'hi' ? 'रवानगी दर्ज करें' : 'Mark Departed'}
         subtitle={
           departApp
             ? `${applicantsById[departApp.applicant_id]?.full_name ?? ''} (${
@@ -2270,12 +2227,14 @@ export function MunshiGdDeskView() {
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
                   <div>
                     <p className="font-semibold">
-                      रवानगी की पात्रता {departureWindowStatus.eligibleDateDisplay} को
-                      दोपहर 12:00 बजे के बाद शुरू होगी
+                      {language === 'hi'
+                        ? `पात्रता: ${departureWindowStatus.eligibleDateDisplay}, 12:00 PM के बाद`
+                        : `Eligible after ${departureWindowStatus.eligibleDateDisplay}, 12:00 PM`}
                     </p>
                     <p className="mt-0.5 text-amber-800">
-                      Departure before 12:00 PM eligibility requires Emergency
-                      Override with official remark.
+                      {language === 'hi'
+                        ? 'समय से पहले रवानगी हेतु आपात ओवरराइड आवश्यक है।'
+                        : 'Early departure requires Emergency Override with official remark.'}
                     </p>
                   </div>
                 </div>
@@ -2296,7 +2255,7 @@ export function MunshiGdDeskView() {
                     required
                     value={overrideRemark}
                     onChange={(e) => setOverrideRemark(e.target.value)}
-                    placeholder="Mandatory order / override remark..."
+                    placeholder="Override reason..."
                     className="mt-2 w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-[#0F2744] focus:outline-none"
                   />
                 )}
@@ -2360,7 +2319,7 @@ export function MunshiGdDeskView() {
       <Modal
         open={Boolean(returnApp)}
         onClose={() => !isSavingReturn && setReturnApp(null)}
-        title="आमद दर्ज करें / Mark Returned"
+        title={language === 'hi' ? 'आमद दर्ज करें' : 'Mark Returned'}
         subtitle={
           returnApp
             ? `${applicantsById[returnApp.applicant_id]?.full_name ?? ''} (${
@@ -2401,8 +2360,7 @@ export function MunshiGdDeskView() {
                 <div>
                   <p className="font-semibold">{returnLateInfo.lateLabel}</p>
                   <p className="mt-0.5">
-                    Return is past the 12:00 PM deadline. Late duration will be
-                    saved automatically in the GD audit remarks.
+                    Past 12:00 PM deadline (auto-logged in GD remarks).
                   </p>
                 </div>
               </div>
@@ -2459,7 +2417,7 @@ export function MunshiGdDeskView() {
                 type="text"
                 value={returnNote}
                 onChange={(e) => setReturnNote(e.target.value)}
-                placeholder="Optional return remark..."
+                placeholder="Add remark..."
                 className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               />
             </div>
@@ -2492,7 +2450,7 @@ export function MunshiGdDeskView() {
         onClose={() => !isRecalling && setRecallTarget(null)}
         title={
           language === 'hi'
-            ? 'आपातकालीन ड्यूटी वापसी (Duty Recall)'
+            ? 'आपातकालीन ड्यूटी वापसी'
             : 'Emergency Duty Recall'
         }
         subtitle={
@@ -2579,7 +2537,7 @@ export function MunshiGdDeskView() {
         onClose={() => !isSavingTransfer && setIsTransferModalOpen(false)}
         title={
           language === 'hi'
-            ? 'स्थानान्तरण रवानगी अनुरोध / Request Transfer Ravanagi'
+            ? 'स्थानान्तरण रवानगी अनुरोध'
             : 'Request Transfer Ravanagi'
         }
         subtitle={unitName ?? undefined}
@@ -2587,9 +2545,7 @@ export function MunshiGdDeskView() {
         <form onSubmit={handleSubmitTransferRequest} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              {language === 'hi'
-                ? 'कार्मिक चुनें (केवल आपकी इकाई से)'
-                : 'Select Personnel (Current Unit)'}{' '}
+              {language === 'hi' ? 'कार्मिक' : 'Personnel'}{' '}
               <span className="text-red-500">*</span>
             </label>
             <SearchableSelect
@@ -2622,8 +2578,8 @@ export function MunshiGdDeskView() {
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
                   <span>
                     {language === 'hi'
-                      ? 'सावधानी: इस कार्मिक का वर्तमान में स्वीकृत/रवाना अवकाश सक्रिय है।'
-                      : 'Note: This personnel currently has an active Approved/Departed leave on record.'}
+                      ? 'इस कार्मिक का अवकाश सक्रिय है।'
+                      : 'Active approved/departed leave on record.'}
                   </span>
                 </div>
               )}
@@ -2710,8 +2666,8 @@ export function MunshiGdDeskView() {
               onChange={(e) => setTransferRemarks(e.target.value)}
               placeholder={
                 language === 'hi'
-                  ? 'अतिरिक्त विवरण या आदेश संदर्भ...'
-                  : 'Optional remarks or dispatch details...'
+                  ? 'विवरण लिखें...'
+                  : 'Add details...'
               }
               className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
             />
@@ -2748,8 +2704,8 @@ export function MunshiGdDeskView() {
         onClose={() => !isSavingJoining && setJoiningTarget(null)}
         title={
           language === 'hi'
-            ? 'स्थानान्तरण आमद दर्ज करें / Confirm Transfer Joining'
-            : 'Confirm Incoming Transfer Joining'
+            ? 'स्थानान्तरण आमद दर्ज करें'
+            : 'Confirm Transfer Joining'
         }
         subtitle={
           joiningTarget

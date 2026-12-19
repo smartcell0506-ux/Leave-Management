@@ -123,8 +123,8 @@ export function HqNoticeBanner() {
         onClose={() => setIsModalOpen(false)}
         title={
           language === 'hi'
-            ? 'मुख्यालय आदेश एवं सूचना पट (HQ Circulars)'
-            : 'HQ Circulars & Official Notices'
+            ? 'मुख्यालय आदेश एवं सूचनाएँ'
+            : 'HQ Circulars'
         }
         maxWidthClass="max-w-2xl"
       >

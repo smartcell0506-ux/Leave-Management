@@ -769,11 +769,6 @@ export function TransferForceRequestsView({
                 ? 'स्थानान्तरण एवं फोर्स अनुरोध'
                 : 'Transfer & Force Requests'}
             </h1>
-            <p className="text-xs text-slate-500">
-              {language === 'hi'
-                ? 'मुंशी स्थानान्तरण रवानगी, SHO बल विसंगति रिपोर्टें व पासवर्ड रीसेट टिकट'
-                : 'Review Munshi Transfer Ravanagi requests, SHO force discrepancy reports, and password reset tickets'}
-            </p>
           </div>
         </div>
 
@@ -811,9 +806,6 @@ export function TransferForceRequestsView({
           <p className="mt-2 text-2xl font-bold text-amber-700">
             {counts.pendingTransfers}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">
-            {language === 'hi' ? 'मुंशी जीडी रवानगी से' : 'Submitted by Unit Munshi'}
-          </p>
         </button>
 
         <button
@@ -837,9 +829,6 @@ export function TransferForceRequestsView({
           <p className="mt-2 text-2xl font-bold text-emerald-700">
             {counts.approvedTransfers}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">
-            {language === 'hi' ? 'यूनिट प्रोफ़ाइल अद्यतन' : 'Unit profiles updated'}
-          </p>
         </button>
 
         <button
@@ -861,9 +850,6 @@ export function TransferForceRequestsView({
             <AlertTriangle className="h-4 w-4 text-rose-600" />
           </div>
           <p className="mt-2 text-2xl font-bold text-rose-700">{counts.openReports}</p>
-          <p className="mt-0.5 text-[11px] text-slate-500">
-            {language === 'hi' ? 'थानाध्यक्ष / प्रभारी से' : 'From SHO / Branch Incharge'}
-          </p>
         </button>
 
         <button
@@ -886,9 +872,6 @@ export function TransferForceRequestsView({
           </div>
           <p className="mt-2 text-2xl font-bold text-slate-900">
             {counts.resolvedReports}
-          </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">
-            {language === 'hi' ? 'स्मार्ट सेल द्वारा पूर्ण' : 'Closed by Smart Cell'}
           </p>
         </button>
 
@@ -913,9 +896,6 @@ export function TransferForceRequestsView({
           <p className="mt-2 text-2xl font-bold text-indigo-700">
             {counts.openPwdTickets}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">
-            {language === 'hi' ? 'लॉगिन पासवर्ड अनुरोध' : 'Forgot-password queue'}
-          </p>
         </button>
 
         <button
@@ -938,9 +918,6 @@ export function TransferForceRequestsView({
           </div>
           <p className="mt-2 text-2xl font-bold text-emerald-700">
             {counts.resolvedPwdTickets}
-          </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">
-            {language === 'hi' ? 'पासवर्ड रीसेट पूर्ण' : 'Reset & closed tickets'}
           </p>
         </button>
       </div>
@@ -1087,13 +1064,13 @@ export function TransferForceRequestsView({
                   {language === 'hi' ? 'सभी स्थितियाँ' : 'All Statuses'}
                 </option>
                 <option value="PENDING">
-                  {language === 'hi' ? 'लंबित (PENDING)' : 'Pending'}
+                  {language === 'hi' ? 'लंबित' : 'Pending'}
                 </option>
                 <option value="APPROVED">
-                  {language === 'hi' ? 'स्वीकृत (APPROVED)' : 'Approved'}
+                  {language === 'hi' ? 'स्वीकृत' : 'Approved'}
                 </option>
                 <option value="REJECTED">
-                  {language === 'hi' ? 'अस्वीकृत (REJECTED)' : 'Rejected'}
+                  {language === 'hi' ? 'अस्वीकृत' : 'Rejected'}
                 </option>
               </select>
             ) : activeTab === 'DISCREPANCIES' ? (
@@ -1109,10 +1086,10 @@ export function TransferForceRequestsView({
                   {language === 'hi' ? 'सभी स्थितियाँ' : 'All Statuses'}
                 </option>
                 <option value="OPEN">
-                  {language === 'hi' ? 'लंबित (OPEN)' : 'Open'}
+                  {language === 'hi' ? 'लंबित' : 'Open'}
                 </option>
                 <option value="RESOLVED">
-                  {language === 'hi' ? 'समाधान पूर्ण (RESOLVED)' : 'Resolved'}
+                  {language === 'hi' ? 'समाधान पूर्ण' : 'Resolved'}
                 </option>
               </select>
             ) : (
@@ -1130,13 +1107,13 @@ export function TransferForceRequestsView({
                   {language === 'hi' ? 'सभी स्थितियाँ' : 'All Statuses'}
                 </option>
                 <option value="OPEN">
-                  {language === 'hi' ? 'लंबित (OPEN)' : 'Open'}
+                  {language === 'hi' ? 'लंबित' : 'Open'}
                 </option>
                 <option value="RESOLVED">
-                  {language === 'hi' ? 'पूर्ण (RESOLVED)' : 'Resolved'}
+                  {language === 'hi' ? 'पूर्ण' : 'Resolved'}
                 </option>
                 <option value="REJECTED">
-                  {language === 'hi' ? 'अस्वीकृत (REJECTED)' : 'Rejected'}
+                  {language === 'hi' ? 'अस्वीकृत' : 'Rejected'}
                 </option>
               </select>
             )}
@@ -2264,16 +2241,6 @@ export function TransferForceRequestsView({
         }
       >
         <form onSubmit={handleResetTicketPassword} className="space-y-4">
-          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-            {resetModalTicket?.status === 'RESOLVED'
-              ? language === 'hi'
-                ? 'यह टिकट पहले से RESOLVED है। नया पासवर्ड सेव करने पर कार्मिक का लॉगिन पासवर्ड तुरंत पुनः अपडेट हो जाएगा।'
-                : 'This ticket is already RESOLVED. Saving will immediately update the login password for this personnel.'
-              : language === 'hi'
-                ? 'नया पासवर्ड सेव करने पर लॉगिन पासवर्ड तुरंत अपडेट होगा और यह टिकट अपने-आप RESOLVED चिह्नित हो जाएगा।'
-                : 'Saving will immediately update the login password and automatically mark this ticket as RESOLVED.'}
-          </div>
-
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
               {language === 'hi' ? 'नया अस्थायी पासवर्ड' : 'New Temporary Password'}{' '}

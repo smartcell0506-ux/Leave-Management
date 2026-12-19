@@ -110,7 +110,7 @@ export function LoginForm() {
         text:
           language === 'hi'
             ? 'पासवर्ड रीसेट अनुरोध स्मार्ट सेल को भेज दिया गया है।'
-            : 'Password reset request sent to Smart Cell Ayodhya. Please contact Smart Cell for your new password.',
+            : 'Reset request sent to Smart Cell Ayodhya.',
       });
       setResetPno('');
       setResetMobile('');
@@ -378,7 +378,6 @@ export function LoginForm() {
             <p className="mt-0.5 text-sm font-medium text-slate-600">
               {t.portalSubtitle}
             </p>
-            <p className="mt-1 text-xs text-slate-400">{t.login.subheading}</p>
           </div>
 
           {!supabaseConfigured && (
@@ -484,8 +483,8 @@ export function LoginForm() {
                 <HelpCircle className="h-3.5 w-3.5" />
                 <span>
                   {language === 'hi'
-                    ? 'पासवर्ड भूल गए? / स्मार्ट सेल सहायता'
-                    : 'Forgot Password? / Request Smart Cell Reset'}
+                    ? 'पासवर्ड भूल गए?'
+                    : 'Forgot Password?'}
                 </span>
               </button>
             </div>
@@ -502,16 +501,7 @@ export function LoginForm() {
       <Modal
         open={isForgotOpen}
         onClose={() => !isSubmittingReset && setIsForgotOpen(false)}
-        title={
-          language === 'hi'
-            ? 'पासवर्ड रीसेट सहायता'
-            : 'Forgot Password / Login Help'
-        }
-        subtitle={
-          language === 'hi'
-            ? 'अपना पीएनओ और पंजीकृत मोबाइल नंबर सत्यापित कर स्मार्ट सेल को अनुरोध भेजें'
-            : 'Verify your PNO & registered mobile to submit a reset ticket to Smart Cell'
-        }
+        title={language === 'hi' ? 'पासवर्ड रीसेट' : 'Reset Password'}
         maxWidthClass="max-w-md"
       >
         <form onSubmit={handleForgotSubmit} className="space-y-4">
@@ -560,7 +550,7 @@ export function LoginForm() {
               disabled={isSubmittingReset}
               value={resetMobile}
               onChange={(e) => setResetMobile(e.target.value)}
-              placeholder="10-digit mobile number"
+              placeholder="10-digit CUG / mobile"
               className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F1E3D] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50"
             />
           </div>
@@ -597,7 +587,7 @@ export function LoginForm() {
             >
               {isSubmittingReset && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>
-                {language === 'hi' ? 'अनुरोध भेजें' : 'Submit Reset Request'}
+                {language === 'hi' ? 'अनुरोध भेजें' : 'Submit Request'}
               </span>
             </button>
           </div>

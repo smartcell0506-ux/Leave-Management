@@ -241,9 +241,34 @@ export async function POST(request: Request) {
           ...pnoCandidates.filter((p) => !p.is_active),
         ];
 
-        const exactPno = orderedPnoCandidates.find(
+        let exactPno = orderedPnoCandidates.find(
           (p) => (p.pno_number ?? '').trim().toUpperCase() === upperClean
         );
+
+        if (!exactPno && /^\d+$/.test(clean)) {
+          const strippedUpper = upperClean.replace(/^0+/, '');
+          if (strippedUpper) {
+            const { data: strippedMatches } = await adminClient
+              .from('profiles')
+              .select('id, pno_number, is_active')
+              .ilike('pno_number', `%${escapeIlikePattern(strippedUpper)}`)
+              .limit(10);
+
+            const strippedCandidates = ((strippedMatches ?? []) as Array<{
+              id: string;
+              pno_number: string | null;
+              is_active: boolean;
+            }>).filter(
+              (p) =>
+                (p.pno_number ?? '').trim().toUpperCase().replace(/^0+/, '') ===
+                strippedUpper
+            );
+
+            exactPno =
+              strippedCandidates.find((p) => p.is_active) ??
+              strippedCandidates[0];
+          }
+        }
 
         if (exactPno) {
           resolved = await resolveUserCredentials(adminClient, exactPno.id);

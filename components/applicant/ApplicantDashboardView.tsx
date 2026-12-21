@@ -363,8 +363,8 @@ export function ApplicantDashboardView() {
 
       {/* Leave Quota Strip */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
-        {/* 4 Clean Metric Pills */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {/* 2 Clean Metric Pills (CL & EL) */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="rounded-xl border border-[#0F2744]/15 bg-[#0F2744]/[0.03] px-4 py-3">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0F2744]/80">
               {language === 'hi'
@@ -411,54 +411,6 @@ export function ApplicantDashboardView() {
             {quota.elPending > 0 && (
               <p className="mt-0.5 text-[11px] font-medium text-amber-700">
                 +{quota.elPending}d {language === 'hi' ? 'लंबित' : 'pending'}
-              </p>
-            )}
-          </div>
-
-          <div className="rounded-xl border border-sky-200/80 bg-sky-50/50 px-4 py-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-700">
-              {language === 'hi' ? 'CCL उपयोग / शेष' : 'CCL Taken / Remaining'}
-            </p>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-lg font-bold text-sky-900">
-                {quota.cclTaken}d
-              </span>
-              <span className="text-xs font-medium text-sky-700/80">
-                /{' '}
-                {quota.cclRemaining !== null
-                  ? `${quota.cclRemaining}d ${language === 'hi' ? 'शेष' : 'left'}`
-                  : language === 'hi'
-                    ? 'असीमित'
-                    : 'No cap'}
-              </span>
-            </div>
-            {quota.cclPending > 0 && (
-              <p className="mt-0.5 text-[11px] font-medium text-amber-700">
-                +{quota.cclPending}d {language === 'hi' ? 'लंबित' : 'pending'}
-              </p>
-            )}
-          </div>
-
-          <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-4 py-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
-              {language === 'hi' ? 'चिकित्सा उपयोग / शेष' : 'Medical Taken / Rem.'}
-            </p>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-lg font-bold text-emerald-900">
-                {quota.medicalTaken}d
-              </span>
-              <span className="text-xs font-medium text-emerald-700/80">
-                /{' '}
-                {quota.medicalRemaining !== null
-                  ? `${quota.medicalRemaining}d ${language === 'hi' ? 'शेष' : 'left'}`
-                  : language === 'hi'
-                    ? 'असीमित'
-                    : 'No cap'}
-              </span>
-            </div>
-            {quota.medicalPending > 0 && (
-              <p className="mt-0.5 text-[11px] font-medium text-amber-700">
-                +{quota.medicalPending}d {language === 'hi' ? 'लंबित' : 'pending'}
               </p>
             )}
           </div>

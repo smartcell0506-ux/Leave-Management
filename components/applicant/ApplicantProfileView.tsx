@@ -33,7 +33,7 @@ import type {
   LeaveType,
 } from '@/types/database';
 
-const ALL_LEAVE_TYPES: LeaveType[] = ['CL', 'EL', 'CCL', 'MEDICAL'];
+const ALL_LEAVE_TYPES: LeaveType[] = ['CL', 'EL'];
 
 const CORRECTION_TYPES: {
   value: DiscrepancyIssueType;
@@ -502,7 +502,7 @@ export function ApplicantProfileView() {
 
         {isLoading ? (
           <div className="p-4">
-            <TableSkeleton rows={4} columns={5} />
+            <TableSkeleton rows={2} columns={5} />
           </div>
         ) : (
           <>

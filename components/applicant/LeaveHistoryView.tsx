@@ -423,7 +423,7 @@ export function LeaveHistoryView({
           <option value="ALL">
             {language === 'hi' ? 'सभी अवकाश प्रकार' : 'All Leave Types'}
           </option>
-          {(['CL', 'EL', 'CCL', 'MEDICAL'] as const).map((lt) => (
+          {(['CL', 'EL'] as const).map((lt) => (
             <option key={lt} value={lt}>
               {lt}
             </option>

@@ -379,7 +379,7 @@ export function PersonnelLeaveProfileDrawer({
 
               <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                  EL / CCL / Med (Days)
+                  EL Taken (Days)
                 </p>
                 <p className="mt-1 text-2xl font-bold text-indigo-700">
                   {summary.elDays}

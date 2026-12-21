@@ -45,7 +45,7 @@ import type {
   Unit,
 } from '@/types/database';
 
-const LEAVE_TYPES: LeaveType[] = ['CL', 'EL', 'CCL', 'MEDICAL'];
+const LEAVE_TYPES: LeaveType[] = ['CL', 'EL'];
 
 const LEAVE_TYPE_LABELS: Record<LeaveType, { en: string; hi: string }> = {
   CL: { en: 'Casual Leave (CL)', hi: 'आकस्मिक अवकाश (CL)' },
@@ -601,8 +601,14 @@ export function LeaveRulesManager() {
       setModalL4(existing.level_4_max_days);
       setModalIsActive(existing.is_active);
     } else {
+      const targetRank = ranks.find((r) => r.id === targetRankId);
+      const isUrdu =
+        targetRank?.code.toUpperCase() === 'URDU_ANU' ||
+        targetRank?.name_en.toLowerCase().replace(/\s+/g, '') === 'urduanuvadak';
       setModalMaxDays(targetType === 'CL' ? 14 : 30);
-      setModalAnnualQuota('');
+      setModalAnnualQuota(
+        targetType === 'CL' ? (isUrdu ? '14' : '30') : targetRank?.is_gazetted ? '' : '30'
+      );
       setModalL1(targetType === 'CL' ? 3 : 0);
       setModalL2(targetType === 'CL' ? 7 : 0);
       setModalL3(targetType === 'CL' ? 14 : 15);
@@ -629,8 +635,14 @@ export function LeaveRulesManager() {
       setModalL4(existing.level_4_max_days);
       setModalIsActive(existing.is_active);
     } else {
+      const targetRank = ranks.find((r) => r.id === nextRankId);
+      const isUrdu =
+        targetRank?.code.toUpperCase() === 'URDU_ANU' ||
+        targetRank?.name_en.toLowerCase().replace(/\s+/g, '') === 'urduanuvadak';
       setModalMaxDays(nextType === 'CL' ? 14 : 30);
-      setModalAnnualQuota('');
+      setModalAnnualQuota(
+        nextType === 'CL' ? (isUrdu ? '14' : '30') : targetRank?.is_gazetted ? '' : '30'
+      );
       setModalL1(nextType === 'CL' ? 3 : 0);
       setModalL2(nextType === 'CL' ? 7 : 0);
       setModalL3(nextType === 'CL' ? 14 : 15);
@@ -790,7 +802,58 @@ export function LeaveRulesManager() {
           .single();
         if (error) throw error;
         if (inserted) {
-          setRanks((prev) => [...prev, inserted as Rank]);
+          const newRank = inserted as Rank;
+          setRanks((prev) => [...prev, newRank]);
+          const isUrduNewRank =
+            newRank.code.toUpperCase() === 'URDU_ANU' ||
+            newRank.name_en.toLowerCase().replace(/\s+/g, '') === 'urduanuvadak';
+          const defaultSeedRows = [
+            {
+              rank_id: newRank.id,
+              leave_type: 'CL' as LeaveType,
+              max_days_per_application: 14,
+              level_1_max_days: 3,
+              level_2_max_days: 7,
+              level_3_max_days: 14,
+              level_4_max_days: 14,
+              annual_quota_days: isUrduNewRank ? 14 : 30,
+              is_active: true,
+            },
+            {
+              rank_id: newRank.id,
+              leave_type: 'EL' as LeaveType,
+              max_days_per_application: 30,
+              level_1_max_days: newRank.is_gazetted ? 3 : 0,
+              level_2_max_days: newRank.is_gazetted ? 7 : 15,
+              level_3_max_days: 15,
+              level_4_max_days: 30,
+              annual_quota_days: newRank.is_gazetted ? null : 30,
+              is_active: true,
+            },
+          ];
+          const { data: seededRules } = await supabase
+            .from('leave_rules')
+            .upsert(defaultSeedRows, { onConflict: 'rank_id,leave_type' })
+            .select('*');
+          if (seededRules && seededRules.length > 0) {
+            const typedSeeded = seededRules as LeaveRule[];
+            setRules((prev) => [...prev, ...typedSeeded]);
+            setDrafts((prev) => {
+              const next = { ...prev };
+              typedSeeded.forEach((sr) => {
+                next[ruleKey(sr.rank_id, sr.leave_type)] = {
+                  max_days_per_application: sr.max_days_per_application,
+                  annual_quota_days: sr.annual_quota_days ?? null,
+                  level_1_max_days: sr.level_1_max_days,
+                  level_2_max_days: sr.level_2_max_days,
+                  level_3_max_days: sr.level_3_max_days,
+                  level_4_max_days: sr.level_4_max_days,
+                  is_active: sr.is_active,
+                };
+              });
+              return next;
+            });
+          }
         }
         toast.success(
           language === 'hi' ? 'नई रैंक जोड़ी गई' : 'Rank created',
@@ -1658,8 +1721,8 @@ export function LeaveRulesManager() {
                 </h2>
                 <p className="text-xs text-slate-500">
                   {language === 'hi'
-                    ? 'चुनी तिथियों पर गैर-मेडिकल अवकाश रोकें या चेतावनी दिखाएँ'
-                    : 'Block non-medical leave or show alerts for selected dates'}
+                    ? 'चुनी तिथियों पर अवकाश आवेदन रोकें या चेतावनी दिखाएँ'
+                    : 'Block leave applications or show alerts for selected dates'}
                 </p>
               </div>
               {isBlackoutsOpen ? (
@@ -1719,8 +1782,8 @@ export function LeaveRulesManager() {
                             >
                               {bp.enforcement_mode === 'BLOCK_NON_MEDICAL'
                                 ? language === 'hi'
-                                  ? 'गैर-मेडिकल बंद'
-                                  : 'BLOCK NON-MEDICAL'
+                                  ? 'अवकाश आवेदन बंद'
+                                  : 'BLOCK LEAVES'
                                 : language === 'hi'
                                   ? 'केवल चेतावनी'
                                   : 'WARNING ONLY'}
@@ -2400,7 +2463,7 @@ export function LeaveRulesManager() {
                 className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               >
                 <option value="BLOCK_NON_MEDICAL">
-                  Block Non-Medical Leaves (Medical Only)
+                  Block Leave Applications
                 </option>
                 <option value="WARN">Warning Advisory Only</option>
               </select>

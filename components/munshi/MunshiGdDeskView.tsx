@@ -2377,7 +2377,7 @@ export function MunshiGdDeskView() {
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {[
                   'Timely Aamad at GD',
-                  'Medical Certificate Attached',
+                  'Return documents verified',
                   'Returned early on order',
                 ].map((chip) => (
                   <button

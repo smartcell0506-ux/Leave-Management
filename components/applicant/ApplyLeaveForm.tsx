@@ -53,8 +53,6 @@ type ExistingAppSummary = Pick<
 interface YearlyTakenSummary {
   clDays: number;
   elDays: number;
-  cclDays: number;
-  medicalDays: number;
 }
 
 type SeatTitle = Pick<
@@ -74,7 +72,7 @@ type RoutingOverrideInfo = {
 const QUICK_REASON_CHIPS = [
   { labelHi: 'पारिवारिक कार्य', labelEn: 'Family Work', text: 'अति आवश्यक पारिवारिक कार्य हेतु' },
   { labelHi: 'घरेलू आवश्यक कार्य', labelEn: 'Urgent Personal', text: 'आवश्यक घरेलू कार्य हेतु' },
-  { labelHi: 'चिकित्सा / स्वास्थ्य', labelEn: 'Medical / Health', text: 'स्वास्थ्य एवं चिकित्सा उपचार हेतु' },
+  { labelHi: 'व्यक्तिगत / विश्राम', labelEn: 'Personal / Health', text: 'व्यक्तिगत एवं स्वास्थ्य विश्राम हेतु' },
   { labelHi: 'विवाह / समारोह', labelEn: 'Family Function', text: 'पारिवारिक मांगलिक / विवाह समारोह हेतु' },
 ];
 
@@ -246,13 +244,15 @@ async function fetchApplicantFormContext(
     }
     const yr = Number(String(row.start_date).slice(0, 4)) || currentIstYear;
     if (!ytdByYear[yr]) {
-      ytdByYear[yr] = { clDays: 0, elDays: 0, cclDays: 0, medicalDays: 0 };
+      ytdByYear[yr] = { clDays: 0, elDays: 0 };
     }
     if (row.leave_type === 'CL') ytdByYear[yr].clDays += row.current_recommended_days;
     else if (row.leave_type === 'EL') ytdByYear[yr].elDays += row.current_recommended_days;
-    else if (row.leave_type === 'CCL') ytdByYear[yr].cclDays += row.current_recommended_days;
-    else if (row.leave_type === 'MEDICAL') ytdByYear[yr].medicalDays += row.current_recommended_days;
   }
+
+  const allowedRules = ((rulesRes.data ?? []) as LeaveRule[])
+    .filter((r) => r.leave_type === 'CL' || r.leave_type === 'EL')
+    .sort((a, b) => (a.leave_type === 'CL' ? -1 : b.leave_type === 'CL' ? 1 : 0));
 
   const routing = (routingRes.data ?? null) as RoutingMatrix | null;
   let firstSeat: SeatTitle | null = null;
@@ -271,7 +271,7 @@ async function fetchApplicantFormContext(
   }
 
   return {
-    rules: (rulesRes.data ?? []) as LeaveRule[],
+    rules: allowedRules,
     routing,
     routingOverride,
     firstSeat,
@@ -523,12 +523,11 @@ export function ApplyLeaveForm({
   }, [blackoutPeriods, startDate, endDate]);
 
   const blockingBlackout = useMemo(() => {
-    if (selectedLeaveType === 'MEDICAL') return null;
     return (
       matchingBlackouts.find((bp) => bp.enforcement_mode === 'BLOCK_NON_MEDICAL') ??
       null
     );
-  }, [matchingBlackouts, selectedLeaveType]);
+  }, [matchingBlackouts]);
 
   const activeBlockingLeave = useMemo(
     () =>
@@ -568,8 +567,6 @@ export function ApplyLeaveForm({
     const bucket = ytdByYear[targetYear] ?? {
       clDays: 0,
       elDays: 0,
-      cclDays: 0,
-      medicalDays: 0,
     };
     return {
       year: targetYear,
@@ -580,10 +577,10 @@ export function ApplyLeaveForm({
   const startDateError = useMemo(() => {
     if (!startDate || !selectedLeaveType) return null;
     const todayYmd = getTodayIstYmd();
-    if (selectedLeaveType !== 'MEDICAL' && startDate < todayYmd) {
+    if (startDate < todayYmd) {
       return language === 'hi'
-        ? 'पिछली तिथि का आवेदन केवल चिकित्सा अवकाश (MEDICAL) हेतु अनुमन्य है।'
-        : 'Backdated start date is only permitted for MEDICAL leave.';
+        ? 'प्रारंभ तिथि आज से पहले की नहीं हो सकती।'
+        : 'Start date cannot be in the past.';
     }
     return null;
   }, [startDate, selectedLeaveType, language]);
@@ -612,13 +609,7 @@ export function ApplyLeaveForm({
     }
     if (activeRule?.annual_quota_days) {
       const ytdUsed =
-        selectedLeaveType === 'CL'
-          ? ytdSummary.clDays
-          : selectedLeaveType === 'EL'
-            ? ytdSummary.elDays
-            : selectedLeaveType === 'CCL'
-              ? ytdSummary.cclDays
-              : ytdSummary.medicalDays;
+        selectedLeaveType === 'CL' ? ytdSummary.clDays : ytdSummary.elDays;
       const remaining = Math.max(0, activeRule.annual_quota_days - ytdUsed);
       if (ytdUsed + appliedDays > activeRule.annual_quota_days) {
         return language === 'hi'
@@ -853,13 +844,11 @@ export function ApplyLeaveForm({
 
       {/* Calendar Year Leave Balance Summary */}
       {ytdSummary && (
-        <section className="grid grid-cols-2 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:grid-cols-4">
+        <section className="grid grid-cols-2 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
           {(
             [
               { key: 'CL' as LeaveType, used: ytdSummary.clDays, labelEn: 'CL', tone: 'text-[#0F2744]' },
               { key: 'EL' as LeaveType, used: ytdSummary.elDays, labelEn: 'EL', tone: 'text-indigo-700' },
-              { key: 'CCL' as LeaveType, used: ytdSummary.cclDays, labelEn: 'CCL', tone: 'text-sky-800' },
-              { key: 'MEDICAL' as LeaveType, used: ytdSummary.medicalDays, labelEn: 'Medical', tone: 'text-emerald-800' },
             ] as const
           ).map((item) => {
             const rule = rules.find((r) => r.leave_type === item.key);
@@ -1145,7 +1134,7 @@ export function ApplyLeaveForm({
                 <input
                   id="start_date"
                   type="date"
-                  min={selectedLeaveType === 'MEDICAL' ? undefined : getTodayIstYmd()}
+                  min={getTodayIstYmd()}
                   required
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
@@ -1278,7 +1267,7 @@ export function ApplyLeaveForm({
                     {blockingBlackout
                       ? language === 'hi'
                         ? `अवकाश प्रतिबंध अवधि सक्रिय: ${blockingBlackout.title_hi} (${formatDisplayDate(blockingBlackout.start_date, language)} – ${formatDisplayDate(blockingBlackout.end_date, language)})`
-                        : `Non-Medical Leave Restricted: ${blockingBlackout.title_en} (${formatDisplayDate(blockingBlackout.start_date, language)} – ${formatDisplayDate(blockingBlackout.end_date, language)})`
+                        : `Leave Restricted: ${blockingBlackout.title_en} (${formatDisplayDate(blockingBlackout.start_date, language)} – ${formatDisplayDate(blockingBlackout.end_date, language)})`
                       : language === 'hi'
                         ? `उच्च सतर्कता / त्योहार ड्यूटी सूचना: ${matchingBlackouts.map((b) => b.title_hi).join(', ')}`
                         : `Festival / High-Alert Duty Notice: ${matchingBlackouts.map((b) => b.title_en).join(', ')}`}
@@ -1286,8 +1275,8 @@ export function ApplyLeaveForm({
                   <p className="text-[11px]">
                     {blockingBlackout
                       ? language === 'hi'
-                        ? 'इस अवधि में केवल चिकित्सा (MEDICAL) अवकाश अनुमन्य हैं।'
-                        : 'Only MEDICAL leave allowed during these dates.'
+                        ? 'इस अवधि में अवकाश आवेदन प्रतिबंधित हैं।'
+                        : 'Leave applications are restricted during these dates.'
                       : language === 'hi'
                         ? 'विशेष परिस्थितियों में ही स्वीकृति संभव।'
                         : 'High-alert duty period advisory.'}
@@ -1459,13 +1448,9 @@ export function ApplyLeaveForm({
               >
                 <span className="inline-flex items-center gap-1.5">
                   <Paperclip className="h-3.5 w-3.5 text-slate-400" />
-                  {selectedLeaveType === 'MEDICAL'
-                    ? language === 'hi'
-                      ? 'मेडिकल प्रमाण-पत्र (अधिकतम 3MB)'
-                      : 'Medical Certificate (max 3MB)'
-                    : language === 'hi'
-                      ? 'सहायक दस्तावेज़ (अधिकतम 3MB)'
-                      : 'Supporting Document (max 3MB)'}
+                  {language === 'hi'
+                    ? 'सहायक दस्तावेज़ (अधिकतम 3MB)'
+                    : 'Supporting Document (max 3MB)'}
                 </span>
               </label>
               <div className="mt-1.5 flex flex-wrap items-center gap-3">

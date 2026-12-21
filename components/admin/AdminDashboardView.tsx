@@ -1782,12 +1782,6 @@ export function AdminDashboardView() {
               <span className="inline-flex items-center gap-1 text-sky-600">
                 <span className="h-2 w-2 rounded-xs bg-sky-500" /> EL
               </span>
-              <span className="inline-flex items-center gap-1 text-indigo-600">
-                <span className="h-2 w-2 rounded-xs bg-indigo-500" /> CCL
-              </span>
-              <span className="inline-flex items-center gap-1 text-rose-600">
-                <span className="h-2 w-2 rounded-xs bg-rose-500" /> MED
-              </span>
             </div>
           </div>
 
@@ -1924,8 +1918,6 @@ export function AdminDashboardView() {
                 </option>
                 <option value="CL">CL</option>
                 <option value="EL">EL</option>
-                <option value="CCL">CCL</option>
-                <option value="MEDICAL">MEDICAL</option>
               </select>
             </div>
 

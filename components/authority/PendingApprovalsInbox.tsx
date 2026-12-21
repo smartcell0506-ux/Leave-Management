@@ -175,8 +175,6 @@ async function fetchApplicantPastLeaves(
   items: ApplicantPastLeaveRow[];
   totalClYear: number;
   totalElYear: number;
-  totalCclYear: number;
-  totalMedicalYear: number;
   lastLeave: ApplicantPastLeaveRow | null;
 }> {
   const supabase = createClient();
@@ -216,8 +214,6 @@ async function fetchApplicantPastLeaves(
 
   let totalClYear = 0;
   let totalElYear = 0;
-  let totalCclYear = 0;
-  let totalMedicalYear = 0;
 
   const items: ApplicantPastLeaveRow[] = pastApps.map((app) => {
     if (
@@ -226,8 +222,6 @@ async function fetchApplicantPastLeaves(
     ) {
       if (app.leave_type === 'CL') totalClYear += app.current_recommended_days;
       if (app.leave_type === 'EL') totalElYear += app.current_recommended_days;
-      if (app.leave_type === 'CCL') totalCclYear += app.current_recommended_days;
-      if (app.leave_type === 'MEDICAL') totalMedicalYear += app.current_recommended_days;
     }
 
     const log = approveLogMap[app.id];
@@ -258,8 +252,6 @@ async function fetchApplicantPastLeaves(
     items,
     totalClYear,
     totalElYear,
-    totalCclYear,
-    totalMedicalYear,
     lastLeave,
   };
 }
@@ -613,8 +605,6 @@ export function PendingApprovalsInbox({
     items: ApplicantPastLeaveRow[];
     totalClYear: number;
     totalElYear: number;
-    totalCclYear: number;
-    totalMedicalYear: number;
     lastLeave: ApplicantPastLeaveRow | null;
     error: string | null;
   } | null>(null);
@@ -639,8 +629,6 @@ export function PendingApprovalsInbox({
             items: [],
             totalClYear: 0,
             totalElYear: 0,
-            totalCclYear: 0,
-            totalMedicalYear: 0,
             lastLeave: null,
             error: err instanceof Error ? err.message : 'Unable to load history.',
           });
@@ -1602,8 +1590,6 @@ export function PendingApprovalsInbox({
                 </option>
                 <option value="CL">CL</option>
                 <option value="EL">EL</option>
-                <option value="CCL">CCL</option>
-                <option value="MEDICAL">Medical</option>
               </select>
 
               <select
@@ -2603,8 +2589,6 @@ export function PendingApprovalsInbox({
                     )?.annual_quota_days;
                     const clTaken = activePastHistory?.totalClYear ?? 0;
                     const elTaken = activePastHistory?.totalElYear ?? 0;
-                    const cclTaken = activePastHistory?.totalCclYear ?? 0;
-                    const medTaken = activePastHistory?.totalMedicalYear ?? 0;
                     const clAvail = clQuota != null ? Math.max(0, clQuota - clTaken) : null;
                     const elAvail = elQuota != null ? Math.max(0, elQuota - elTaken) : null;
 
@@ -2618,11 +2602,6 @@ export function PendingApprovalsInbox({
                           EL ({getTodayIstYmd().slice(0, 4)}): {elTaken}
                           {elQuota != null ? ` / ${elQuota} (${language === 'hi' ? 'शेष' : 'Left'}: ${elAvail}d)` : ` ${language === 'hi' ? 'दिन' : 'd'}`}
                         </span>
-                        {(cclTaken > 0 || medTaken > 0) && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 font-medium text-slate-700">
-                            CCL: {cclTaken}d · Med: {medTaken}d
-                          </span>
-                        )}
                         <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 font-medium text-slate-700">
                           {activePastHistory?.lastLeave
                             ? `${language === 'hi' ? 'पिछली छुट्टी:' : 'Last Leave:'} ${formatShortDate(

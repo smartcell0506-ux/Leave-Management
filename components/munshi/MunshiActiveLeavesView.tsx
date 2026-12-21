@@ -141,7 +141,7 @@ const RECALL_QUICK_CHIPS = [
 
 const RETURN_QUICK_CHIPS = [
   'Timely Aamad reported at GD',
-  'Medical fitness certificate attached',
+  'Aamad & documents verified',
   'Recalled early on duty',
 ];
 

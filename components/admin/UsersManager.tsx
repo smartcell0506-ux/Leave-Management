@@ -35,7 +35,10 @@ import {
 import { createClient } from '@/lib/supabase/client';
 import { normalizeIndianPhone10 } from '@/lib/leave-schedule';
 import { fetchAllRange } from '@/lib/supabase/pagination';
-import { getUnitTypeLabel, isDutyPostAllowedForUnit } from '@/lib/unit-types';
+import {
+  getUnitTypeLabel,
+  isDutyPostAllowedForUnit,
+} from '@/lib/unit-types';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { PersonnelLeaveProfileDrawer } from '@/components/admin/PersonnelLeaveProfileDrawer';
@@ -52,12 +55,69 @@ import type {
   Rank,
   Seat,
   Unit,
+  UnitType,
   UserRole,
 } from '@/types/database';
 
-type RoleFilter = 'ALL' | UserRole;
+type UserCategoryFilter =
+  | 'ALL'
+  | 'GO'
+  | 'INCHARGE'
+  | 'MUNSHI'
+  | 'APPLICANT'
+  | 'SUPER_ADMIN';
+type UnitTypeFilter = 'ALL' | UnitType | 'SEAT_BASED';
 type StatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE';
 type UserSortOrder = 'NEWEST' | 'NAME_ASC' | 'RANK' | 'UNIT';
+
+const GAZETTED_RANK_CODES = new Set([
+  'SSP',
+  'ADDL_SP',
+  'ADDL. SP',
+  'SP',
+  'ASP',
+  'CO',
+  'DYSP',
+  'DSP',
+]);
+
+function isGazettedOfficerProfile(
+  p: ProfileWithDetails,
+  gazettedRankIds?: Set<string>
+): boolean {
+  if (p.rank_id && gazettedRankIds?.has(p.rank_id)) return true;
+  const code = (p.rank?.code ?? '').trim().toUpperCase();
+  if (GAZETTED_RANK_CODES.has(code)) return true;
+  if (/^(SSP|ADDL\.?\s*SP|ASP|CO|DY\.?\s*SP|DSP)\b/i.test((p.rank?.name_en ?? '').trim())) {
+    return true;
+  }
+  if (p.seat && p.seat.authority_level >= 2) return true;
+  return (p.held_seats ?? []).some((s) => s.authority_level >= 2);
+}
+
+function matchesCategoryFilter(
+  p: ProfileWithDetails,
+  cat: UserCategoryFilter,
+  gazettedRankIds?: Set<string>
+): boolean {
+  if (cat === 'ALL') return true;
+  if (cat === 'GO') {
+    return p.role === 'AUTHORITY' && isGazettedOfficerProfile(p, gazettedRankIds);
+  }
+  if (cat === 'INCHARGE') {
+    return p.role === 'AUTHORITY' && !isGazettedOfficerProfile(p, gazettedRankIds);
+  }
+  return p.role === cat;
+}
+
+function matchesUnitTypeFilter(
+  p: ProfileWithDetails,
+  ut: UnitTypeFilter
+): boolean {
+  if (ut === 'ALL') return true;
+  if (ut === 'SEAT_BASED') return p.unit_id === null;
+  return p.unit?.unit_type === ut;
+}
 
 function getReadableError(err: unknown, fallback: string): string {
   if (err instanceof Error && err.message) return err.message;
@@ -67,13 +127,6 @@ function getReadableError(err: unknown, fallback: string): string {
   }
   return fallback;
 }
-
-const ROLE_OPTIONS: UserRole[] = [
-  'APPLICANT',
-  'MUNSHI',
-  'AUTHORITY',
-  'SUPER_ADMIN',
-];
 
 const ROLE_BADGE_STYLES: Record<UserRole, string> = {
   SUPER_ADMIN: 'border-amber-200 bg-amber-50 text-amber-800',
@@ -368,8 +421,9 @@ export function UsersManager({
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState(initialSearch);
+  const [unitTypeFilter, setUnitTypeFilter] = useState<UnitTypeFilter>('ALL');
   const [unitFilter, setUnitFilter] = useState(initialUnit || 'ALL');
-  const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL');
+  const [categoryFilter, setCategoryFilter] = useState<UserCategoryFilter>('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [sortOrder, setSortOrder] = useState<UserSortOrder>('NAME_ASC');
   const [missingMobileOnly, setMissingMobileOnly] = useState(
@@ -541,8 +595,23 @@ export function UsersManager({
   useEffect(() => {
     queueMicrotask(() => {
       setSearchQuery(initialSearch);
-      setUnitFilter(initialUnit || 'ALL');
-      setRoleFilter('ALL');
+      if (initialUnit === 'SEAT_BASED') {
+        setUnitTypeFilter('SEAT_BASED');
+        setUnitFilter('ALL');
+      } else if (
+        initialUnit === 'THANA' ||
+        initialUnit === 'OFFICE' ||
+        initialUnit === 'PESHI' ||
+        initialUnit === 'WING' ||
+        initialUnit === 'POLICE_LINE'
+      ) {
+        setUnitTypeFilter(initialUnit);
+        setUnitFilter('ALL');
+      } else {
+        setUnitTypeFilter('ALL');
+        setUnitFilter(initialUnit || 'ALL');
+      }
+      setCategoryFilter('ALL');
       setStatusFilter('ALL');
       setMissingMobileOnly(initialFilter.toLowerCase() === 'missing_mobile');
       setCurrentPage(1);
@@ -565,8 +634,9 @@ export function UsersManager({
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
+    categoryFilter !== 'ALL' ||
+    unitTypeFilter !== 'ALL' ||
     unitFilter !== 'ALL' ||
-    roleFilter !== 'ALL' ||
     statusFilter !== 'ALL' ||
     missingMobileOnly;
 
@@ -574,8 +644,9 @@ export function UsersManager({
 
   function handleClearAllFilters() {
     setSearchQuery('');
+    setCategoryFilter('ALL');
+    setUnitTypeFilter('ALL');
     setUnitFilter('ALL');
-    setRoleFilter('ALL');
     setStatusFilter('ALL');
     setMissingMobileOnly(false);
     setBrowseAllMode(false);
@@ -606,18 +677,14 @@ export function UsersManager({
     return { total: profiles.length, active, missingMob };
   }, [profiles]);
 
-  const filteredProfiles = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const list = profiles.filter((p) => {
-      if (roleFilter !== 'ALL' && p.role !== roleFilter) return false;
-      if (unitFilter === 'SEAT_BASED') {
-        if (p.unit_id !== null) return false;
-      } else if (unitFilter !== 'ALL' && p.unit_id !== unitFilter) {
-        return false;
-      }
+  const matchesBaseFilters = useCallback(
+    (p: ProfileWithDetails, q: string) => {
       if (statusFilter === 'ACTIVE' && !p.is_active) return false;
       if (statusFilter === 'INACTIVE' && p.is_active) return false;
-      if (missingMobileOnly && (Boolean(p.mobile?.trim()) || Boolean(p.cug_number?.trim()))) {
+      if (
+        missingMobileOnly &&
+        (Boolean(p.mobile?.trim()) || Boolean(p.cug_number?.trim()))
+      ) {
         return false;
       }
       if (!q) return true;
@@ -643,6 +710,133 @@ export function UsersManager({
         (p.duty_post_note ?? '').toLowerCase().includes(q) ||
         heldMatches
       );
+    },
+    [statusFilter, missingMobileOnly]
+  );
+
+  const gazettedRankIds = useMemo(
+    () => new Set(allRanks.filter((r) => r.is_gazetted).map((r) => r.id)),
+    [allRanks]
+  );
+
+  const categoryCounts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const counts: Record<UserCategoryFilter, number> = {
+      ALL: 0,
+      GO: 0,
+      INCHARGE: 0,
+      MUNSHI: 0,
+      APPLICANT: 0,
+      SUPER_ADMIN: 0,
+    };
+    for (const p of profiles) {
+      if (!matchesBaseFilters(p, q)) continue;
+      if (!matchesUnitTypeFilter(p, unitTypeFilter)) continue;
+      if (unitFilter === 'SEAT_BASED') {
+        if (p.unit_id !== null) continue;
+      } else if (unitFilter !== 'ALL' && p.unit_id !== unitFilter) {
+        continue;
+      }
+      counts.ALL += 1;
+      if (p.role === 'AUTHORITY') {
+        if (isGazettedOfficerProfile(p, gazettedRankIds)) counts.GO += 1;
+        else counts.INCHARGE += 1;
+      } else if (p.role === 'MUNSHI') {
+        counts.MUNSHI += 1;
+      } else if (p.role === 'APPLICANT') {
+        counts.APPLICANT += 1;
+      } else if (p.role === 'SUPER_ADMIN') {
+        counts.SUPER_ADMIN += 1;
+      }
+    }
+    return counts;
+  }, [profiles, searchQuery, matchesBaseFilters, unitTypeFilter, unitFilter, gazettedRankIds]);
+
+  const unitTypeCounts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const counts: Record<UnitTypeFilter, number> = {
+      ALL: 0,
+      THANA: 0,
+      OFFICE: 0,
+      PESHI: 0,
+      WING: 0,
+      POLICE_LINE: 0,
+      SEAT_BASED: 0,
+    };
+    for (const p of profiles) {
+      if (!matchesBaseFilters(p, q)) continue;
+      if (!matchesCategoryFilter(p, categoryFilter, gazettedRankIds)) continue;
+      counts.ALL += 1;
+      if (p.unit_id === null) {
+        counts.SEAT_BASED += 1;
+      } else if (p.unit?.unit_type) {
+        counts[p.unit.unit_type] += 1;
+      }
+    }
+    return counts;
+  }, [profiles, searchQuery, matchesBaseFilters, categoryFilter, gazettedRankIds]);
+
+  const groupedUnitsForFilter = useMemo(
+    () =>
+      (['THANA', 'OFFICE', 'PESHI', 'WING', 'POLICE_LINE'] as const)
+        .map((ut) => ({
+          unitType: ut,
+          items: units.filter((u) => u.unit_type === ut),
+        }))
+        .filter((g) => g.items.length > 0),
+    [units]
+  );
+
+  const visibleUnitsForDropdown = useMemo(() => {
+    if (unitTypeFilter === 'ALL' || unitTypeFilter === 'SEAT_BASED') return [];
+    return units.filter((u) => u.unit_type === unitTypeFilter);
+  }, [units, unitTypeFilter]);
+
+  function selectCategoryFilter(nextCat: UserCategoryFilter) {
+    setCategoryFilter(nextCat);
+    if (
+      nextCat !== 'ALL' &&
+      unitTypeFilter !== 'ALL' &&
+      categoryCounts[nextCat] === 0
+    ) {
+      setUnitTypeFilter('ALL');
+      setUnitFilter('ALL');
+    }
+    setCurrentPage(1);
+  }
+
+  function selectUnitTypeFilter(nextUt: UnitTypeFilter) {
+    setUnitTypeFilter(nextUt);
+    if (nextUt === 'SEAT_BASED') {
+      setUnitFilter('ALL');
+    } else if (nextUt !== 'ALL' && unitFilter !== 'ALL') {
+      const selected = units.find((u) => u.id === unitFilter);
+      if (!selected || selected.unit_type !== nextUt) {
+        setUnitFilter('ALL');
+      }
+    }
+    if (
+      nextUt !== 'ALL' &&
+      categoryFilter !== 'ALL' &&
+      unitTypeCounts[nextUt] === 0
+    ) {
+      setCategoryFilter('ALL');
+    }
+    setCurrentPage(1);
+  }
+
+  const filteredProfiles = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = profiles.filter((p) => {
+      if (!matchesBaseFilters(p, q)) return false;
+      if (!matchesCategoryFilter(p, categoryFilter, gazettedRankIds)) return false;
+      if (!matchesUnitTypeFilter(p, unitTypeFilter)) return false;
+      if (unitFilter === 'SEAT_BASED') {
+        if (p.unit_id !== null) return false;
+      } else if (unitFilter !== 'ALL' && p.unit_id !== unitFilter) {
+        return false;
+      }
+      return true;
     });
 
     const sorted = [...list];
@@ -661,7 +855,16 @@ export function UsersManager({
       );
     }
     return sorted;
-  }, [profiles, searchQuery, unitFilter, roleFilter, statusFilter, missingMobileOnly, sortOrder]);
+  }, [
+    profiles,
+    searchQuery,
+    matchesBaseFilters,
+    categoryFilter,
+    unitTypeFilter,
+    unitFilter,
+    sortOrder,
+    gazettedRankIds,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredProfiles.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -1666,7 +1869,7 @@ export function UsersManager({
       </div>
 
       {/* Filters & Search */}
-      <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4">
+      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
           <div className="relative sm:col-span-2">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -1701,39 +1904,62 @@ export function UsersManager({
 
           <select
             aria-label="Filter by Unit"
+            disabled={unitTypeFilter === 'SEAT_BASED'}
             value={unitFilter}
             onChange={(e) => {
-              setUnitFilter(e.target.value);
+              const val = e.target.value;
+              setUnitFilter(val);
+              if (val === 'SEAT_BASED') {
+                setUnitTypeFilter('SEAT_BASED');
+                setUnitFilter('ALL');
+              }
               setCurrentPage(1);
             }}
-            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
+            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:col-span-2 sm:h-9 sm:min-h-0"
           >
-            <option value="ALL">{language === 'hi' ? 'सभी इकाइयाँ' : 'All Units'}</option>
-            <option value="SEAT_BASED">
-              {language === 'hi' ? 'मुख्यालय / सीट आधारित' : 'District / Seat-Based'}
-            </option>
-            {units.map((u) => (
-              <option key={u.id} value={u.id}>
-                {language === 'hi' ? u.name_hi : u.name_en}
+            {unitTypeFilter === 'SEAT_BASED' ? (
+              <option value="ALL">
+                {language === 'hi'
+                  ? 'मुख्यालय / सीट आधारित (बिना यूनिट)'
+                  : 'HQ / Seat-Based (No Unit)'}
               </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Filter by Role"
-            value={roleFilter}
-            onChange={(e) => {
-              setRoleFilter(e.target.value as RoleFilter);
-              setCurrentPage(1);
-            }}
-            className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
-          >
-            <option value="ALL">{language === 'hi' ? 'सभी भूमिकाएँ' : 'All Roles'}</option>
-            {ROLE_OPTIONS.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
+            ) : unitTypeFilter !== 'ALL' ? (
+              <>
+                <option value="ALL">
+                  {language === 'hi'
+                    ? `सभी ${getUnitTypeLabel(unitTypeFilter, 'hi')} इकाइयाँ`
+                    : `All ${getUnitTypeLabel(unitTypeFilter, 'en')} Units`}
+                </option>
+                {visibleUnitsForDropdown.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {language === 'hi' ? u.name_hi : u.name_en}
+                  </option>
+                ))}
+              </>
+            ) : (
+              <>
+                <option value="ALL">
+                  {language === 'hi' ? 'सभी इकाइयाँ' : 'All Units'}
+                </option>
+                <option value="SEAT_BASED">
+                  {language === 'hi'
+                    ? 'मुख्यालय / सीट आधारित'
+                    : 'District HQ / Seat-Based'}
+                </option>
+                {groupedUnitsForFilter.map((grp) => (
+                  <optgroup
+                    key={grp.unitType}
+                    label={`${getUnitTypeLabel(grp.unitType, language)} (${grp.items.length})`}
+                  >
+                    {grp.items.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {language === 'hi' ? u.name_hi : u.name_en}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </>
+            )}
           </select>
 
           <select
@@ -1766,7 +1992,157 @@ export function UsersManager({
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+        {/* Row 1: User Category / Role Segment Tabs */}
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
+          <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            {language === 'hi' ? 'श्रेणी:' : 'Role:'}
+          </span>
+          {(
+            [
+              {
+                key: 'ALL' as const,
+                labelHi: 'सभी',
+                labelEn: 'All',
+                activeCls: 'border-[#0F2744] bg-[#0F2744] text-white',
+                idleCls: 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100',
+              },
+              {
+                key: 'GO' as const,
+                labelHi: 'GOs (राजपत्रित अधिकारी)',
+                labelEn: 'GOs (Gazetted)',
+                activeCls: 'border-indigo-700 bg-indigo-700 text-white',
+                idleCls: 'border-indigo-200 bg-indigo-50/70 text-indigo-800 hover:bg-indigo-100',
+              },
+              {
+                key: 'INCHARGE' as const,
+                labelHi: 'SHO / प्रभारी',
+                labelEn: 'SHO / Incharge',
+                activeCls: 'border-blue-700 bg-blue-700 text-white',
+                idleCls: 'border-blue-200 bg-blue-50/70 text-blue-800 hover:bg-blue-100',
+              },
+              {
+                key: 'MUNSHI' as const,
+                labelHi: 'GD मुंशी',
+                labelEn: 'GD Munshi',
+                activeCls: 'border-sky-700 bg-sky-700 text-white',
+                idleCls: 'border-sky-200 bg-sky-50/70 text-sky-800 hover:bg-sky-100',
+              },
+              {
+                key: 'APPLICANT' as const,
+                labelHi: 'सामान्य कार्मिक',
+                labelEn: 'Normal Users',
+                activeCls: 'border-emerald-700 bg-emerald-700 text-white',
+                idleCls: 'border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100',
+              },
+              {
+                key: 'SUPER_ADMIN' as const,
+                labelHi: 'सुपर एडमिन',
+                labelEn: 'Super Admin',
+                activeCls: 'border-amber-600 bg-amber-600 text-white',
+                idleCls: 'border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100',
+              },
+            ]
+          ).map((tab) => {
+            const active = categoryFilter === tab.key;
+            const count = categoryCounts[tab.key];
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => selectCategoryFilter(tab.key)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  active ? tab.activeCls : tab.idleCls
+                }`}
+              >
+                <span>{language === 'hi' ? tab.labelHi : tab.labelEn}</span>
+                <span className={active ? 'text-white/85' : 'opacity-75'}>
+                  ({count})
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Row 2: Unit Type Tabs (Thana, Office, Peshi, Wings, Police Line, Seat-Based) */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            {language === 'hi' ? 'इकाई प्रकार:' : 'Unit:'}
+          </span>
+          {(
+            [
+              {
+                key: 'ALL' as const,
+                labelHi: 'सभी इकाइयाँ',
+                labelEn: 'All Units',
+                activeCls: 'border-[#0F2744] bg-[#0F2744] text-white',
+                idleCls: 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100',
+              },
+              {
+                key: 'THANA' as const,
+                labelHi: 'थाना',
+                labelEn: 'Thana',
+                activeCls: 'border-blue-700 bg-blue-700 text-white',
+                idleCls: 'border-blue-200 bg-blue-50/60 text-blue-800 hover:bg-blue-100',
+              },
+              {
+                key: 'OFFICE' as const,
+                labelHi: 'ऑफिस / कार्यालय',
+                labelEn: 'Office',
+                activeCls: 'border-slate-700 bg-slate-700 text-white',
+                idleCls: 'border-slate-200 bg-slate-100/80 text-slate-800 hover:bg-slate-200/70',
+              },
+              {
+                key: 'PESHI' as const,
+                labelHi: 'पेशी',
+                labelEn: 'Peshi',
+                activeCls: 'border-violet-700 bg-violet-700 text-white',
+                idleCls: 'border-violet-200 bg-violet-50/70 text-violet-800 hover:bg-violet-100',
+              },
+              {
+                key: 'WING' as const,
+                labelHi: 'विंग (Traffic/112/Radio/Fire/LIU)',
+                labelEn: 'Wings (Traffic/112/Radio/Fire/LIU)',
+                activeCls: 'border-emerald-700 bg-emerald-700 text-white',
+                idleCls: 'border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100',
+              },
+              {
+                key: 'POLICE_LINE' as const,
+                labelHi: 'पुलिस लाइन',
+                labelEn: 'Police Line',
+                activeCls: 'border-amber-700 bg-amber-700 text-white',
+                idleCls: 'border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100',
+              },
+              {
+                key: 'SEAT_BASED' as const,
+                labelHi: 'मुख्यालय / सीट आधारित',
+                labelEn: 'HQ / Seat-Based',
+                activeCls: 'border-indigo-700 bg-indigo-700 text-white',
+                idleCls: 'border-indigo-200 bg-indigo-50/70 text-indigo-800 hover:bg-indigo-100',
+              },
+            ]
+          ).map((ut) => {
+            const active = unitTypeFilter === ut.key;
+            const count = unitTypeCounts[ut.key];
+            return (
+              <button
+                key={ut.key}
+                type="button"
+                onClick={() => selectUnitTypeFilter(ut.key)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  active ? ut.activeCls : ut.idleCls
+                }`}
+              >
+                <span>{language === 'hi' ? ut.labelHi : ut.labelEn}</span>
+                <span className={active ? 'text-white/85' : 'opacity-75'}>
+                  ({count})
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Row 3: Quick Utilities & Active Count */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
@@ -1864,8 +2240,8 @@ export function UsersManager({
           <div className="mx-auto max-w-md space-y-1.5">
             <h2 className="text-base font-semibold text-slate-900">
               {language === 'hi'
-                ? 'खोजें या यूनिट / भूमिका चुनें'
-                : 'Search Personnel or Select a Unit / Role'}
+                ? 'खोजें या ऊपर से श्रेणी / इकाई प्रकार चुनें'
+                : 'Search or Pick a Role / Unit Type Filter'}
             </h2>
             <p className="text-xs text-slate-500">
               {language === 'hi'
@@ -1876,23 +2252,48 @@ export function UsersManager({
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                setRoleFilter('AUTHORITY');
-                setCurrentPage(1);
-              }}
+              onClick={() => selectCategoryFilter('GO')}
               className="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
             >
-              {language === 'hi' ? 'केवल अधिकारी' : 'View Officers'}
+              {language === 'hi'
+                ? `GOs / राजपत्रित (${categoryCounts.GO})`
+                : `GOs / Gazetted (${categoryCounts.GO})`}
             </button>
             <button
               type="button"
-              onClick={() => {
-                setRoleFilter('MUNSHI');
-                setCurrentPage(1);
-              }}
+              onClick={() => selectCategoryFilter('INCHARGE')}
+              className="rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+            >
+              {language === 'hi'
+                ? `SHO / प्रभारी (${categoryCounts.INCHARGE})`
+                : `SHO / Incharge (${categoryCounts.INCHARGE})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => selectCategoryFilter('MUNSHI')}
               className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100"
             >
-              {language === 'hi' ? 'केवल मुंशी' : 'View GD Munshis'}
+              {language === 'hi'
+                ? `GD मुंशी (${categoryCounts.MUNSHI})`
+                : `GD Munshis (${categoryCounts.MUNSHI})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => selectUnitTypeFilter('THANA')}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              {language === 'hi'
+                ? `थाना स्टाफ (${unitTypeCounts.THANA})`
+                : `Thana Staff (${unitTypeCounts.THANA})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => selectUnitTypeFilter('WING')}
+              className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+            >
+              {language === 'hi'
+                ? `विंग्स (${unitTypeCounts.WING})`
+                : `Wings (${unitTypeCounts.WING})`}
             </button>
             <button
               type="button"

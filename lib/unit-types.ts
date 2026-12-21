@@ -38,8 +38,8 @@ export const UNIT_TYPE_META: Record<
   WING: {
     en: 'Wing',
     hi: 'विंग',
-    fullEn: 'WING (Traffic / UP-112 / Radio / Fire)',
-    fullHi: 'विंग (Traffic / UP-112 / Radio / Fire)',
+    fullEn: 'WING (Traffic / UP-112 / Radio / Fire / LIU)',
+    fullHi: 'विंग (Traffic / UP-112 / Radio / Fire / LIU)',
     badgeClass: 'border-emerald-200 bg-emerald-50 text-emerald-700',
     sortRank: 2,
   },
@@ -95,7 +95,7 @@ export const DUTY_POST_SCOPE_OPTIONS: Array<{
   { value: 'POLICE_LINE', en: 'Reserve Police Line Only', hi: 'केवल रिजर्व पुलिस लाइन' },
   { value: 'THANA', en: 'Thanas Only', hi: 'केवल थाने' },
   { value: 'THANA_LINE', en: 'Thana & Police Line', hi: 'थाना व पुलिस लाइन' },
-  { value: 'WING', en: 'Wings Only (Traffic / UP-112 / Radio / Fire)', hi: 'केवल विंग' },
+  { value: 'WING', en: 'Wings Only (Traffic / UP-112 / Radio / Fire / LIU)', hi: 'केवल विंग' },
   { value: 'PESHI', en: 'CO / Addl. SP Peshi Only', hi: 'केवल CO / Addl. SP पेशी' },
   { value: 'OFFICE', en: 'Offices / HQ Cells Only', hi: 'केवल कार्यालय / प्रकोष्ठ' },
 ];

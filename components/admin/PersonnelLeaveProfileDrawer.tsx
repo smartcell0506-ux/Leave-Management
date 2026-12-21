@@ -32,10 +32,16 @@ import type {
 
 export type DrawerPersonnelProfile = Pick<
   Profile,
-  'id' | 'full_name' | 'pno_number' | 'mobile' | 'cug_number'
+  'id' | 'full_name' | 'pno_number' | 'mobile' | 'cug_number' | 'duty_post_code' | 'duty_post_note'
 > & {
   rank?: Pick<Rank, 'name_en' | 'name_hi' | 'code'> | null;
   unit?: Pick<Unit, 'name_en' | 'name_hi'> | null;
+  duty_post?: {
+    code: string;
+    name_en: string;
+    name_hi: string;
+    short_label: string;
+  } | null;
 };
 
 type DrawerSeat = Pick<Seat, 'id' | 'title_en' | 'title_hi' | 'seat_code'>;
@@ -248,6 +254,16 @@ export function PersonnelLeaveProfileDrawer({
                   <span className="font-medium text-slate-700">
                     · {profile.unit ? (language === 'hi' ? profile.unit.name_hi : profile.unit.name_en) : 'Unassigned Unit'}
                   </span>
+                  {(profile.duty_post || profile.duty_post_code) && (
+                    <span className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                      {profile.duty_post
+                        ? language === 'hi'
+                          ? profile.duty_post.name_hi
+                          : profile.duty_post.name_en
+                        : profile.duty_post_code}
+                      {profile.duty_post_note ? ` (${profile.duty_post_note})` : ''}
+                    </span>
+                  )}
                   {rawPhone ? (
                     <a
                       href={`tel:${rawPhone}`}

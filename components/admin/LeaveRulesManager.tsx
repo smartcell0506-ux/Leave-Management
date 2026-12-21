@@ -26,6 +26,7 @@ import { Modal } from '@/components/ui/Modal';
 import { DutyCatalogManager } from '@/components/admin/DutyCatalogManager';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { formatDisplayDate, getTodayIstYmd } from '@/lib/leave-schedule';
+import { getUnitTypeLabel } from '@/lib/unit-types';
 import {
   DEFAULT_SLA_CONFIG,
   parsePositiveHours,
@@ -2382,7 +2383,7 @@ export function LeaveRulesManager() {
                 <option value="">District-Wide (All Units)</option>
                 {activeUnitsForSelect.map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.name_en} ({u.unit_type})
+                    {u.name_en} ({getUnitTypeLabel(u.unit_type, language)})
                   </option>
                 ))}
               </select>

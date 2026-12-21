@@ -30,6 +30,7 @@ import {
   normalizeOfficerRow,
   type OfficerOption,
 } from '@/components/admin/OfficerSearchCombobox';
+import { getUnitTypeLabel, UNIT_TYPE_ORDER } from '@/lib/unit-types';
 import type { AuthorityLevel, RoutingMatrix, Seat, Unit } from '@/types/database';
 
 type LevelFilter = 'ALL' | AuthorityLevel;
@@ -83,11 +84,10 @@ const LEVEL_BADGE_STYLES: Record<AuthorityLevel, string> = {
 
 const UNIT_TYPE_LABELS: Record<Unit['unit_type'], string> = {
   THANA: 'Thana',
-  OFFICE: 'Office / Branch',
-  SSP_OFFICE: 'SSP Office',
+  POLICE_LINE: 'Police Line',
+  WING: 'Wing',
+  PESHI: 'Peshi',
 };
-
-const UNIT_TYPE_ORDER: Unit['unit_type'][] = ['THANA', 'OFFICE', 'SSP_OFFICE'];
 
 async function fetchSeatsAndOfficers(): Promise<{
   seats: Seat[];
@@ -357,13 +357,13 @@ export function SeatsManager({
           (u) =>
             u.name_en.toLowerCase().includes(q) ||
             u.name_hi.toLowerCase().includes(q) ||
-            UNIT_TYPE_LABELS[u.unit_type].toLowerCase().includes(q)
+            (UNIT_TYPE_LABELS[u.unit_type] ?? '').toLowerCase().includes(q)
         )
       : units;
 
     return UNIT_TYPE_ORDER.map((type) => ({
       type,
-      label: UNIT_TYPE_LABELS[type],
+      label: UNIT_TYPE_LABELS[type] ?? getUnitTypeLabel(type, 'en'),
       items: filtered.filter((u) => u.unit_type === type),
     })).filter((group) => group.items.length > 0);
   }, [units, unitSearchQuery]);
@@ -1549,7 +1549,7 @@ export function SeatsManager({
                     ({selectedAutoUnit.name_hi})
                   </span>
                   <span className="ml-2 rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-700">
-                    {selectedAutoUnit.unit_type}
+                    {getUnitTypeLabel(selectedAutoUnit.unit_type, language)}
                   </span>
                 </div>
                 <button
@@ -1573,7 +1573,7 @@ export function SeatsManager({
                   setUnitSearchQuery(e.target.value);
                   setIsUnitDropdownOpen(true);
                 }}
-                placeholder="Search Thana, Office, or SSP Office to auto-fill..."
+                placeholder="Search Thana, Police Line, Wing, or Peshi to auto-fill..."
                 className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-8 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F2744] focus:outline-none"
               />
               <button
@@ -1619,7 +1619,7 @@ export function SeatsManager({
                                   </span>
                                 </div>
                                 <span className="shrink-0 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                                  {unit.unit_type}
+                                  {getUnitTypeLabel(unit.unit_type, language)}
                                 </span>
                               </button>
                             </li>

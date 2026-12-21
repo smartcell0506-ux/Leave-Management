@@ -32,6 +32,7 @@ import {
 import { createClient } from '@/lib/supabase/client';
 import { normalizeIndianPhone10 } from '@/lib/leave-schedule';
 import { fetchAllRange } from '@/lib/supabase/pagination';
+import { getUnitTypeLabel, isDutyPostAllowedForUnit } from '@/lib/unit-types';
 import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { PersonnelLeaveProfileDrawer } from '@/components/admin/PersonnelLeaveProfileDrawer';
@@ -42,6 +43,7 @@ import {
 } from '@/components/ui/SearchableSelect';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import type {
+  DutyPost,
   Profile,
   ProfileWithDetails,
   Rank,
@@ -210,9 +212,10 @@ async function fetchPersonnelDirectory(): Promise<{
   allUnits: Unit[];
   units: Unit[];
   seats: Seat[];
+  dutyPosts: DutyPost[];
 }> {
   const supabase = createClient();
-  const [rawProfiles, ranksRes, allUnits, allSeats] = await Promise.all([
+  const [rawProfiles, ranksRes, allUnits, allSeats, dutyPostsRes] = await Promise.all([
     fetchAllProfiles(supabase),
     supabase
       .from('ranks')
@@ -234,17 +237,28 @@ async function fetchPersonnelDirectory(): Promise<{
         .order('seat_code', { ascending: true })
         .range(from, to)
     ),
+    supabase
+      .from('duty_posts')
+      .select('*')
+      .eq('is_active', true)
+      .order('sort_order', { ascending: true })
+      .order('name_en', { ascending: true }),
   ]);
 
   if (ranksRes.error) throw ranksRes.error;
+  if (dutyPostsRes.error) throw dutyPostsRes.error;
 
   const allRanks = (ranksRes.data ?? []) as Rank[];
+  const dutyPosts = (dutyPostsRes.data ?? []) as DutyPost[];
 
   const ranksById = new Map<string, Rank>();
   allRanks.forEach((r) => ranksById.set(r.id, r));
 
   const unitsById = new Map<string, Unit>();
   allUnits.forEach((u) => unitsById.set(u.id, u));
+
+  const postsByCode = new Map<string, DutyPost>();
+  dutyPosts.forEach((dp) => postsByCode.set(dp.code, dp));
 
   const seatsById = new Map<string, Seat>();
   const seatsByHolderId = new Map<string, Seat[]>();
@@ -262,13 +276,25 @@ async function fetchPersonnelDirectory(): Promise<{
     }
   });
 
-  const normalizedProfiles: ProfileWithDetails[] = rawProfiles.map((row) => ({
-    ...row,
-    rank: row.rank_id ? ranksById.get(row.rank_id) ?? null : null,
-    unit: row.unit_id ? unitsById.get(row.unit_id) ?? null : null,
-    seat: row.seat_id ? seatsById.get(row.seat_id) ?? null : null,
-    held_seats: seatsByHolderId.get(row.id) ?? [],
-  }));
+  const normalizedProfiles: ProfileWithDetails[] = rawProfiles.map((row) => {
+    const dp = row.duty_post_code ? postsByCode.get(row.duty_post_code) ?? null : null;
+    return {
+      ...row,
+      rank: row.rank_id ? ranksById.get(row.rank_id) ?? null : null,
+      unit: row.unit_id ? unitsById.get(row.unit_id) ?? null : null,
+      seat: row.seat_id ? seatsById.get(row.seat_id) ?? null : null,
+      duty_post: dp
+        ? {
+            code: dp.code,
+            name_en: dp.name_en,
+            name_hi: dp.name_hi,
+            short_label: dp.short_label,
+            is_station_desk: dp.is_station_desk,
+          }
+        : null,
+      held_seats: seatsByHolderId.get(row.id) ?? [],
+    };
+  });
 
   return {
     profiles: normalizedProfiles,
@@ -277,6 +303,7 @@ async function fetchPersonnelDirectory(): Promise<{
     allUnits,
     units: allUnits.filter((u) => u.is_active),
     seats: allSeats,
+    dutyPosts,
   };
 }
 
@@ -295,6 +322,7 @@ export function UsersManager({
   const [activeRanks, setActiveRanks] = useState<Rank[]>([]);
   const [units, setUnits] = useState<Unit[]>([]);
   const [seats, setSeats] = useState<Seat[]>([]);
+  const [dutyPosts, setDutyPosts] = useState<DutyPost[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -325,6 +353,8 @@ export function UsersManager({
   const [cugNumber, setCugNumber] = useState('');
   const [rankId, setRankId] = useState('');
   const [unitId, setUnitId] = useState('');
+  const [dutyPostCode, setDutyPostCode] = useState('');
+  const [dutyPostNote, setDutyPostNote] = useState('');
   const [role, setRole] = useState<UserRole>('APPLICANT');
   const [seatId, setSeatId] = useState('');
   const [password, setPassword] = useState('');
@@ -376,9 +406,22 @@ export function UsersManager({
       units.map((u) => ({
         value: u.id,
         label: u.name_en,
-        sublabel: `${u.name_hi} · ${u.unit_type}`,
+        sublabel: `${u.name_hi} · ${getUnitTypeLabel(u.unit_type, language)}`,
       })),
-    [units]
+    [units, language]
+  );
+
+  const selectedFormUnit = useMemo(
+    () => units.find((u) => u.id === unitId) ?? null,
+    [units, unitId]
+  );
+
+  const formDutyPostOptions = useMemo(
+    () =>
+      dutyPosts.filter((dp) =>
+        isDutyPostAllowedForUnit(dp, selectedFormUnit?.unit_type ?? null, dutyPostCode || null)
+      ),
+    [dutyPosts, selectedFormUnit, dutyPostCode]
   );
 
   const seatSelectOptions: SearchableOption[] = useMemo(
@@ -402,6 +445,7 @@ export function UsersManager({
         setActiveRanks(data.activeRanks);
         setUnits(data.units);
         setSeats(data.seats);
+        setDutyPosts(data.dutyPosts);
         if (manual) {
           toast.success(
             language === 'hi'
@@ -550,6 +594,9 @@ export function UsersManager({
         (p.unit?.name_hi ?? '').toLowerCase().includes(q) ||
         (p.rank?.name_en ?? '').toLowerCase().includes(q) ||
         (p.rank?.code ?? '').toLowerCase().includes(q) ||
+        (p.duty_post?.name_en ?? '').toLowerCase().includes(q) ||
+        (p.duty_post?.name_hi ?? '').toLowerCase().includes(q) ||
+        (p.duty_post_note ?? '').toLowerCase().includes(q) ||
         heldMatches
       );
     });
@@ -587,6 +634,8 @@ export function UsersManager({
     setCugNumber('');
     setRankId(activeRanks[0]?.id ?? '');
     setUnitId(unitFilter !== 'ALL' && unitFilter !== 'SEAT_BASED' ? unitFilter : '');
+    setDutyPostCode('');
+    setDutyPostNote('');
     setRole('APPLICANT');
     setSeatId('');
     setPassword('');
@@ -605,6 +654,8 @@ export function UsersManager({
     setCugNumber(profile.cug_number ?? '');
     setRankId(profile.rank_id ?? '');
     setUnitId(profile.unit_id ?? '');
+    setDutyPostCode(profile.duty_post_code ?? '');
+    setDutyPostNote(profile.duty_post_note ?? '');
     setRole(profile.role);
     setSeatId(profile.seat_id ?? '');
     setPassword('');
@@ -688,6 +739,16 @@ export function UsersManager({
               ? seatId
               : null;
 
+        const nextDutyPostCode = dutyPostCode.trim() || null;
+        const nextDutyPostNote =
+          nextDutyPostCode && dutyPostNote.trim()
+            ? dutyPostNote.trim().slice(0, 120)
+            : null;
+        const dutyPostChanged =
+          (editingProfile.duty_post_code ?? null) !== nextDutyPostCode;
+        const touchedSsi =
+          nextDutyPostCode === 'SSI' || editingProfile.duty_post_code === 'SSI';
+
         const { error } = await supabase
           .from('profiles')
           .update({
@@ -697,6 +758,11 @@ export function UsersManager({
             cug_number: normalizedCug || null,
             rank_id: rankId || null,
             unit_id: unitId || null,
+            duty_post_code: nextDutyPostCode,
+            duty_post_note: nextDutyPostNote,
+            ...(dutyPostChanged
+              ? { duty_post_updated_at: new Date().toISOString() }
+              : {}),
             role,
             seat_id: nextSeatId,
             is_active: isActive,
@@ -704,6 +770,15 @@ export function UsersManager({
           .eq('id', editingProfile.id);
 
         if (error) throw error;
+
+        if (touchedSsi) {
+          const affectedUnits = Array.from(
+            new Set([editingProfile.unit_id, unitId].filter(Boolean) as string[])
+          );
+          for (const uid of affectedUnits) {
+            await supabase.rpc('resync_unit_acting_ssi', { p_unit_id: uid });
+          }
+        }
 
         await syncSeatHolderOnProfileChange(
           supabase,
@@ -809,6 +884,11 @@ export function UsersManager({
             cug_number: resolvedCugNumber || normalizedCug || undefined,
             rank_id: rankId || null,
             unit_id: unitId || null,
+            duty_post_code: dutyPostCode.trim() || null,
+            duty_post_note:
+              dutyPostCode.trim() && dutyPostNote.trim()
+                ? dutyPostNote.trim().slice(0, 120)
+                : null,
             role,
             seat_id: role === 'AUTHORITY' && seatId ? seatId : null,
             is_active: isActive,
@@ -1816,6 +1896,16 @@ export function UsersManager({
                         : '—'}{' '}
                       · {unitLabel}
                     </p>
+                    {(p.duty_post || p.duty_post_code) && (
+                      <p className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                        {p.duty_post
+                          ? language === 'hi'
+                            ? p.duty_post.name_hi
+                            : p.duty_post.name_en
+                          : p.duty_post_code}
+                        {p.duty_post_note ? ` (${p.duty_post_note})` : ''}
+                      </p>
+                    )}
                     <p className="font-mono text-[11px] text-slate-500">
                       {p.cug_number ? `CUG: ${p.cug_number}` : ''}
                       {p.cug_number && p.mobile && p.mobile !== p.cug_number ? ' · ' : ''}
@@ -2008,6 +2098,18 @@ export function UsersManager({
                             <span className="text-slate-400">
                               {language === 'hi' ? 'मुख्यालय / सीट आधारित' : 'District / Seat'}
                             </span>
+                          )}
+                          {(p.duty_post || p.duty_post_code) && (
+                            <p className="mt-1">
+                              <span className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                {p.duty_post
+                                  ? language === 'hi'
+                                    ? p.duty_post.name_hi
+                                    : p.duty_post.name_en
+                                  : p.duty_post_code}
+                                {p.duty_post_note ? ` · ${p.duty_post_note}` : ''}
+                              </span>
+                            </p>
                           )}
                         </td>
                         <td className="px-4 py-3">
@@ -2455,7 +2557,21 @@ export function UsersManager({
               </label>
               <SearchableSelect
                 value={unitId}
-                onChange={setUnitId}
+                onChange={(nextUnitId) => {
+                  setUnitId(nextUnitId);
+                  const nextUnit = units.find((u) => u.id === nextUnitId);
+                  if (dutyPostCode) {
+                    const dp = dutyPosts.find((p) => p.code === dutyPostCode);
+                    if (
+                      dp &&
+                      nextUnit &&
+                      !isDutyPostAllowedForUnit(dp, nextUnit.unit_type)
+                    ) {
+                      setDutyPostCode('');
+                      setDutyPostNote('');
+                    }
+                  }
+                }}
                 options={unitSelectOptions}
                 placeholder={language === 'hi' ? 'यूनिट चुनें...' : 'Select Unit...'}
                 emptyLabel="None / Unassigned"
@@ -2491,6 +2607,47 @@ export function UsersManager({
                   <span>Protected: SUPER_ADMIN role cannot be demoted.</span>
                 </p>
               )}
+            </div>
+          </div>
+
+          {/* Work Profile / Section Assignment */}
+          <div className="grid gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                {language === 'hi' ? 'वर्क प्रोफ़ाइल / कार्य-पद' : 'Work Profile / Section'}
+              </label>
+              <select
+                value={dutyPostCode}
+                onChange={(e) => setDutyPostCode(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              >
+                <option value="">
+                  {language === 'hi' ? '— सामान्य / अचिह्नित —' : '— Unassigned / General —'}
+                </option>
+                {formDutyPostOptions.map((dp) => (
+                  <option key={dp.code} value={dp.code}>
+                    {language === 'hi' ? dp.name_hi : dp.name_en}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                {language === 'hi' ? 'अनुभाग / चौकी विवरण' : 'Work Profile Note (Optional)'}
+              </label>
+              <input
+                type="text"
+                maxLength={120}
+                value={dutyPostNote}
+                disabled={!dutyPostCode}
+                onChange={(e) => setDutyPostNote(e.target.value)}
+                placeholder={
+                  language === 'hi'
+                    ? 'जैसे चौकी / अनुभाग का नाम'
+                    : 'e.g. Beat, Desk or Sub-section'
+                }
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+              />
             </div>
           </div>
 

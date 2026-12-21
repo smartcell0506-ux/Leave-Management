@@ -24,6 +24,12 @@ import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { getDutyToneLight } from '@/lib/duty-badges';
 import {
+  DUTY_POST_SCOPE_OPTIONS,
+  getDefaultDutyPostScopeForUnit,
+  getWorkProfileSectionTitle,
+  isDutyPostAllowedForUnit,
+} from '@/lib/unit-types';
+import {
   addDaysToYmd,
   downloadCsv,
   formatDisplayDate,
@@ -33,6 +39,7 @@ import {
 import type {
   DutyBadgeTone,
   DutyPost,
+  DutyPostScope,
   ExternalDutyDeployment,
   ExternalDutyType,
   Profile,
@@ -169,6 +176,7 @@ export function UnitDutiesWorkspace({
   const [savingSinglePostId, setSavingSinglePostId] = useState<string | null>(null);
   const [editingNotePerson, setEditingNotePerson] = useState<StaffRow | null>(null);
   const [noteInput, setNoteInput] = useState('');
+  const [postDisplayLimit, setPostDisplayLimit] = useState<number>(100);
 
   // Mark Out-Duty modal state
   const [isOutModalOpen, setIsOutModalOpen] = useState(false);
@@ -211,6 +219,7 @@ export function UnitDutiesWorkspace({
   const [catNameHi, setCatNameHi] = useState('');
   const [catShortLabel, setCatShortLabel] = useState('');
   const [catIsDesk, setCatIsDesk] = useState(true);
+  const [catUnitScope, setCatUnitScope] = useState<DutyPostScope>('ALL');
   const [catTone, setCatTone] = useState<DutyBadgeTone>('indigo');
   const [catDedicatedTvCol, setCatDedicatedTvCol] = useState(false);
   const [isSavingCatalog, setIsSavingCatalog] = useState(false);
@@ -344,6 +353,20 @@ export function UnitDutiesWorkspace({
     };
   }, [selectedUnitId, loadWorkspace]);
 
+  const selectedUnit = useMemo(
+    () => (data?.units ?? []).find((u) => u.id === selectedUnitId) ?? null,
+    [data?.units, selectedUnitId]
+  );
+  const selectedUnitType = selectedUnit?.unit_type ?? null;
+
+  const scopedDutyPosts = useMemo(
+    () =>
+      (data?.dutyPosts ?? []).filter((p) =>
+        isDutyPostAllowedForUnit(p, selectedUnitType)
+      ),
+    [data?.dutyPosts, selectedUnitType]
+  );
+
   const ranksById = useMemo(() => {
     const map: Record<string, RankRow> = {};
     for (const r of data?.ranks ?? []) map[r.id] = r;
@@ -465,6 +488,11 @@ export function UnitDutiesWorkspace({
       return hay.includes(q);
     });
   }, [data, postFilter, searchQuery, ranksById]);
+
+  const displayedStaffForPosts = useMemo(
+    () => filteredStaffForPosts.slice(0, postDisplayLimit),
+    [filteredStaffForPosts, postDisplayLimit]
+  );
 
   const filteredRecentDeployments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -781,6 +809,7 @@ export function UnitDutiesWorkspace({
           name_hi: catNameHi.trim() || catNameEn.trim(),
           short_label: catShortLabel.trim() || catNameEn.trim().slice(0, 10),
           is_station_desk: catIsDesk,
+          unit_scope: catUnitScope,
           badge_tone: catTone,
           show_dedicated_tv_col: catDedicatedTvCol,
         }),
@@ -857,7 +886,9 @@ export function UnitDutiesWorkspace({
 
           <div>
             <p className="text-sm font-bold text-[#0F2744]">
-              {language === 'hi' ? 'बाहरी ड्यूटी व कार्य-पद' : 'Out-Duty & Station Posts'}
+              {language === 'hi'
+                ? 'बाहरी ड्यूटी व वर्क प्रोफ़ाइल'
+                : 'Out-Duty & Work Profile'}
             </p>
           </div>
         </div>
@@ -898,13 +929,16 @@ export function UnitDutiesWorkspace({
                 setCatNameHi('');
                 setCatShortLabel('');
                 setCatIsDesk(true);
+                setCatUnitScope(getDefaultDutyPostScopeForUnit(selectedUnitType));
                 setReopenOutModalAfterCatalog(false);
                 setCatalogModalKind('DUTY_POST');
               }}
               className="col-span-2 inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 sm:col-span-1 sm:h-9 sm:min-h-0"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>{language === 'hi' ? 'नया कार्य-पद जोड़ें' : 'New Duty Post'}</span>
+              <span>
+                {language === 'hi' ? 'नया वर्क प्रोफ़ाइल' : 'New Work Profile'}
+              </span>
             </button>
           )}
 
@@ -989,13 +1023,17 @@ export function UnitDutiesWorkspace({
         </div>
       </div>
 
-      {/* Station Desk Post Chips */}
+      {/* Unit Work Profile / Section Chips */}
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
         <span className="text-xs font-bold text-slate-600">
-          {language === 'hi' ? 'वर्तमान कार्य-पद:' : 'Station Posts:'}
+          {getWorkProfileSectionTitle(selectedUnitType, language)}:
         </span>
         {(data?.dutyPosts ?? [])
-          .filter((p) => p.is_station_desk || (metrics.deskPostCounts[p.code] ?? 0) > 0)
+          .filter(
+            (p) =>
+              (isDutyPostAllowedForUnit(p, selectedUnitType) && p.is_station_desk) ||
+              (metrics.deskPostCounts[p.code] ?? 0) > 0
+          )
           .map((post) => {
             const cnt = metrics.deskPostCounts[post.code] ?? 0;
             return (
@@ -1042,7 +1080,13 @@ export function UnitDutiesWorkspace({
               }`}
             >
               <span>
-                {language === 'hi' ? 'थाना कार्य-पद' : 'Station Posts'}
+                {selectedUnitType === 'POLICE_LINE'
+                  ? language === 'hi'
+                    ? 'पुलिस लाइन अनुभाग (वर्क प्रोफ़ाइल)'
+                    : 'Police Line Offices (Work Profile)'
+                  : language === 'hi'
+                    ? 'वर्क प्रोफ़ाइल / कार्य-पद'
+                    : 'Work Profile / Posts'}
               </span>
             </button>
           )}
@@ -1165,16 +1209,19 @@ export function UnitDutiesWorkspace({
           {subTab === 'DUTY_POSTS' && !hidePostsTab && (
             <select
               value={postFilter}
-              onChange={(e) => setPostFilter(e.target.value)}
+              onChange={(e) => {
+                setPostFilter(e.target.value);
+                setPostDisplayLimit(100);
+              }}
               className="min-h-[38px] w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 outline-none focus:border-[#0F2744] sm:h-9 sm:min-h-0 sm:w-auto"
             >
               <option value="ALL">
-                {language === 'hi' ? 'सभी कार्य-पद' : 'All Duty Posts'}
+                {language === 'hi' ? 'सभी वर्क प्रोफ़ाइल' : 'All Work Profiles'}
               </option>
               <option value="UNASSIGNED">
                 {language === 'hi' ? 'अचिह्नित' : 'Unassigned'}
               </option>
-              {(data?.dutyPosts ?? []).map((p) => (
+              {scopedDutyPosts.map((p) => (
                 <option key={p.code} value={p.code}>
                   {language === 'hi' ? p.name_hi : p.name_en}
                 </option>
@@ -1556,6 +1603,22 @@ export function UnitDutiesWorkspace({
                   </tbody>
                 </table>
               </div>
+              {filteredStaffForPosts.length > displayedStaffForPosts.length && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/70 px-4 py-3 text-xs">
+                  <span className="text-slate-600">
+                    {language === 'hi'
+                      ? `${displayedStaffForPosts.length} / ${filteredStaffForPosts.length} कार्मिक दिखाए जा रहे हैं`
+                      : `Showing ${displayedStaffForPosts.length} of ${filteredStaffForPosts.length} personnel`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPostDisplayLimit((prev) => prev + 100)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-[#0F2744] hover:bg-slate-100"
+                  >
+                    {language === 'hi' ? 'और 100 दिखाएँ' : 'Show +100 More'}
+                  </button>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -1577,9 +1640,9 @@ export function UnitDutiesWorkspace({
                   className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 sm:h-8 sm:min-h-0"
                 >
                   <option value="">
-                    {language === 'hi' ? '— कार्य-पद चुनें —' : '— Select Duty Post —'}
+                    {language === 'hi' ? '— वर्क प्रोफ़ाइल चुनें —' : '— Select Work Profile —'}
                   </option>
-                  {(data?.dutyPosts ?? []).map((p) => (
+                  {scopedDutyPosts.map((p) => (
                     <option key={p.code} value={p.code}>
                       {language === 'hi' ? p.name_hi : p.name_en}
                     </option>
@@ -1658,7 +1721,7 @@ export function UnitDutiesWorkspace({
             <>
               {/* Mobile Cards (< 768px) */}
               <div className="divide-y divide-slate-100 md:hidden">
-                {filteredStaffForPosts.map((person) => {
+                {displayedStaffForPosts.map((person) => {
                   const rank = person.rank_id ? ranksById[person.rank_id] : undefined;
                   const lv = data?.activeLeavesByApplicant[person.id];
                   const ext = activeDeployByPersonId[person.id];
@@ -1736,11 +1799,19 @@ export function UnitDutiesWorkspace({
                           <option value="">
                             {language === 'hi' ? '— सामान्य / अचिह्नित —' : '— Unassigned —'}
                           </option>
-                          {(data?.dutyPosts ?? []).map((p) => (
-                            <option key={p.code} value={p.code}>
-                              {language === 'hi' ? p.name_hi : p.name_en}
-                            </option>
-                          ))}
+                          {(data?.dutyPosts ?? [])
+                            .filter((p) =>
+                              isDutyPostAllowedForUnit(
+                                p,
+                                selectedUnitType,
+                                person.duty_post_code
+                              )
+                            )
+                            .map((p) => (
+                              <option key={p.code} value={p.code}>
+                                {language === 'hi' ? p.name_hi : p.name_en}
+                              </option>
+                            ))}
                         </select>
                         {person.duty_post_code && (
                           <button
@@ -1794,7 +1865,7 @@ export function UnitDutiesWorkspace({
                         {language === 'hi' ? 'वर्तमान स्थिति' : 'Current Availability'}
                       </th>
                       <th className="px-3 py-2.5">
-                        {language === 'hi' ? 'कार्य-पद' : 'Duty Post'}
+                        {language === 'hi' ? 'वर्क प्रोफ़ाइल / पद' : 'Work Profile'}
                       </th>
                       <th className="px-3 py-2.5">
                         {language === 'hi' ? 'विवरण / चौकी' : 'Post Note / Beat'}
@@ -1802,7 +1873,7 @@ export function UnitDutiesWorkspace({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredStaffForPosts.map((person) => {
+                    {displayedStaffForPosts.map((person) => {
                       const rank = person.rank_id ? ranksById[person.rank_id] : undefined;
                       const lv = data?.activeLeavesByApplicant[person.id];
                       const ext = activeDeployByPersonId[person.id];
@@ -1878,11 +1949,19 @@ export function UnitDutiesWorkspace({
                                 <option value="">
                                   {language === 'hi' ? '— सामान्य / अचिह्नित —' : '— Unassigned —'}
                                 </option>
-                                {(data?.dutyPosts ?? []).map((p) => (
-                                  <option key={p.code} value={p.code}>
-                                    {language === 'hi' ? p.name_hi : p.name_en}
-                                  </option>
-                                ))}
+                                {(data?.dutyPosts ?? [])
+                                  .filter((p) =>
+                                    isDutyPostAllowedForUnit(
+                                      p,
+                                      selectedUnitType,
+                                      person.duty_post_code
+                                    )
+                                  )
+                                  .map((p) => (
+                                    <option key={p.code} value={p.code}>
+                                      {language === 'hi' ? p.name_hi : p.name_en}
+                                    </option>
+                                  ))}
                               </select>
                               {isBusy && (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F2744]" />
@@ -1921,6 +2000,22 @@ export function UnitDutiesWorkspace({
                   </tbody>
                 </table>
               </div>
+              {filteredStaffForPosts.length > displayedStaffForPosts.length && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/70 px-4 py-3 text-xs">
+                  <span className="text-slate-600">
+                    {language === 'hi'
+                      ? `${displayedStaffForPosts.length} / ${filteredStaffForPosts.length} कार्मिक दिखाए जा रहे हैं`
+                      : `Showing ${displayedStaffForPosts.length} of ${filteredStaffForPosts.length} personnel`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPostDisplayLimit((prev) => prev + 100)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-[#0F2744] hover:bg-slate-100"
+                  >
+                    {language === 'hi' ? 'और 100 दिखाएँ' : 'Show +100 More'}
+                  </button>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -2045,6 +2140,22 @@ export function UnitDutiesWorkspace({
                   </tbody>
                 </table>
               </div>
+              {filteredStaffForPosts.length > displayedStaffForPosts.length && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/70 px-4 py-3 text-xs">
+                  <span className="text-slate-600">
+                    {language === 'hi'
+                      ? `${displayedStaffForPosts.length} / ${filteredStaffForPosts.length} कार्मिक दिखाए जा रहे हैं`
+                      : `Showing ${displayedStaffForPosts.length} of ${filteredStaffForPosts.length} personnel`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPostDisplayLimit((prev) => prev + 100)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-[#0F2744] hover:bg-slate-100"
+                  >
+                    {language === 'hi' ? 'और 100 दिखाएँ' : 'Show +100 More'}
+                  </button>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -2692,8 +2803,8 @@ export function UnitDutiesWorkspace({
               ? 'नया बाहरी ड्यूटी प्रकार जोड़ें'
               : 'Add New Out-Duty Type'
             : language === 'hi'
-              ? 'नया थाना कार्य-पद जोड़ें'
-              : 'Add New Station Duty Post'
+              ? 'नया वर्क प्रोफ़ाइल / कार्य-पद जोड़ें'
+              : 'Add New Work Profile / Post'
         }
       >
         <form onSubmit={handleAddCustomCatalog} className="space-y-3">
@@ -2765,16 +2876,34 @@ export function UnitDutiesWorkspace({
                 </select>
               </div>
             ) : (
-              <label className="mt-5 flex items-center gap-2 text-xs font-medium text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={catIsDesk}
-                  onChange={(e) => setCatIsDesk(e.target.checked)}
-                />
-                {language === 'hi'
-                  ? 'थाने का स्थिर कार्यालय/डेस्क पद है'
-                  : 'Count as Stationary Station Desk Role'}
-              </label>
+              <div className="space-y-2.5">
+                <div>
+                  <label className="text-xs font-semibold text-slate-700">
+                    {language === 'hi' ? 'लागू इकाई प्रकार' : 'Unit Scope'}
+                  </label>
+                  <select
+                    value={catUnitScope}
+                    onChange={(e) => setCatUnitScope(e.target.value as DutyPostScope)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs outline-none focus:border-[#0F2744]"
+                  >
+                    {DUTY_POST_SCOPE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {language === 'hi' ? opt.hi : opt.en}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={catIsDesk}
+                    onChange={(e) => setCatIsDesk(e.target.checked)}
+                  />
+                  {language === 'hi'
+                    ? 'कार्यालय / अनुभाग डेस्क पद है'
+                    : 'Count as Desk / Section Post'}
+                </label>
+              </div>
             )}
           </div>
 

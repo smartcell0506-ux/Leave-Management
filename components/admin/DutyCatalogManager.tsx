@@ -15,7 +15,16 @@ import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { getDutyToneLight } from '@/lib/duty-badges';
-import type { DutyBadgeTone, DutyPost, ExternalDutyType } from '@/types/database';
+import {
+  DUTY_POST_SCOPE_OPTIONS,
+  getDutyPostScopeLabel,
+} from '@/lib/unit-types';
+import type {
+  DutyBadgeTone,
+  DutyPost,
+  DutyPostScope,
+  ExternalDutyType,
+} from '@/types/database';
 
 const TONE_OPTIONS: Array<{ value: DutyBadgeTone; en: string; hi: string }> = [
   { value: 'amber', en: 'Amber (RJB)', hi: 'पीला-अंबर (RJB)' },
@@ -65,6 +74,7 @@ export function DutyCatalogManager() {
   const [shortLabel, setShortLabel] = useState('');
   const [sortOrder, setSortOrder] = useState<number>(100);
   const [isStationDesk, setIsStationDesk] = useState(true);
+  const [unitScope, setUnitScope] = useState<DutyPostScope>('ALL');
   const [badgeTone, setBadgeTone] = useState<DutyBadgeTone>('indigo');
   const [showTvCol, setShowTvCol] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -116,6 +126,7 @@ export function DutyCatalogManager() {
     setShortLabel('');
     setSortOrder(200);
     setIsStationDesk(true);
+    setUnitScope('ALL');
     setBadgeTone('rose');
     setShowTvCol(false);
   }
@@ -128,6 +139,7 @@ export function DutyCatalogManager() {
     setShortLabel(post.short_label);
     setSortOrder(post.sort_order ?? 100);
     setIsStationDesk(post.is_station_desk);
+    setUnitScope(post.unit_scope ?? 'ALL');
   }
 
   function openEditType(t: ExternalDutyType) {
@@ -158,6 +170,7 @@ export function DutyCatalogManager() {
               short_label: shortLabel.trim() || nameEn.trim().slice(0, 10),
               sort_order: Number.isFinite(sortOrder) ? sortOrder : 100,
               is_station_desk: isStationDesk,
+              unit_scope: unitScope,
             }
           : {
               kind: 'EXTERNAL_DUTY_TYPE',
@@ -235,13 +248,13 @@ export function DutyCatalogManager() {
         <div>
           <h2 className="text-base font-bold text-[#0F2744]">
             {language === 'hi'
-              ? 'थाना कार्य-पद एवं बाहरी ड्यूटी प्रकार मास्टर सूची'
-              : 'Station Duty Posts & Out-Duty Categories Master'}
+              ? 'वर्क प्रोफ़ाइल (कार्य-पद) एवं बाहरी ड्यूटी मास्टर सूची'
+              : 'Work Profiles (Duty Posts) & Out-Duty Master'}
           </h2>
           <p className="text-xs text-slate-500">
             {language === 'hi'
-              ? 'मुंशी, SHO व बल बोर्ड में उपयोग होने वाले कार्य-पद व बाहरी ड्यूटी।'
-              : 'Used across Munshi, SHO & Force Boards.'}
+              ? 'थाना, पुलिस लाइन अनुभाग, मुंशी, प्रभारी व बल बोर्ड में उपयोग होने वाले पद व बाहरी ड्यूटी।'
+              : 'Used across Thanas, Reserve Police Lines sections, User Profiles & Force Boards.'}
           </p>
         </div>
 
@@ -267,8 +280,8 @@ export function DutyCatalogManager() {
                 <Briefcase className="h-4 w-4 text-[#0F2744]" />
                 <h3 className="text-xs font-bold uppercase tracking-wide text-[#0F2744]">
                   {language === 'hi'
-                    ? `थाना कार्य-पद (${dutyPosts.length})`
-                    : `Station Duty Posts (${dutyPosts.length})`}
+                    ? `वर्क प्रोफ़ाइल / कार्य-पद (${dutyPosts.length})`
+                    : `Work Profiles / Posts (${dutyPosts.length})`}
                 </h3>
               </div>
               <button
@@ -302,9 +315,12 @@ export function DutyCatalogManager() {
                         </span>
                         {post.is_station_desk && (
                           <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                            {language === 'hi' ? 'थाना डेस्क' : 'Desk'}
+                            {language === 'hi' ? 'डेस्क / अनुभाग' : 'Desk / Office'}
                           </span>
                         )}
+                        <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                          {getDutyPostScopeLabel(post.unit_scope, language)}
+                        </span>
                       </div>
                       <p className="text-[11px] text-slate-500">
                         {post.name_en} · <span className="font-mono">{post.code}</span> · #{post.sort_order}
@@ -452,15 +468,15 @@ export function DutyCatalogManager() {
           editingCode
             ? modalKind === 'DUTY_POST'
               ? language === 'hi'
-                ? 'थाना कार्य-पद संपादित करें'
-                : 'Edit Station Duty Post'
+                ? 'वर्क प्रोफ़ाइल / कार्य-पद संपादित करें'
+                : 'Edit Work Profile / Duty Post'
               : language === 'hi'
                 ? 'बाहरी ड्यूटी प्रकार संपादित करें'
                 : 'Edit External Duty Type'
             : modalKind === 'DUTY_POST'
               ? language === 'hi'
-                ? 'नया थाना कार्य-पद जोड़ें'
-                : 'Add New Station Duty Post'
+                ? 'नया वर्क प्रोफ़ाइल / पद जोड़ें'
+                : 'Add New Work Profile / Duty Post'
               : language === 'hi'
                 ? 'नया बाहरी ड्यूटी प्रकार जोड़ें'
                 : 'Add New External Duty Type'
@@ -549,16 +565,34 @@ export function DutyCatalogManager() {
               </label>
             </>
           ) : (
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
-              <input
-                type="checkbox"
-                checked={isStationDesk}
-                onChange={(e) => setIsStationDesk(e.target.checked)}
-              />
-              {language === 'hi'
-                ? 'थाना कार्यालय / स्थिर डेस्क पद है'
-                : 'Station Desk Role'}
-            </label>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-700">
+                  {language === 'hi' ? 'लागू इकाई प्रकार (Unit Scope)' : 'Applicable Unit Scope'}
+                </label>
+                <select
+                  value={unitScope}
+                  onChange={(e) => setUnitScope(e.target.value as DutyPostScope)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  {DUTY_POST_SCOPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {language === 'hi' ? opt.hi : opt.en}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={isStationDesk}
+                  onChange={(e) => setIsStationDesk(e.target.checked)}
+                />
+                {language === 'hi'
+                  ? 'कार्यालय / अनुभाग डेस्क पद है (फोर्स बोर्ड पर गिनती दिखती है)'
+                  : 'Desk / Office Section Role (counted on Force Board)'}
+              </label>
+            </div>
           )}
 
           <div className="flex justify-end gap-2 pt-2">

@@ -1,0 +1,159 @@
+import type { DutyPost, DutyPostScope, UnitType } from '@/types/database';
+
+export const UNIT_TYPE_ORDER: UnitType[] = [
+  'THANA',
+  'POLICE_LINE',
+  'WING',
+  'PESHI',
+];
+
+export const UNIT_TYPE_META: Record<
+  UnitType,
+  {
+    en: string;
+    hi: string;
+    fullEn: string;
+    fullHi: string;
+    badgeClass: string;
+    sortRank: number;
+  }
+> = {
+  THANA: {
+    en: 'Thana',
+    hi: 'थाना',
+    fullEn: 'THANA (Police Station)',
+    fullHi: 'थाना (Police Station)',
+    badgeClass: 'border-blue-200 bg-blue-50 text-blue-700',
+    sortRank: 0,
+  },
+  POLICE_LINE: {
+    en: 'Police Line',
+    hi: 'पुलिस लाइन',
+    fullEn: 'POLICE LINE (Reserve Police Lines)',
+    fullHi: 'रिजर्व पुलिस लाइन',
+    badgeClass: 'border-amber-200 bg-amber-50 text-amber-800',
+    sortRank: 1,
+  },
+  WING: {
+    en: 'Wing',
+    hi: 'विंग',
+    fullEn: 'WING (Traffic / UP-112 / Special Wing)',
+    fullHi: 'विशेष विंग (Traffic / UP-112 / अन्य)',
+    badgeClass: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+    sortRank: 2,
+  },
+  PESHI: {
+    en: 'Peshi',
+    hi: 'पेशी',
+    fullEn: 'PESHI (CO / Addl. SP / HQ Cells)',
+    fullHi: 'पेशी (सीओ / अपर पु०अ० / प्रकोष्ठ)',
+    badgeClass: 'border-violet-200 bg-violet-50 text-violet-700',
+    sortRank: 3,
+  },
+};
+
+export function getUnitTypeLabel(
+  unitType: UnitType | string | null | undefined,
+  language: 'en' | 'hi' = 'en'
+): string {
+  const meta = unitType ? UNIT_TYPE_META[unitType as UnitType] : undefined;
+  if (!meta) {
+    return language === 'hi' ? 'पेशी' : 'Peshi';
+  }
+  return language === 'hi' ? meta.hi : meta.en;
+}
+
+export function getUnitTypeBadgeClass(
+  unitType: UnitType | string | null | undefined
+): string {
+  const meta = unitType ? UNIT_TYPE_META[unitType as UnitType] : undefined;
+  return meta?.badgeClass ?? 'border-slate-200 bg-slate-50 text-slate-600';
+}
+
+export function getUnitTypeSortRank(
+  unitType: UnitType | string | null | undefined
+): number {
+  const meta = unitType ? UNIT_TYPE_META[unitType as UnitType] : undefined;
+  return meta?.sortRank ?? 9;
+}
+
+export const DUTY_POST_SCOPE_OPTIONS: Array<{
+  value: DutyPostScope;
+  en: string;
+  hi: string;
+}> = [
+  { value: 'ALL', en: 'All Units', hi: 'सभी इकाइयाँ' },
+  { value: 'POLICE_LINE', en: 'Reserve Police Line Only', hi: 'केवल रिजर्व पुलिस लाइन' },
+  { value: 'THANA', en: 'Thanas Only', hi: 'केवल थाने' },
+  { value: 'THANA_LINE', en: 'Thana & Police Line', hi: 'थाना व पुलिस लाइन' },
+  { value: 'WING', en: 'Operational Wings Only', hi: 'केवल विंग' },
+  { value: 'PESHI', en: 'Peshi / HQ Cells Only', hi: 'केवल पेशी' },
+];
+
+export function getDutyPostScopeLabel(
+  scope: DutyPostScope | string | null | undefined,
+  language: 'en' | 'hi' = 'en'
+): string {
+  const found = DUTY_POST_SCOPE_OPTIONS.find((opt) => opt.value === scope);
+  if (!found) {
+    return language === 'hi' ? 'सभी इकाइयाँ' : 'All Units';
+  }
+  return language === 'hi' ? found.hi : found.en;
+}
+
+export function isDutyPostAllowedForUnit(
+  post: Pick<DutyPost, 'code' | 'unit_scope'>,
+  unitType: UnitType | string | null | undefined,
+  currentAssignedCode?: string | null
+): boolean {
+  if (currentAssignedCode && post.code === currentAssignedCode) {
+    return true;
+  }
+  const scope = (post.unit_scope ?? 'ALL') as DutyPostScope;
+  if (scope === 'ALL' || !unitType) {
+    return true;
+  }
+  if (scope === 'THANA_LINE') {
+    return unitType === 'THANA' || unitType === 'POLICE_LINE';
+  }
+  return scope === unitType;
+}
+
+export function getDefaultDutyPostScopeForUnit(
+  unitType: UnitType | string | null | undefined
+): DutyPostScope {
+  if (unitType === 'POLICE_LINE') return 'POLICE_LINE';
+  if (unitType === 'THANA') return 'THANA';
+  if (unitType === 'WING') return 'WING';
+  if (unitType === 'PESHI') return 'PESHI';
+  return 'ALL';
+}
+
+export function getWorkProfileSectionTitle(
+  unitType: UnitType | string | null | undefined,
+  language: 'en' | 'hi' = 'en'
+): string {
+  if (unitType === 'POLICE_LINE') {
+    return language === 'hi'
+      ? 'पुलिस लाइन अनुभाग / वर्क प्रोफ़ाइल'
+      : 'Police Line Sections / Work Profile';
+  }
+  if (unitType === 'THANA') {
+    return language === 'hi'
+      ? 'थाना कार्य-पद / वर्क प्रोफ़ाइल'
+      : 'Station Posts / Work Profile';
+  }
+  return language === 'hi'
+    ? 'कार्य-प्रोफ़ाइल / अनुभाग'
+    : 'Work Profile / Sections';
+}
+
+/**
+ * Command/acting-charge duty posts that an APPLICANT cannot self-assign
+ * on their personal profile screen without Munshi / Unit Authority / Admin approval.
+ */
+export const PROTECTED_WORK_PROFILE_CODES = new Set<string>([
+  'THANA_PRABHARI',
+  'SSI',
+  'GD_OFFICE',
+]);

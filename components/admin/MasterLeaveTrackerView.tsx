@@ -1237,7 +1237,23 @@ export function MasterLeaveTrackerView({
             <option value="ALL">All Units / Thanas</option>
             {(data?.units ?? []).map((u) => (
               <option key={u.id} value={u.id}>
-                {u.name_en} ({u.unit_type})
+                {u.name_en} (
+                {u.unit_type === 'THANA'
+                  ? language === 'hi'
+                    ? 'थाना'
+                    : 'Thana'
+                  : u.unit_type === 'POLICE_LINE'
+                    ? language === 'hi'
+                      ? 'पुलिस लाइन'
+                      : 'Police Line'
+                    : u.unit_type === 'WING'
+                      ? language === 'hi'
+                        ? 'विंग'
+                        : 'Wing'
+                      : language === 'hi'
+                        ? 'पेशी'
+                        : 'Peshi'}
+                )
               </option>
             ))}
           </select>

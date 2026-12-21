@@ -1,4 +1,12 @@
-export type UnitType = 'THANA' | 'OFFICE' | 'SSP_OFFICE';
+export type UnitType = 'THANA' | 'PESHI' | 'WING' | 'POLICE_LINE';
+
+export type DutyPostScope =
+  | 'ALL'
+  | 'THANA'
+  | 'POLICE_LINE'
+  | 'THANA_LINE'
+  | 'PESHI'
+  | 'WING';
 
 export type AuthorityLevel = 1 | 2 | 3 | 4;
 
@@ -112,6 +120,10 @@ export interface ProfileWithDetails extends Profile {
   rank: Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'> | null;
   unit: Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'> | null;
   seat: Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level'> | null;
+  duty_post?: Pick<
+    DutyPost,
+    'code' | 'name_en' | 'name_hi' | 'short_label' | 'is_station_desk'
+  > | null;
   held_seats?: Array<
     Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level'>
   >;
@@ -262,6 +274,7 @@ export interface DutyPost {
   name_hi: string;
   short_label: string;
   is_station_desk: boolean;
+  unit_scope?: DutyPostScope;
   is_system: boolean;
   sort_order: number;
   is_active: boolean;

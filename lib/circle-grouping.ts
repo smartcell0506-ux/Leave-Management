@@ -53,8 +53,8 @@ export function resolveUnitCircleInfo(
 
   return {
     circleKey: 'HQ_OFFICES',
-    titleEn: 'HQ Offices / Police Lines / Cells',
-    titleHi: 'मुख्यालय कार्यालय / पुलिस लाइन / शाखाएँ',
+    titleEn: 'Reserve Police Line / Wings / Peshi',
+    titleHi: 'रिजर्व पुलिस लाइन / विंग / पेशी',
     coName: null,
     sortOrder: 3,
   };

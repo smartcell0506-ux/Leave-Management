@@ -29,6 +29,7 @@ import { AttachmentViewButton } from '@/components/ui/AttachmentViewButton';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { UnitLeaveCalendar } from '@/components/ui/UnitLeaveCalendar';
+import { getUnitTypeLabel } from '@/lib/unit-types';
 import { LeaveMotionCard, type LeaveMotionSeatSnippet } from '@/components/LeaveMotionCard';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import {
@@ -701,7 +702,7 @@ export function UnitLeaveStatusView({
             </option>
             {mappedUnits.map((u) => (
               <option key={u.id} value={u.id}>
-                {language === 'hi' ? u.name_hi : u.name_en} ({u.unit_type})
+                {language === 'hi' ? u.name_hi : u.name_en} ({getUnitTypeLabel(u.unit_type, language)})
               </option>
             ))}
           </select>

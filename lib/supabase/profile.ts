@@ -34,12 +34,16 @@ export async function loadProfileWithHeldSeats(
       seat_id,
       mobile,
       cug_number,
+      duty_post_code,
+      duty_post_note,
+      duty_post_updated_at,
       is_active,
       created_at,
       updated_at,
       rank:ranks (id, name_en, name_hi, code),
       unit:units!profiles_unit_id_fkey (id, name_en, name_hi, unit_type),
-      seat:seats (id, seat_code, title_en, title_hi, authority_level)
+      seat:seats (id, seat_code, title_en, title_hi, authority_level),
+      duty_post:duty_posts (code, name_en, name_hi, short_label, is_station_desk)
     `
     )
     .eq('id', userId)
@@ -83,8 +87,11 @@ export async function loadProfileWithHeldSeats(
       ? profileData.unit[0] ?? null
       : profileData.unit ?? null,
     seat: resolvedSeat,
+    duty_post: Array.isArray(profileData.duty_post)
+      ? profileData.duty_post[0] ?? null
+      : profileData.duty_post ?? null,
     held_seats: heldSeats,
-  } as ProfileWithDetails;
+  } as unknown as ProfileWithDetails;
 }
 
 export async function loadProfileWithAdminFallback(

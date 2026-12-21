@@ -12,6 +12,8 @@ interface CreateUserBody {
   cug_number?: string;
   rank_id?: string | null;
   unit_id?: string | null;
+  duty_post_code?: string | null;
+  duty_post_note?: string | null;
   role: UserRole;
   seat_id?: string | null;
   is_active?: boolean;
@@ -167,6 +169,30 @@ export async function POST(request: Request) {
 
     const newUserId = createdAuth.user.id;
     const seatIdToAssign = role === 'AUTHORITY' && body.seat_id ? body.seat_id : null;
+    const rawDutyPostCode =
+      typeof body.duty_post_code === 'string' && body.duty_post_code.trim()
+        ? body.duty_post_code.trim()
+        : null;
+    const rawDutyPostNote =
+      rawDutyPostCode && typeof body.duty_post_note === 'string' && body.duty_post_note.trim()
+        ? body.duty_post_note.trim().slice(0, 120)
+        : null;
+
+    if (rawDutyPostCode) {
+      const { data: postRow, error: postErr } = await adminClient
+        .from('duty_posts')
+        .select('code, is_active')
+        .eq('code', rawDutyPostCode)
+        .maybeSingle();
+
+      if (postErr || !postRow || !(postRow as { is_active?: boolean }).is_active) {
+        await adminClient.auth.admin.deleteUser(newUserId);
+        return NextResponse.json(
+          { error: `Invalid or inactive Work Profile: ${rawDutyPostCode}` },
+          { status: 400 }
+        );
+      }
+    }
 
     const { error: insertProfileError } = await adminClient
       .from('profiles')
@@ -178,6 +204,9 @@ export async function POST(request: Request) {
         cug_number: normalizedCug,
         rank_id: body.rank_id || null,
         unit_id: body.unit_id || null,
+        duty_post_code: rawDutyPostCode,
+        duty_post_note: rawDutyPostNote,
+        duty_post_updated_at: rawDutyPostCode ? new Date().toISOString() : null,
         role,
         seat_id: seatIdToAssign,
         is_active: body.is_active ?? true,
@@ -236,6 +265,12 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
+    }
+
+    if (rawDutyPostCode === 'SSI' && body.unit_id) {
+      await adminClient.rpc('resync_unit_acting_ssi', {
+        p_unit_id: body.unit_id,
+      });
     }
 
     return NextResponse.json({ id: newUserId }, { status: 201 });

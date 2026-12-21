@@ -5,7 +5,7 @@ import {
   resolveDutyCallerScope,
   sanitizeCatalogCode,
 } from '@/lib/unit-duties-server';
-import type { DutyBadgeTone } from '@/types/database';
+import type { DutyBadgeTone, DutyPostScope } from '@/types/database';
 
 const ALLOWED_BADGE_TONES = new Set<DutyBadgeTone>([
   'amber',
@@ -16,6 +16,15 @@ const ALLOWED_BADGE_TONES = new Set<DutyBadgeTone>([
   'indigo',
   'emerald',
   'slate',
+]);
+
+const ALLOWED_POST_SCOPES = new Set<DutyPostScope>([
+  'ALL',
+  'THANA',
+  'POLICE_LINE',
+  'THANA_LINE',
+  'PESHI',
+  'WING',
 ]);
 
 export async function GET(request: Request) {
@@ -132,6 +141,7 @@ export async function POST(request: Request) {
       name_hi?: string;
       short_label?: string;
       is_station_desk?: boolean;
+      unit_scope?: string;
       badge_tone?: string;
       show_dedicated_tv_col?: boolean;
       sort_order?: number;
@@ -189,6 +199,11 @@ export async function POST(request: Request) {
         );
       }
 
+      const rawScope = (body.unit_scope ?? 'ALL') as DutyPostScope;
+      const unitScope: DutyPostScope = ALLOWED_POST_SCOPES.has(rawScope)
+        ? rawScope
+        : 'ALL';
+
       const { data: inserted, error: insertErr } = await adminClient
         .from('duty_posts')
         .insert({
@@ -197,6 +212,7 @@ export async function POST(request: Request) {
           name_hi: nameHi,
           short_label: shortLabel,
           is_station_desk: Boolean(body.is_station_desk),
+          unit_scope: unitScope,
           is_system: false,
           sort_order: sortOrder,
           is_active: true,
@@ -336,6 +352,7 @@ export async function PATCH(request: Request) {
       name_hi?: string;
       short_label?: string;
       is_station_desk?: boolean;
+      unit_scope?: string;
       badge_tone?: string;
       show_dedicated_tv_col?: boolean;
       is_active?: boolean;
@@ -375,6 +392,12 @@ export async function PATCH(request: Request) {
     if (kind === 'DUTY_POST') {
       if (typeof body.is_station_desk === 'boolean') {
         patch.is_station_desk = body.is_station_desk;
+      }
+      if (
+        typeof body.unit_scope === 'string' &&
+        ALLOWED_POST_SCOPES.has(body.unit_scope as DutyPostScope)
+      ) {
+        patch.unit_scope = body.unit_scope;
       }
       if (Object.keys(patch).length === 0) {
         return NextResponse.json(

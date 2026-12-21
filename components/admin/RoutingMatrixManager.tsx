@@ -19,9 +19,10 @@ import { useLanguage } from '@/components/providers/LanguageProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { recordAdminAuditLog, recordAdminAuditLogs } from '@/lib/admin/audit-log-client';
-import type { RoutingMatrix, Seat, Unit } from '@/types/database';
+import { getUnitTypeBadgeClass, getUnitTypeLabel } from '@/lib/unit-types';
+import type { RoutingMatrix, Seat, Unit, UnitType } from '@/types/database';
 
-type RoutingUnitFilter = 'ALL' | 'THANA' | 'OFFICE' | 'SSP_OFFICE';
+type RoutingUnitFilter = 'ALL' | UnitType;
 type RoutingStatusFilter = 'ALL' | 'UNCONFIGURED' | 'CONFLICT';
 
 function getReadableError(err: unknown, fallback: string): string {
@@ -287,11 +288,14 @@ export function RoutingMatrixManager({
     const counts: Record<RoutingUnitFilter, number> = {
       ALL: units.length,
       THANA: 0,
-      OFFICE: 0,
-      SSP_OFFICE: 0,
+      POLICE_LINE: 0,
+      WING: 0,
+      PESHI: 0,
     };
     for (const u of units) {
-      counts[u.unit_type] += 1;
+      if (u.unit_type in counts) {
+        counts[u.unit_type] += 1;
+      }
     }
     return counts;
   }, [units]);
@@ -417,7 +421,7 @@ export function RoutingMatrixManager({
               (s) =>
                 s.seat_code === `SHO_${unitSlug}` ||
                 s.seat_code === `INCHARGE_${unitSlug}`
-            ) ?? (unit.unit_type === 'SSP_OFFICE' ? headClerkSeat : undefined);
+            ) ?? (unit.unit_type === 'PESHI' ? headClerkSeat : undefined);
 
       const matchingL2 = isAspOfficeUnit
         ? undefined
@@ -805,9 +809,10 @@ export function RoutingMatrixManager({
           {(
             [
               { key: 'ALL', en: 'All Active Units', hi: 'सभी सक्रिय इकाइयाँ' },
-              { key: 'THANA', en: 'THANA', hi: 'थाना' },
-              { key: 'OFFICE', en: 'OFFICE', hi: 'कार्यालय' },
-              { key: 'SSP_OFFICE', en: 'SSP_OFFICE', hi: 'एसएसपी कार्यालय' },
+              { key: 'THANA', en: 'Thana', hi: 'थाना' },
+              { key: 'POLICE_LINE', en: 'Police Line', hi: 'पुलिस लाइन' },
+              { key: 'WING', en: 'Wing', hi: 'विंग' },
+              { key: 'PESHI', en: 'Peshi', hi: 'पेशी' },
             ] as const
           ).map((tab) => {
             const active = unitFilter === tab.key;
@@ -997,7 +1002,13 @@ export function RoutingMatrixManager({
                       <p className="text-sm font-semibold text-slate-900">
                         {language === 'hi' ? unit.name_hi : unit.name_en}
                       </p>
-                      <p className="text-[11px] text-slate-500">{unit.unit_type}</p>
+                      <span
+                        className={`mt-1 inline-flex rounded border px-1.5 py-0.5 text-[10px] font-semibold ${getUnitTypeBadgeClass(
+                          unit.unit_type
+                        )}`}
+                      >
+                        {getUnitTypeLabel(unit.unit_type, language)}
+                      </span>
                     </div>
                     {conflictMsg ? (
                       <span className="rounded bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-800">
@@ -1194,8 +1205,12 @@ export function RoutingMatrixManager({
                             {language === 'hi' ? unit.name_hi : unit.name_en}
                           </p>
                           <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                            <span className="text-[10px] font-semibold text-slate-500">
-                              {unit.unit_type}
+                            <span
+                              className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${getUnitTypeBadgeClass(
+                                unit.unit_type
+                              )}`}
+                            >
+                              {getUnitTypeLabel(unit.unit_type, language)}
                             </span>
                             {conflictMsg ? (
                               <span

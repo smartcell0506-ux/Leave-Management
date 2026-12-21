@@ -32,6 +32,7 @@ import {
   resolveUnitCircleInfo,
   type CircleInfo,
 } from '@/lib/circle-grouping';
+import { getUnitTypeLabel } from '@/lib/unit-types';
 import type {
   LeaveApplication,
   Profile,
@@ -41,7 +42,7 @@ import type {
   Unit,
 } from '@/types/database';
 
-type UnitScopeTab = 'THANA' | 'OFFICES' | 'ALL';
+type UnitScopeTab = 'THANA' | 'POLICE_LINE' | 'WING' | 'PESHI' | 'ALL';
 type LeaveCountMode = 'OUT' | 'OUT_AND_APPROVED';
 
 type UnitRowSnippet = Pick<
@@ -271,8 +272,17 @@ export interface LiveTvBoardViewProps {
 
 function parseTvUnitTab(val?: string): UnitScopeTab {
   const upper = (val ?? '').trim().toUpperCase();
-  if (upper === 'THANA' || upper === 'OFFICES' || upper === 'ALL') {
+  if (
+    upper === 'THANA' ||
+    upper === 'POLICE_LINE' ||
+    upper === 'WING' ||
+    upper === 'PESHI' ||
+    upper === 'ALL'
+  ) {
     return upper;
+  }
+  if (upper === 'OFFICES') {
+    return 'POLICE_LINE';
   }
   return 'THANA';
 }
@@ -544,8 +554,7 @@ export function LiveTvBoardView({
     if (!snapshot) return [];
     const seen = new Map<string, CircleInfo>();
     for (const u of snapshot.units) {
-      if (unitTab === 'THANA' && u.unit_type !== 'THANA') continue;
-      if (unitTab === 'OFFICES' && u.unit_type === 'THANA') continue;
+      if (unitTab !== 'ALL' && u.unit_type !== unitTab) continue;
       const c = resolveUnitCircleInfo(
         u.id,
         u.unit_type,
@@ -580,8 +589,7 @@ export function LiveTvBoardView({
     }
 
     const filteredUnits = snapshot.units.filter((u) => {
-      if (unitTab === 'THANA' && u.unit_type !== 'THANA') return false;
-      if (unitTab === 'OFFICES' && u.unit_type === 'THANA') return false;
+      if (unitTab !== 'ALL' && u.unit_type !== unitTab) return false;
       if (circleFilter !== 'ALL') {
         const c = resolveUnitCircleInfo(
           u.id,
@@ -934,7 +942,7 @@ export function LiveTvBoardView({
           {/* Row 1: Unit Scope Tabs + Circle Filter */}
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             <div
-              className={`grid grid-cols-3 rounded-xl border p-0.5 text-xs sm:inline-flex ${
+              className={`flex flex-wrap gap-0.5 rounded-xl border p-0.5 text-xs ${
                 isTvFullscreen
                   ? 'border-slate-700 bg-slate-900/70'
                   : 'border-slate-200 bg-slate-100'
@@ -943,7 +951,9 @@ export function LiveTvBoardView({
               {(
                 [
                   { key: 'THANA', en: '21 Thanas', hi: 'थाने (21)' },
-                  { key: 'OFFICES', en: 'Lines / Offices', hi: 'लाइन / कार्यालय' },
+                  { key: 'POLICE_LINE', en: 'Police Line', hi: 'पुलिस लाइन' },
+                  { key: 'WING', en: 'Wings', hi: 'विंग' },
+                  { key: 'PESHI', en: 'Peshi', hi: 'पेशी' },
                   { key: 'ALL', en: 'All Units', hi: 'सभी इकाइयाँ' },
                 ] as const
               ).map((tab) => {
@@ -1591,7 +1601,7 @@ export function LiveTvBoardView({
                                     : 'border-slate-200 bg-slate-100 text-slate-600'
                                 }`}
                               >
-                                {language === 'hi' ? 'सीधा कार्यालय' : 'OFFICE'}
+                                {getUnitTypeLabel(row.unit.unit_type, language)}
                               </span>
                             ) : row.shoStatus === 'VACANT' ? (
                               <span

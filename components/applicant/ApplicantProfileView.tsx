@@ -3,6 +3,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
+  Briefcase,
+  Edit2,
   FilePlus2,
   Loader2,
   Phone,
@@ -17,8 +19,14 @@ import { useToast } from '@/components/providers/ToastProvider';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { formatTimestampIst, getTodayIstYmd, LEAVE_TYPE_NAMES } from '@/lib/leave-schedule';
+import {
+  PROTECTED_WORK_PROFILE_CODES,
+  getUnitTypeLabel,
+  isDutyPostAllowedForUnit,
+} from '@/lib/unit-types';
 import type {
   DiscrepancyIssueType,
+  DutyPost,
   ForceDiscrepancyReport,
   LeaveApplication,
   LeaveRule,
@@ -61,10 +69,11 @@ async function fetchProfileQuotaData(
     'leave_type' | 'current_recommended_days' | 'status' | 'start_date'
   >[];
   myReports: ForceDiscrepancyReport[];
+  dutyPosts: DutyPost[];
 }> {
   const supabase = createClient();
 
-  const [rulesRes, appsRes, reportsRes] = await Promise.all([
+  const [rulesRes, appsRes, reportsRes, postsRes] = await Promise.all([
     rankId
       ? supabase
           .from('leave_rules')
@@ -85,11 +94,18 @@ async function fetchProfileQuotaData(
           .eq('reported_by', userId)
           .order('created_at', { ascending: false })
       : Promise.resolve({ data: [], error: null }),
+    supabase
+      .from('duty_posts')
+      .select('*')
+      .eq('is_active', true)
+      .order('sort_order', { ascending: true })
+      .order('name_en', { ascending: true }),
   ]);
 
   if (rulesRes.error) throw rulesRes.error;
   if (appsRes.error) throw appsRes.error;
   if (reportsRes.error) throw reportsRes.error;
+  if (postsRes.error) throw postsRes.error;
 
   return {
     rules: (rulesRes.data ?? []) as LeaveRule[],
@@ -98,15 +114,17 @@ async function fetchProfileQuotaData(
       'leave_type' | 'current_recommended_days' | 'status' | 'start_date'
     >[],
     myReports: (reportsRes.data ?? []) as ForceDiscrepancyReport[],
+    dutyPosts: (postsRes.data ?? []) as DutyPost[],
   };
 }
 
 export function ApplicantProfileView() {
-  const { profile } = useAuth();
+  const { profile, refreshProfile } = useAuth();
   const { language } = useLanguage();
   const toast = useToast();
 
   const [rules, setRules] = useState<LeaveRule[]>([]);
+  const [dutyPosts, setDutyPosts] = useState<DutyPost[]>([]);
   const [yearApps, setYearApps] = useState<
     Pick<
       LeaveApplication,
@@ -123,6 +141,10 @@ export function ApplicantProfileView() {
   const [requestedValueInput, setRequestedValueInput] = useState('');
   const [details, setDetails] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isWorkProfileOpen, setIsWorkProfileOpen] = useState(false);
+  const [selectedWorkPostCode, setSelectedWorkPostCode] = useState('');
+  const [selectedWorkPostNote, setSelectedWorkPostNote] = useState('');
+  const [isSavingWorkProfile, setIsSavingWorkProfile] = useState(false);
   const submitLockRef = useRef(false);
   const languageRef = useRef(language);
   const profileId = profile?.id ?? null;
@@ -143,6 +165,7 @@ export function ApplicantProfileView() {
         setRules(res.rules);
         setYearApps(res.yearApps);
         setMyReports(res.myReports);
+        setDutyPosts(res.dutyPosts);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -251,6 +274,57 @@ export function ApplicantProfileView() {
     }
   }
 
+  const profileUnitType = profile?.unit?.unit_type ?? null;
+  const isProtectedSelfPost = Boolean(
+    profile?.role === 'APPLICANT' &&
+      profile?.duty_post_code &&
+      PROTECTED_WORK_PROFILE_CODES.has(profile.duty_post_code)
+  );
+
+  const selfEditableDutyPosts = useMemo(
+    () =>
+      dutyPosts.filter((dp) => {
+        if (!isDutyPostAllowedForUnit(dp, profileUnitType)) return false;
+        if (profile?.role === 'APPLICANT' && PROTECTED_WORK_PROFILE_CODES.has(dp.code)) {
+          return false;
+        }
+        return true;
+      }),
+    [dutyPosts, profileUnitType, profile?.role]
+  );
+
+  async function handleSaveWorkProfile(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!profile) return;
+    setIsSavingWorkProfile(true);
+    try {
+      const res = await fetch('/api/profile/work-profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dutyPostCode: selectedWorkPostCode || null,
+          dutyPostNote: selectedWorkPostNote.trim() || null,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error || 'Failed to update work profile');
+      }
+      await refreshProfile();
+      toast.success(
+        language === 'hi' ? 'वर्क प्रोफ़ाइल अपडेट हुआ' : 'Work Profile updated'
+      );
+      setIsWorkProfileOpen(false);
+    } catch (err) {
+      toast.error(
+        language === 'hi' ? 'अपडेट करने में त्रुटि' : 'Update failed',
+        err instanceof Error ? err.message : undefined
+      );
+    } finally {
+      setIsSavingWorkProfile(false);
+    }
+  }
+
   if (!profile) return null;
 
   return (
@@ -339,7 +413,9 @@ export function ApplicantProfileView() {
               : '—'}
           </p>
           {profile.unit && (
-            <p className="text-[11px] text-slate-500">{profile.unit.unit_type}</p>
+            <p className="text-[11px] text-slate-500">
+              {getUnitTypeLabel(profile.unit.unit_type, language)}
+            </p>
           )}
         </div>
 
@@ -351,6 +427,47 @@ export function ApplicantProfileView() {
             <Phone className="h-3.5 w-3.5 text-slate-400" />
             {profile.mobile || profile.cug_number || '—'}
           </p>
+        </div>
+
+        <div className="sm:col-span-2 lg:col-span-4 border-t border-slate-100 pt-3.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              {language === 'hi' ? 'वर्क प्रोफ़ाइल / कार्य-पद' : 'Work Profile / Section'}
+            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <Briefcase className="h-3.5 w-3.5 text-[#0F2744]" />
+              <span className="text-sm font-semibold text-slate-900">
+                {profile.duty_post
+                  ? language === 'hi'
+                    ? profile.duty_post.name_hi
+                    : profile.duty_post.name_en
+                  : profile.duty_post_code ||
+                    (language === 'hi' ? 'सामान्य / अचिह्नित' : 'General / Unassigned')}
+              </span>
+              {profile.duty_post_note && (
+                <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600">
+                  {profile.duty_post_note}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {!isProtectedSelfPost && selfEditableDutyPosts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedWorkPostCode(profile.duty_post_code ?? '');
+                setSelectedWorkPostNote(profile.duty_post_note ?? '');
+                setIsWorkProfileOpen(true);
+              }}
+              className="inline-flex min-h-[36px] items-center justify-center gap-1.5 self-start rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 sm:self-auto"
+            >
+              <Edit2 className="h-3.5 w-3.5" />
+              <span>
+                {language === 'hi' ? 'वर्क प्रोफ़ाइल बदलें' : 'Update Work Profile'}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -551,6 +668,76 @@ export function ApplicantProfileView() {
           </div>
         </div>
       )}
+
+      {/* Work Profile Self-Update Modal */}
+      <Modal
+        open={isWorkProfileOpen}
+        onClose={() => !isSavingWorkProfile && setIsWorkProfileOpen(false)}
+        title={
+          language === 'hi'
+            ? 'वर्क प्रोफ़ाइल / कार्य अनुभाग अपडेट करें'
+            : 'Update Work Profile / Section'
+        }
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleSaveWorkProfile} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'वर्तमान अनुभाग / कार्य-पद' : 'Current Section / Work Profile'}
+            </label>
+            <select
+              value={selectedWorkPostCode}
+              onChange={(e) => setSelectedWorkPostCode(e.target.value)}
+              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+            >
+              <option value="">
+                {language === 'hi' ? '— सामान्य / अचिह्नित —' : '— General / Unassigned —'}
+              </option>
+              {selfEditableDutyPosts.map((dp) => (
+                <option key={dp.code} value={dp.code}>
+                  {language === 'hi' ? dp.name_hi : dp.name_en}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'विवरण / टिप्पणी (वैकल्पिक)' : 'Details / Note (Optional)'}
+            </label>
+            <input
+              type="text"
+              maxLength={120}
+              disabled={!selectedWorkPostCode}
+              value={selectedWorkPostNote}
+              onChange={(e) => setSelectedWorkPostNote(e.target.value)}
+              placeholder={
+                language === 'hi' ? 'जैसे चौकी या डेस्क विवरण' : 'e.g. Sub-section or desk note'
+              }
+              className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              disabled={isSavingWorkProfile}
+              onClick={() => setIsWorkProfileOpen(false)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              disabled={isSavingWorkProfile}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+            >
+              {isSavingWorkProfile && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>{language === 'hi' ? 'सेव करें' : 'Save Work Profile'}</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Profile Correction Modal */}
       <Modal

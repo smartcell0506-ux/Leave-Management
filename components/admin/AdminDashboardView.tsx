@@ -41,6 +41,11 @@ import {
   getTodayIstYmd,
 } from '@/lib/leave-schedule';
 import {
+  getUnitTypeBadgeClass,
+  getUnitTypeLabel,
+  getUnitTypeSortRank,
+} from '@/lib/unit-types';
+import {
   DEFAULT_SLA_CONFIG,
   evaluatePendingSla,
   parseSlaSettingsRows,
@@ -58,7 +63,7 @@ import type {
   Unit,
 } from '@/types/database';
 
-type UnitLoadFilter = 'ALL' | 'THANA' | 'OFFICES';
+type UnitLoadFilter = 'ALL' | 'THANA' | 'POLICE_LINE' | 'WING' | 'PESHI';
 
 type ProfileSnippet = Pick<
   Profile,
@@ -696,22 +701,9 @@ export function AdminDashboardView() {
       countsByUnit[dep.unit_id].outDuty += 1;
     }
 
-    const unitTypeOrder: Record<string, number> = {
-      THANA: 0,
-      OFFICE: 1,
-      SSP_OFFICE: 2,
-    };
-
     return units
       .filter((u) => {
-        if (unitFilter === 'THANA' && u.unit_type !== 'THANA') return false;
-        if (
-          unitFilter === 'OFFICES' &&
-          u.unit_type !== 'OFFICE' &&
-          u.unit_type !== 'SSP_OFFICE'
-        ) {
-          return false;
-        }
+        if (unitFilter !== 'ALL' && u.unit_type !== unitFilter) return false;
         if (!q) return true;
         return (
           u.name_en.toLowerCase().includes(q) ||
@@ -735,8 +727,8 @@ export function AdminDashboardView() {
         if ((loadB > 0) !== (loadA > 0)) {
           return loadB > 0 ? 1 : -1;
         }
-        const typeA = unitTypeOrder[a.unit.unit_type] ?? 9;
-        const typeB = unitTypeOrder[b.unit.unit_type] ?? 9;
+        const typeA = getUnitTypeSortRank(a.unit.unit_type);
+        const typeB = getUnitTypeSortRank(b.unit.unit_type);
         if (typeA !== typeB) return typeA - typeB;
         if (loadB !== loadA) return loadB - loadA;
         if (b.totalPersonnel !== a.totalPersonnel) {
@@ -1217,21 +1209,19 @@ export function AdminDashboardView() {
           </h2>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="grid grid-cols-3 rounded-xl border border-slate-200 bg-slate-100 p-0.5 sm:inline-flex">
+            <div className="flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100 p-0.5">
               {[
                 { key: 'ALL' as const, labelEn: 'All', labelHi: 'सभी' },
                 { key: 'THANA' as const, labelEn: 'Thana', labelHi: 'थाना' },
-                {
-                  key: 'OFFICES' as const,
-                  labelEn: 'Office / SSP',
-                  labelHi: 'कार्यालय',
-                },
+                { key: 'POLICE_LINE' as const, labelEn: 'Police Line', labelHi: 'पुलिस लाइन' },
+                { key: 'WING' as const, labelEn: 'Wing', labelHi: 'विंग' },
+                { key: 'PESHI' as const, labelEn: 'Peshi', labelHi: 'पेशी' },
               ].map((tab) => (
                 <button
                   key={tab.key}
                   type="button"
                   onClick={() => setUnitFilter(tab.key)}
-                  className={`min-h-[36px] truncate rounded-lg px-2.5 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
+                  className={`min-h-[34px] whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition-colors sm:h-8 sm:min-h-0 ${
                     unitFilter === tab.key
                       ? 'bg-[#0F2744] text-white'
                       : 'text-slate-600 hover:bg-slate-200/70'
@@ -1320,18 +1310,12 @@ export function AdminDashboardView() {
                             {language === 'hi' ? 'स्टाफ' : 'Staff'}
                           </Link>
                         )}
-                        <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                          {row.unit.unit_type === 'THANA'
-                            ? language === 'hi'
-                              ? 'थाना'
-                              : 'Thana'
-                            : row.unit.unit_type === 'SSP_OFFICE'
-                              ? language === 'hi'
-                                ? 'एसएसपी शाखा'
-                                : 'SSP Cell'
-                              : language === 'hi'
-                                ? 'कार्यालय'
-                                : 'Office'}
+                        <span
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${getUnitTypeBadgeClass(
+                            row.unit.unit_type
+                          )}`}
+                        >
+                          {getUnitTypeLabel(row.unit.unit_type, language)}
                         </span>
                       </div>
                     </div>
@@ -1435,18 +1419,12 @@ export function AdminDashboardView() {
                           )}
                         </td>
                         <td className="px-4 py-3 text-xs text-slate-600">
-                          <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-semibold">
-                            {row.unit.unit_type === 'THANA'
-                              ? language === 'hi'
-                                ? 'थाना'
-                                : 'Thana'
-                              : row.unit.unit_type === 'SSP_OFFICE'
-                                ? language === 'hi'
-                                  ? 'एसएसपी शाखा'
-                                  : 'SSP Cell'
-                                : language === 'hi'
-                                  ? 'कार्यालय'
-                                  : 'Office'}
+                          <span
+                            className={`rounded border px-2 py-0.5 font-semibold ${getUnitTypeBadgeClass(
+                              row.unit.unit_type
+                            )}`}
+                          >
+                            {getUnitTypeLabel(row.unit.unit_type, language)}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-xs font-semibold text-slate-800">
@@ -1922,7 +1900,7 @@ export function AdminDashboardView() {
               </option>
               {(data?.units ?? []).map((u) => (
                 <option key={u.id} value={u.id}>
-                  {language === 'hi' ? u.name_hi : u.name_en} ({u.unit_type})
+                  {language === 'hi' ? u.name_hi : u.name_en} ({getUnitTypeLabel(u.unit_type, language)})
                 </option>
               ))}
             </select>

@@ -29,33 +29,21 @@ import {
   normalizeOfficerRow,
   type OfficerOption,
 } from '@/components/admin/OfficerSearchCombobox';
+import {
+  UNIT_TYPE_META,
+  getUnitTypeBadgeClass,
+  getUnitTypeLabel,
+  getUnitTypeSortRank,
+} from '@/lib/unit-types';
 import type { RoutingMatrix, Seat, Unit, UnitType } from '@/types/database';
 
 type FilterCategory =
   | 'ALL'
   | 'GD_DESKS'
   | 'THANA'
-  | 'SSP_OFFICE'
-  | 'MAJOR_WING'
-  | 'SENIOR_CO_OFFICE';
-
-const UNIT_TYPE_LABELS: Record<UnitType, string> = {
-  THANA: 'Thana',
-  OFFICE: 'Office / Wing',
-  SSP_OFFICE: 'SSP Office Cell',
-};
-
-const UNIT_TYPE_BADGE_STYLES: Record<UnitType, string> = {
-  THANA: 'border-blue-200 bg-blue-50 text-blue-700',
-  OFFICE: 'border-violet-200 bg-violet-50 text-violet-700',
-  SSP_OFFICE: 'border-amber-200 bg-amber-50 text-amber-800',
-};
-
-const UNIT_TYPE_SORT_RANK: Record<UnitType, number> = {
-  THANA: 0,
-  SSP_OFFICE: 1,
-  OFFICE: 2,
-};
+  | 'POLICE_LINE'
+  | 'WING'
+  | 'PESHI';
 
 interface ResolvedUnitAuthority {
   hasRoute: boolean;
@@ -140,18 +128,11 @@ function resolveUnitAuthorityDisplay(
   };
 }
 
-function getUnitCategory(unit: Unit): Exclude<FilterCategory, 'ALL'> {
+function getUnitCategory(unit: Unit): Exclude<FilterCategory, 'ALL' | 'GD_DESKS'> {
   if (unit.unit_type === 'THANA') return 'THANA';
-  if (unit.unit_type === 'SSP_OFFICE') return 'SSP_OFFICE';
-  const en = unit.name_en.trim();
-  if (
-    /^(CO\s|Addl\.?\s*SP\b|ASP\b|SP\b)/i.test(en) ||
-    unit.name_hi.includes('कार्यालय क्षेत्राधिकारी') ||
-    unit.name_hi.includes('अपर पुलिस अधीक्षक')
-  ) {
-    return 'SENIOR_CO_OFFICE';
-  }
-  return 'MAJOR_WING';
+  if (unit.unit_type === 'POLICE_LINE') return 'POLICE_LINE';
+  if (unit.unit_type === 'WING') return 'WING';
+  return 'PESHI';
 }
 
 function getSeatSuggestionIds(unit: Unit, seats: Seat[]): {
@@ -179,19 +160,16 @@ function getSeatSuggestionIds(unit: Unit, seats: Seat[]): {
   let level3Id = '';
 
   const nameLower = unit.name_en.toLowerCase();
-  if (unit.unit_type === 'SSP_OFFICE') {
-    level2Id = findCode(['CO_OFFICE']);
-    level3Id = findCode(['ASP_CITY', 'ASP_PROTOCOL_TRAFFIC']);
-  } else if (nameLower.includes('traffic')) {
+  if (nameLower.includes('traffic')) {
     level2Id = findCode(['CO_TRAFFIC']);
-    level3Id = findCode(['ASP_PROTOCOL_TRAFFIC', 'ASP_CITY']);
-  } else if (nameLower.includes('line')) {
+    level3Id = findCode(['ASP_PROTOCOL_TRAFFIC', 'ASP_TRAFFIC', 'ASP_CITY']);
+  } else if (unit.unit_type === 'POLICE_LINE' || nameLower.includes('line')) {
     level2Id = findCode(['CO_LINES']);
     level3Id = findCode(['ASP_CITY']);
   } else if (nameLower.includes('up-112') || nameLower.includes('up 112')) {
     level2Id = findCode(['CO_OFFICE', 'CO_LINES']);
     level3Id = findCode(['ASP_CITY']);
-  } else if (unit.unit_type === 'OFFICE') {
+  } else if (unit.unit_type === 'PESHI' || unit.unit_type === 'WING') {
     const mapPairs: Array<[string, string, string]> = [
       ['co city', 'CO_CITY', 'ASP_CITY'],
       ['co ayodhya', 'CO_AYODHYA', 'ASP_CITY'],
@@ -201,6 +179,8 @@ function getSeatSuggestionIds(unit: Unit, seats: Seat[]): {
       ['co rudauli', 'CO_RUDAULI', 'ASP_RURAL'],
       ['co parisar', 'CO_PARISAR', 'ASP_SECURITY'],
       ['co office', 'CO_OFFICE', 'ASP_CITY'],
+      ['parisar', 'CO_PARISAR', 'ASP_SECURITY'],
+      ['yellow zone', 'CO_PARISAR', 'ASP_SECURITY'],
       ['addl. sp city', '', 'ASP_CITY'],
       ['addl. sp rural', '', 'ASP_RURAL'],
       ['addl. sp security', '', 'ASP_SECURITY'],
@@ -212,6 +192,12 @@ function getSeatSuggestionIds(unit: Unit, seats: Seat[]): {
         if (l3Code) level3Id = findCode([l3Code]);
         break;
       }
+    }
+    if (!level2Id && !nameLower.startsWith('addl. sp')) {
+      level2Id = findCode(['CO_OFFICE']);
+    }
+    if (!level3Id) {
+      level3Id = findCode(['ASP_RURAL', 'ASP_CITY']);
     }
   }
 
@@ -259,8 +245,7 @@ async function fetchUnitsAuthorityData(): Promise<{
 
   const units = ((unitsRes.data ?? []) as Unit[]).sort((a, b) => {
     const rankDiff =
-      (UNIT_TYPE_SORT_RANK[a.unit_type] ?? 9) -
-      (UNIT_TYPE_SORT_RANK[b.unit_type] ?? 9);
+      getUnitTypeSortRank(a.unit_type) - getUnitTypeSortRank(b.unit_type);
     if (rankDiff !== 0) return rankDiff;
     return a.name_en.localeCompare(b.name_en);
   });
@@ -512,16 +497,17 @@ export function UnitsManager({
   }, [units]);
 
   const categoryCounts = useMemo(() => {
+    const activeUnits = units.filter((u) => u.is_active);
     const counts: Record<FilterCategory, number> = {
-      ALL: units.length,
+      ALL: activeUnits.length,
       GD_DESKS: 0,
       THANA: 0,
-      SSP_OFFICE: 0,
-      MAJOR_WING: 0,
-      SENIOR_CO_OFFICE: 0,
+      POLICE_LINE: 0,
+      WING: 0,
+      PESHI: 0,
     };
-    for (const u of units) {
-      if (u.is_active && !u.gd_unit_id) {
+    for (const u of activeUnits) {
+      if (!u.gd_unit_id) {
         counts.GD_DESKS += 1;
       }
       counts[getUnitCategory(u)] += 1;
@@ -532,7 +518,10 @@ export function UnitsManager({
   const unconfiguredSspBranches = useMemo(
     () =>
       units.filter(
-        (u) => u.unit_type === 'SSP_OFFICE' && !routingByUnitId.has(u.id)
+        (u) =>
+          u.is_active &&
+          (u.unit_type === 'PESHI' || u.unit_type === 'WING') &&
+          !routingByUnitId.has(u.id)
       ),
     [units, routingByUnitId]
   );
@@ -540,6 +529,7 @@ export function UnitsManager({
   const filteredUnits = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return units.filter((unit) => {
+      if (!unit.is_active && !q) return false;
       if (specialFilter === 'UNCONFIGURED') {
         if (!unit.is_active || routingByUnitId.has(unit.id)) return false;
       } else if (specialFilter === 'MISSING_MUNSHI') {
@@ -551,7 +541,7 @@ export function UnitsManager({
         if (!unit.is_active || unit.gd_unit_id) return false;
       } else if (
         categoryFilter !== 'ALL' &&
-        getUnitCategory(unit) !== categoryFilter
+        (!unit.is_active || getUnitCategory(unit) !== categoryFilter)
       ) {
         return false;
       }
@@ -1234,8 +1224,8 @@ export function UnitsManager({
             <Layers className="h-4 w-4 text-amber-700" />
             <span>
               {language === 'hi'
-                ? 'SSP शाखाएं एक साथ सेट करें'
-                : 'Bulk Configure SSP Branches'}
+                ? 'अपूर्ण पेशी / विंग एक साथ सेट करें'
+                : 'Bulk Configure Peshi / Wings'}
             </span>
             {unconfiguredSspBranches.length > 0 && (
               <span className="rounded-full bg-amber-200 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-950">
@@ -1263,9 +1253,9 @@ export function UnitsManager({
               { key: 'ALL', en: 'All Units', hi: 'सभी इकाइयाँ' },
               { key: 'GD_DESKS', en: 'GD Desks & Munshis', hi: 'जीडी डेस्क व मुंशी' },
               { key: 'THANA', en: 'Thanas', hi: 'थाने' },
-              { key: 'SSP_OFFICE', en: 'SSP Office & Cells', hi: 'एसएसपी कार्यालय व सेल' },
-              { key: 'MAJOR_WING', en: 'Major Wings', hi: 'प्रमुख विंग' },
-              { key: 'SENIOR_CO_OFFICE', en: 'CO / Senior Offices', hi: 'सीओ / वरिष्ठ कार्यालय' },
+              { key: 'POLICE_LINE', en: 'Police Line', hi: 'पुलिस लाइन' },
+              { key: 'WING', en: 'Wings', hi: 'विंग' },
+              { key: 'PESHI', en: 'Peshi', hi: 'पेशी' },
             ] as const
           ).map((tab) => {
             const active = categoryFilter === tab.key;
@@ -1382,11 +1372,11 @@ export function UnitsManager({
                     </p>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       <span
-                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
-                          UNIT_TYPE_BADGE_STYLES[unit.unit_type]
-                        }`}
+                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${getUnitTypeBadgeClass(
+                          unit.unit_type
+                        )}`}
                       >
-                        {UNIT_TYPE_LABELS[unit.unit_type]}
+                        {getUnitTypeLabel(unit.unit_type, language)}
                       </span>
                       <span className="text-xs text-slate-500">{unit.name_hi}</span>
                     </div>
@@ -1587,11 +1577,11 @@ export function UnitsManager({
                           <p className="font-semibold text-slate-900">{unit.name_en}</p>
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             <span
-                              className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
-                                UNIT_TYPE_BADGE_STYLES[unit.unit_type]
-                              }`}
+                              className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${getUnitTypeBadgeClass(
+                                unit.unit_type
+                              )}`}
                             >
-                              {UNIT_TYPE_LABELS[unit.unit_type]}
+                              {getUnitTypeLabel(unit.unit_type, language)}
                             </span>
                             <span className="text-xs text-slate-500">{unit.name_hi}</span>
                           </div>
@@ -2022,24 +2012,24 @@ export function UnitsManager({
         )}
       </Modal>
 
-      {/* Bulk Configure SSP Office Branches Modal */}
+      {/* Bulk Configure Unconfigured Peshi / Wing Branches Modal */}
       <Modal
         open={isBulkSspModalOpen}
         onClose={() => !isRunningBulkSsp && setIsBulkSspModalOpen(false)}
-        title="Bulk Configure SSP Office Branches"
+        title="Bulk Configure Unconfigured Peshi / Wing Units"
         maxWidthClass="max-w-lg"
       >
         <form onSubmit={handleBulkConfigureSsp} className="space-y-4">
           {unconfiguredSspBranches.length === 0 ? (
             <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-              <p className="font-semibold">All SSP Office Branches Configured</p>
+              <p className="font-semibold">All Peshi &amp; Wing Units Configured</p>
             </div>
           ) : (
             <>
               <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-950">
                 <p className="font-semibold">
-                  {unconfiguredSspBranches.length} SSP Office branch(es) currently have no routing matrix:
+                  {unconfiguredSspBranches.length} Peshi / Wing unit(s) currently have no routing matrix:
                 </p>
                 <p className="mt-1 max-h-24 overflow-y-auto text-[11px] leading-relaxed text-amber-800">
                   {unconfiguredSspBranches.map((u) => u.name_en).join(' · ')}
@@ -2174,9 +2164,10 @@ export function UnitsManager({
               onChange={(e) => setUnitType(e.target.value as UnitType)}
               className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
             >
-              <option value="THANA">THANA (Police Station)</option>
-              <option value="OFFICE">OFFICE (Major Wing / Senior &amp; CO Office)</option>
-              <option value="SSP_OFFICE">SSP_OFFICE (SSP Office Branch / Cell)</option>
+              <option value="THANA">{UNIT_TYPE_META.THANA.fullEn}</option>
+              <option value="PESHI">{UNIT_TYPE_META.PESHI.fullEn}</option>
+              <option value="WING">{UNIT_TYPE_META.WING.fullEn}</option>
+              <option value="POLICE_LINE">{UNIT_TYPE_META.POLICE_LINE.fullEn}</option>
             </select>
           </div>
 

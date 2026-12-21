@@ -34,6 +34,7 @@ import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { UnitDutiesWorkspace } from '@/components/duties/UnitDutiesWorkspace';
 import { getDutyToneLight } from '@/lib/duty-badges';
+import { getUnitTypeLabel, isDutyPostAllowedForUnit } from '@/lib/unit-types';
 import {
   downloadCsv,
   formatDisplayDate,
@@ -506,7 +507,10 @@ export function UnitForceView() {
   }, [incomingDeployments, incomingSearch]);
 
   function openLeaveDrawerForMember(
-    member: Pick<Profile, 'id' | 'full_name' | 'pno_number' | 'mobile' | 'cug_number'>,
+    member: Pick<
+      Profile,
+      'id' | 'full_name' | 'pno_number' | 'mobile' | 'cug_number' | 'duty_post_code' | 'duty_post_note'
+    >,
     rank?: RankSnippet | null,
     unitOverride?: Pick<Unit, 'id' | 'name_en' | 'name_hi'> | null
   ) {
@@ -516,6 +520,11 @@ export function UnitForceView() {
       pno_number: member.pno_number,
       mobile: member.mobile,
       cug_number: member.cug_number,
+      duty_post_code: member.duty_post_code,
+      duty_post_note: member.duty_post_note,
+      duty_post: member.duty_post_code
+        ? dutyPostsByCode[member.duty_post_code] ?? null
+        : null,
       rank: rank ?? null,
       unit: unitOverride ?? selectedUnit ?? null,
     });
@@ -605,7 +614,10 @@ export function UnitForceView() {
             </h1>
             {selectedUnit && (
               <p className="text-xs text-slate-500">
-                {`${language === 'hi' ? selectedUnit.name_hi : selectedUnit.name_en} (${selectedUnit.unit_type})`}
+                {`${language === 'hi' ? selectedUnit.name_hi : selectedUnit.name_en} (${getUnitTypeLabel(
+                  selectedUnit.unit_type,
+                  language
+                )})`}
               </p>
             )}
           </div>
@@ -625,7 +637,8 @@ export function UnitForceView() {
             >
               {units.map((u) => (
                 <option key={u.id} value={u.id}>
-                  {language === 'hi' ? u.name_hi : u.name_en} ({u.unit_type})
+                  {language === 'hi' ? u.name_hi : u.name_en} (
+                  {getUnitTypeLabel(u.unit_type, language)})
                 </option>
               ))}
             </select>
@@ -1111,16 +1124,18 @@ export function UnitForceView() {
               className="min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-800 focus:border-[#0F2744] focus:bg-white focus:outline-none sm:h-9 sm:min-h-0"
             >
               <option value="ALL">
-                {language === 'hi' ? 'सभी कार्य-पद' : 'All Duty Posts'}
+                {language === 'hi' ? 'सभी वर्क प्रोफ़ाइल' : 'All Work Profiles'}
               </option>
               <option value="UNASSIGNED">
                 {language === 'hi' ? 'अचिह्नित (सामान्य)' : 'Unassigned'}
               </option>
-              {dutyPosts.map((p) => (
-                <option key={p.code} value={p.code}>
-                  {language === 'hi' ? p.name_hi : p.name_en}
-                </option>
-              ))}
+              {dutyPosts
+                .filter((p) => isDutyPostAllowedForUnit(p, selectedUnit?.unit_type))
+                .map((p) => (
+                  <option key={p.code} value={p.code}>
+                    {language === 'hi' ? p.name_hi : p.name_en}
+                  </option>
+                ))}
             </select>
 
             <select
@@ -1274,13 +1289,21 @@ export function UnitForceView() {
                         className="col-span-2 min-h-[36px] rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-[#0F2744] outline-none focus:border-[#0F2744]"
                       >
                         <option value="">
-                          {language === 'hi' ? 'कार्य-पद: — सामान्य —' : 'Post: — Unassigned —'}
+                          {language === 'hi' ? 'वर्क प्रोफ़ाइल: — सामान्य —' : 'Work Profile: — Unassigned —'}
                         </option>
-                        {dutyPosts.map((p) => (
-                          <option key={p.code} value={p.code}>
-                            {language === 'hi' ? p.name_hi : p.name_en}
-                          </option>
-                        ))}
+                        {dutyPosts
+                          .filter((p) =>
+                            isDutyPostAllowedForUnit(
+                              p,
+                              selectedUnit?.unit_type,
+                              member.duty_post_code
+                            )
+                          )
+                          .map((p) => (
+                            <option key={p.code} value={p.code}>
+                              {language === 'hi' ? p.name_hi : p.name_en}
+                            </option>
+                          ))}
                       </select>
 
                       <button
@@ -1333,7 +1356,7 @@ export function UnitForceView() {
                         {language === 'hi' ? 'रैंक' : 'Rank'}
                       </th>
                       <th className="px-4 py-3.5">
-                        {language === 'hi' ? 'कार्य-पद' : 'Duty Post'}
+                        {language === 'hi' ? 'वर्क प्रोफ़ाइल' : 'Work Profile'}
                       </th>
                       <th className="px-4 py-3.5">
                         {language === 'hi' ? 'मोबाइल' : 'Mobile'}
@@ -1399,11 +1422,19 @@ export function UnitForceView() {
                               <option value="">
                                 {language === 'hi' ? '— सामान्य —' : '— Unassigned —'}
                               </option>
-                              {dutyPosts.map((p) => (
-                                <option key={p.code} value={p.code}>
-                                  {language === 'hi' ? p.name_hi : p.name_en}
-                                </option>
-                              ))}
+                              {dutyPosts
+                                .filter((p) =>
+                                  isDutyPostAllowedForUnit(
+                                    p,
+                                    selectedUnit?.unit_type,
+                                    member.duty_post_code
+                                  )
+                                )
+                                .map((p) => (
+                                  <option key={p.code} value={p.code}>
+                                    {language === 'hi' ? p.name_hi : p.name_en}
+                                  </option>
+                                ))}
                             </select>
                             {savingPostMemberId === member.id && (
                               <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F2744]" />

@@ -1915,6 +1915,7 @@ export function UnitsManager({
       <Modal
         open={Boolean(authorityUnit)}
         onClose={() => !isSavingAuthority && setAuthorityUnit(null)}
+        closeOnBackdrop={false}
         title={
           language === 'hi'
             ? 'इकाई अधिकारी एवं स्वीकृति श्रृंखला सेट करें'
@@ -2152,6 +2153,7 @@ export function UnitsManager({
       <Modal
         open={isBulkSspModalOpen}
         onClose={() => !isRunningBulkSsp && setIsBulkSspModalOpen(false)}
+        closeOnBackdrop={false}
         title={
           language === 'hi'
             ? 'अपूर्ण ऑफिस / विंग एक साथ कॉन्फ़िगर करें'
@@ -2264,6 +2266,7 @@ export function UnitsManager({
       <Modal
         open={isModalOpen}
         onClose={() => !isSaving && setIsModalOpen(false)}
+        closeOnBackdrop={false}
         title={
           editingUnit
             ? language === 'hi'

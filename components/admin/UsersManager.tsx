@@ -7,8 +7,10 @@ import {
   AlertCircle,
   ArrowRightLeft,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ClipboardList,
   Download,
   Edit2,
@@ -25,6 +27,7 @@ import {
   StopCircle,
   Upload,
   UserCheck,
+  UserPlus,
   Users,
   UserX,
   X,
@@ -93,7 +96,44 @@ interface BulkProvisionResult {
   failed: Array<{ seat_code: string; error: string }>;
 }
 
-type LoginIdType = 'CUG' | 'PNO' | 'OFFICE' | 'EMAIL';
+type LoginIdType = 'AUTO' | 'CUG' | 'PNO' | 'OFFICE' | 'EMAIL';
+
+const ROLE_CARD_META: Array<{
+  role: UserRole;
+  labelHi: string;
+  labelEn: string;
+  hintHi: string;
+  hintEn: string;
+}> = [
+  {
+    role: 'APPLICANT',
+    labelHi: 'कर्मचारी / आवेदक',
+    labelEn: 'Staff / Applicant',
+    hintHi: 'सामान्य पुलिसकर्मी',
+    hintEn: 'Regular Personnel',
+  },
+  {
+    role: 'MUNSHI',
+    labelHi: 'जीडी मुंशी',
+    labelEn: 'GD Munshi',
+    hintHi: 'रवानगी / आमद दर्ज',
+    hintEn: 'Unit GD / Ravanagi',
+  },
+  {
+    role: 'AUTHORITY',
+    labelHi: 'अधिकारी',
+    labelEn: 'Officer / Authority',
+    hintHi: 'SHO / CO / Addl. SP / SSP',
+    hintEn: 'Approval Seat Officer',
+  },
+  {
+    role: 'SUPER_ADMIN',
+    labelHi: 'सुपर एडमिन',
+    labelEn: 'Super Admin',
+    hintHi: 'जिला नियंत्रण',
+    hintEn: 'Full System Control',
+  },
+];
 
 interface ParsedImportRow {
   rowIndex: number;
@@ -357,12 +397,15 @@ export function UsersManager({
   const [dutyPostNote, setDutyPostNote] = useState('');
   const [role, setRole] = useState<UserRole>('APPLICANT');
   const [seatId, setSeatId] = useState('');
-  const [password, setPassword] = useState('');
+  const [password, setPassword] = useState('Ayodhya@2026');
   const [showPassword, setShowPassword] = useState(false);
-  const [loginIdType, setLoginIdType] = useState<LoginIdType>('PNO');
+  const [loginIdType, setLoginIdType] = useState<LoginIdType>('AUTO');
+  const [showCustomLogin, setShowCustomLogin] = useState(false);
   const [email, setEmail] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const createAnotherRef = useRef(false);
+  const fullNameInputRef = useRef<HTMLInputElement | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
   // Reset Password Modal state
@@ -476,6 +519,7 @@ export function UsersManager({
           setActiveRanks(data.activeRanks);
           setUnits(data.units);
           setSeats(data.seats);
+          setDutyPosts(data.dutyPosts);
         }
       })
       .catch((err) => {
@@ -627,6 +671,7 @@ export function UsersManager({
   }, [filteredProfiles, safePage, pageSize]);
 
   function openAddModal() {
+    createAnotherRef.current = false;
     setEditingProfile(null);
     setPnoNumber('');
     setFullName('');
@@ -638,15 +683,17 @@ export function UsersManager({
     setDutyPostNote('');
     setRole('APPLICANT');
     setSeatId('');
-    setPassword('');
+    setPassword('Ayodhya@2026');
     setShowPassword(false);
-    setLoginIdType('PNO');
+    setLoginIdType('AUTO');
+    setShowCustomLogin(false);
     setEmail('');
     setIsActive(true);
     setIsModalOpen(true);
   }
 
   function openEditModal(profile: ProfileWithDetails) {
+    createAnotherRef.current = false;
     setEditingProfile(profile);
     setPnoNumber(profile.pno_number ?? '');
     setFullName(profile.full_name);
@@ -661,6 +708,7 @@ export function UsersManager({
     setPassword('');
     setShowPassword(false);
     setLoginIdType('EMAIL');
+    setShowCustomLogin(false);
     setEmail('');
     setIsActive(profile.is_active);
     setIsModalOpen(true);
@@ -681,6 +729,9 @@ export function UsersManager({
 
   async function handleSave(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const shouldAddAnother = !editingProfile && createAnotherRef.current;
+    createAnotherRef.current = false;
+
     const trimmedPnoRaw = pnoNumber.trim().toUpperCase();
     const normalizedPno = trimmedPnoRaw ? trimmedPnoRaw : null;
     const trimmedName = fullName.trim();
@@ -811,9 +862,56 @@ export function UsersManager({
         const rawLoginId = email.trim();
         let resolvedAuthEmail = '';
         let resolvedCugNumber: string | undefined;
+        let resolvedLoginLabel = '';
 
-        if (loginIdType === 'CUG') {
-          const cleanCug = normalizeIndianPhone10(rawLoginId);
+        if (loginIdType === 'AUTO') {
+          const pickedSeat =
+            role === 'AUTHORITY' && seatId
+              ? seats.find((s) => s.id === seatId) ?? null
+              : null;
+          const pnoSlug = (normalizedPno ?? '')
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]/g, '');
+          const seatSlug = (pickedSeat?.seat_code ?? '')
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]/g, '');
+
+          if (role === 'AUTHORITY') {
+            if (normalizedCug) {
+              resolvedCugNumber = normalizedCug;
+              resolvedAuthEmail = `${normalizedCug}@cug.ayodhyapolice.in`;
+              resolvedLoginLabel = `CUG ${normalizedCug}`;
+            } else if (seatSlug) {
+              resolvedAuthEmail = `${seatSlug}@seat.ayodhyapolice.in`;
+              resolvedLoginLabel = `Seat ${pickedSeat?.seat_code ?? seatSlug}`;
+            } else if (pnoSlug) {
+              resolvedAuthEmail = `${pnoSlug}@pno.ayodhyapolice.in`;
+              resolvedLoginLabel = `PNO ${normalizedPno}`;
+            } else {
+              toast.error(
+                'Login ID required',
+                'Select an Authority Seat, enter Official CUG, or enter PNO Number.'
+              );
+              setIsSaving(false);
+              return;
+            }
+          } else if (pnoSlug) {
+            resolvedAuthEmail = `${pnoSlug}@pno.ayodhyapolice.in`;
+            resolvedLoginLabel = `PNO ${normalizedPno}`;
+          } else if (normalizedCug) {
+            resolvedCugNumber = normalizedCug;
+            resolvedAuthEmail = `${normalizedCug}@cug.ayodhyapolice.in`;
+            resolvedLoginLabel = `CUG ${normalizedCug}`;
+          } else {
+            toast.error(
+              'Valid PNO required',
+              'Enter a PNO Number (or choose a Custom Login ID).'
+            );
+            setIsSaving(false);
+            return;
+          }
+        } else if (loginIdType === 'CUG') {
+          const cleanCug = normalizeIndianPhone10(rawLoginId || normalizedCug);
           if (!cleanCug) {
             toast.error(
               'Valid 10-digit CUG required',
@@ -824,6 +922,7 @@ export function UsersManager({
           }
           resolvedCugNumber = cleanCug;
           resolvedAuthEmail = `${cleanCug}@cug.ayodhyapolice.in`;
+          resolvedLoginLabel = `CUG ${cleanCug}`;
         } else if (loginIdType === 'PNO') {
           const pnoSlug = (rawLoginId || normalizedPno || '')
             .toLowerCase()
@@ -834,6 +933,7 @@ export function UsersManager({
             return;
           }
           resolvedAuthEmail = `${pnoSlug}@pno.ayodhyapolice.in`;
+          resolvedLoginLabel = `PNO ${rawLoginId || normalizedPno || pnoSlug}`;
         } else if (loginIdType === 'OFFICE') {
           const officeSlug = rawLoginId
             .toLowerCase()
@@ -850,6 +950,7 @@ export function UsersManager({
             role === 'AUTHORITY'
               ? `${officeSlug}@seat.ayodhyapolice.in`
               : `${officeSlug}@office.ayodhyapolice.in`;
+          resolvedLoginLabel = `Code ${rawLoginId}`;
         } else {
           const lowerEmail = rawLoginId.toLowerCase();
           if (!lowerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lowerEmail)) {
@@ -861,6 +962,7 @@ export function UsersManager({
             return;
           }
           resolvedAuthEmail = lowerEmail;
+          resolvedLoginLabel = lowerEmail;
         }
 
         if (password.length < 6) {
@@ -902,8 +1004,21 @@ export function UsersManager({
 
         toast.success(
           'User account created',
-          `${trimmedName} (${resolvedAuthEmail}) is ready to sign in.`
+          `${trimmedName} (${resolvedLoginLabel || resolvedAuthEmail}) is ready to sign in.`
         );
+
+        if (shouldAddAnother) {
+          setPnoNumber('');
+          setFullName('');
+          setMobile('');
+          setCugNumber('');
+          setDutyPostNote('');
+          setSeatId('');
+          setEmail('');
+          await loadData();
+          requestAnimationFrame(() => fullNameInputRef.current?.focus());
+          return;
+        }
       }
 
       setIsModalOpen(false);
@@ -2313,6 +2428,7 @@ export function UsersManager({
       <Modal
         open={isModalOpen}
         onClose={() => !isSaving && setIsModalOpen(false)}
+        closeOnBackdrop={false}
         title={
           editingProfile
             ? language === 'hi'
@@ -2329,7 +2445,7 @@ export function UsersManager({
               : `Updating ${editingProfile.full_name} (Gazetted)`
             : undefined
         }
-        maxWidthClass="max-w-xl"
+        maxWidthClass="max-w-2xl"
       >
         {!editingProfile && !canCreateAuthUsers && (
           <div className="mb-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
@@ -2341,197 +2457,80 @@ export function UsersManager({
         )}
 
         <form onSubmit={handleSave} className="space-y-4">
-          {!editingProfile && (
-            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                  Login ID Type <span className="text-red-500">*</span>
-                </label>
-                <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                  {(
-                    [
-                      { key: 'PNO', label: 'PNO Number' },
-                      { key: 'CUG', label: 'CUG Number' },
-                      { key: 'OFFICE', label: 'Office Seat Code' },
-                      { key: 'EMAIL', label: 'Email' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      onClick={() => {
-                        setLoginIdType(opt.key);
-                        setEmail('');
-                      }}
-                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                        loginIdType === opt.key
-                          ? 'border-[#0F2744] bg-[#0F2744] text-white'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      {opt.key === 'OFFICE' ? 'Seat / Office Code' : opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                    {loginIdType === 'CUG'
-                      ? '10-Digit CUG Number'
-                      : loginIdType === 'PNO'
-                        ? 'PNO Login ID'
-                        : loginIdType === 'OFFICE'
-                          ? 'Seat / Office Code'
-                          : 'Email (Login ID)'}{' '}
-                    <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type={loginIdType === 'EMAIL' ? 'email' : 'text'}
-                    required
-                    value={email}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setEmail(val);
-                      if (loginIdType === 'PNO') {
-                        setPnoNumber(val.toUpperCase());
+          {/* 1. Role Selection Cards */}
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? '1. भूमिका चुनें (Role)' : '1. Select Role'}{' '}
+              <span className="text-red-500">*</span>
+            </label>
+            <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {ROLE_CARD_META.map((item) => {
+                const selected = role === item.role;
+                const disabled = editingProfile?.role === 'SUPER_ADMIN';
+                return (
+                  <button
+                    key={item.role}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => {
+                      setRole(item.role);
+                      if (item.role !== 'AUTHORITY') {
+                        setSeatId('');
                       }
                     }}
-                    placeholder={
-                      loginIdType === 'CUG'
-                        ? 'e.g. 9454403303'
-                        : loginIdType === 'PNO'
-                          ? 'e.g. 182045678'
-                          : loginIdType === 'OFFICE'
-                            ? 'e.g. CO_CITY, ASP_CITY, smartcell'
-                            : 'e.g. co.city@ayodhyapolice.in'
-                    }
-                    className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-                  />
-                  <p className="mt-1 font-mono text-[11px] text-slate-500">
-                    Auth:{' '}
-                    {loginIdType === 'CUG'
-                      ? `${email.replace(/\D/g, '') || 'XXXXXXXXXX'}@cug.ayodhyapolice.in`
-                      : loginIdType === 'PNO'
-                        ? `${(email.trim() || pnoNumber.trim() || 'pno').toLowerCase().replace(/[^a-z0-9_-]/g, '')}@pno.ayodhyapolice.in`
-                        : loginIdType === 'OFFICE'
-                          ? `${(email.trim() || 'code').toLowerCase().replace(/[^a-z0-9_-]/g, '')}@${role === 'AUTHORITY' ? 'seat' : 'office'}.ayodhyapolice.in`
-                          : email.trim().toLowerCase() || 'name@ayodhyapolice.in'}
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                    Temporary Password <span className="text-red-500">*</span>
-                  </label>
-                  <div className="relative mt-1.5">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Min. 6 characters"
-                      className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-10 pl-3.5 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700"
+                    className={`flex flex-col items-start rounded-xl border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                      selected
+                        ? 'border-[#0F2744] bg-[#0F2744] text-white shadow-sm'
+                        : 'border-slate-200 bg-slate-50/70 text-slate-800 hover:border-slate-300 hover:bg-white'
+                    }`}
+                  >
+                    <span className="text-xs font-semibold leading-tight">
+                      {language === 'hi' ? item.labelHi : item.labelEn}
+                    </span>
+                    <span
+                      className={`mt-0.5 text-[10px] leading-tight ${
+                        selected ? 'text-slate-200' : 'text-slate-500'
+                      }`}
                     >
-                      {showPassword ? (
-                        <EyeOff className="h-4 w-4" />
-                      ) : (
-                        <Eye className="h-4 w-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
+                      {language === 'hi' ? item.hintHi : item.hintEn}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-          )}
+            {editingProfile?.role === 'SUPER_ADMIN' && (
+              <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-700">
+                <Lock className="h-3 w-3" />
+                <span>Protected: SUPER_ADMIN role cannot be demoted.</span>
+              </p>
+            )}
+          </div>
+
+          {/* 2. Basic Details: Full Name & Rank (2-col, never truncated) */}
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                PNO Number{' '}
-                {isPnoOptional ? (
-                  <span className="font-normal normal-case text-slate-500">(Optional)</span>
-                ) : (
-                  <span className="text-red-500">*</span>
-                )}
+                {language === 'hi' ? 'पूरा नाम (Full Name)' : 'Full Name'}{' '}
+                <span className="text-red-500">*</span>
               </label>
               <input
-                type="text"
-                required={!isPnoOptional}
-                value={pnoNumber}
-                onChange={(e) => {
-                  const nextVal = e.target.value.toUpperCase();
-                  setPnoNumber(nextVal);
-                  if (!editingProfile && loginIdType === 'PNO') {
-                    setEmail(nextVal);
-                  }
-                }}
-                placeholder={
-                  isPnoOptional
-                    ? 'Optional for Gazetted Officers'
-                    : 'e.g. 192340567'
-                }
-                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-              />
-              {isPnoOptional && (
-                <p className="mt-1 text-[11px] font-medium text-indigo-700">
-                  Optional for Gazetted; sign in via Seat Code or CUG.
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Full Name <span className="text-red-500">*</span>
-              </label>
-              <input
+                ref={fullNameInputRef}
                 type="text"
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="Officer / Personnel Name"
-                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                {language === 'hi' ? 'मोबाइल नंबर' : 'Mobile Number'}
-              </label>
-              <input
-                type="tel"
-                value={mobile}
-                onChange={(e) => setMobile(e.target.value)}
-                placeholder="10-digit personal mobile"
-                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                placeholder={
+                  language === 'hi'
+                    ? 'अधिकारी / कर्मचारी का नाम'
+                    : 'Officer / Personnel Name'
+                }
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                {language === 'hi' ? 'आधिकारिक CUG' : 'Official CUG'}
-              </label>
-              <input
-                type="tel"
-                value={cugNumber}
-                onChange={(e) => setCugNumber(e.target.value)}
-                placeholder="10-digit official CUG"
-                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Rank
+                {language === 'hi' ? 'पद / रैंक (Rank)' : 'Rank'}
               </label>
               <select
                 value={rankId}
@@ -2550,6 +2549,48 @@ export function UsersManager({
             </div>
           </div>
 
+          {/* 3. PNO & Personal Mobile */}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                {language === 'hi' ? 'पीएनओ नंबर (PNO Number)' : 'PNO Number'}{' '}
+                {isPnoOptional ? (
+                  <span className="font-normal normal-case text-slate-500">
+                    ({language === 'hi' ? 'वैकल्पिक' : 'Optional'})
+                  </span>
+                ) : (
+                  <span className="text-red-500">*</span>
+                )}
+              </label>
+              <input
+                type="text"
+                required={!isPnoOptional}
+                value={pnoNumber}
+                onChange={(e) => setPnoNumber(e.target.value.toUpperCase())}
+                placeholder={
+                  isPnoOptional
+                    ? 'Optional for Gazetted Officers'
+                    : 'e.g. 192340567'
+                }
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                {language === 'hi' ? 'मोबाइल नंबर' : 'Mobile Number'}
+              </label>
+              <input
+                type="tel"
+                value={mobile}
+                onChange={(e) => setMobile(e.target.value)}
+                placeholder="10-digit personal mobile"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* 4. Unit & Work Profile / Section */}
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
@@ -2581,44 +2622,15 @@ export function UsersManager({
 
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                Role <span className="text-red-500">*</span>
-              </label>
-              <select
-                value={role}
-                disabled={editingProfile?.role === 'SUPER_ADMIN'}
-                onChange={(e) => {
-                  const nextRole = e.target.value as UserRole;
-                  setRole(nextRole);
-                  if (nextRole !== 'AUTHORITY') {
-                    setSeatId('');
-                  }
-                }}
-                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
-              >
-                {ROLE_OPTIONS.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-              {editingProfile?.role === 'SUPER_ADMIN' && (
-                <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-700">
-                  <Lock className="h-3 w-3" />
-                  <span>Protected: SUPER_ADMIN role cannot be demoted.</span>
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* Work Profile / Section Assignment */}
-          <div className="grid gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
                 {language === 'hi' ? 'वर्क प्रोफ़ाइल / कार्य-पद' : 'Work Profile / Section'}
               </label>
               <select
                 value={dutyPostCode}
-                onChange={(e) => setDutyPostCode(e.target.value)}
+                onChange={(e) => {
+                  const nextCode = e.target.value;
+                  setDutyPostCode(nextCode);
+                  if (!nextCode) setDutyPostNote('');
+                }}
                 className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               >
                 <option value="">
@@ -2631,43 +2643,254 @@ export function UsersManager({
                 ))}
               </select>
             </div>
+          </div>
+
+          {Boolean(dutyPostCode) && (
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                {language === 'hi' ? 'अनुभाग / चौकी विवरण' : 'Work Profile Note (Optional)'}
+                {language === 'hi' ? 'अनुभाग / चौकी विवरण (वैकल्पिक)' : 'Work Profile Note (Optional)'}
               </label>
               <input
                 type="text"
                 maxLength={120}
                 value={dutyPostNote}
-                disabled={!dutyPostCode}
                 onChange={(e) => setDutyPostNote(e.target.value)}
                 placeholder={
                   language === 'hi'
-                    ? 'जैसे चौकी / अनुभाग का नाम'
-                    : 'e.g. Beat, Desk or Sub-section'
+                    ? 'जैसे चौकी / अनुभाग या बीट का नाम'
+                    : 'e.g. Beat, Chowki, Desk or Sub-section'
                 }
-                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
-              />
-            </div>
-          </div>
-
-          {/* Seat Assignment shown ONLY if Role === AUTHORITY */}
-          {role === 'AUTHORITY' && (
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-                {language === 'hi' ? 'अधिकारी पद (सीट)' : 'Seat Assignment'}
-              </label>
-              <SearchableSelect
-                value={seatId}
-                onChange={setSeatId}
-                options={seatSelectOptions}
-                placeholder="Select Authority Seat..."
-                emptyLabel="Unassigned"
-                searchPlaceholder="Search seat code or title..."
+                className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
               />
             </div>
           )}
 
+          {/* 5. Officer Seat & Official CUG (Shown prominently for AUTHORITY, or CUG edit fallback) */}
+          {role === 'AUTHORITY' ? (
+            <div className="space-y-3 rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-900">
+                {language === 'hi'
+                  ? 'अधिकारी पद व CUG विवरण'
+                  : 'Authority Seat & Official CUG'}
+              </p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    {language === 'hi' ? 'अधिकारी पद (सीट)' : 'Seat Assignment'}
+                  </label>
+                  <SearchableSelect
+                    value={seatId}
+                    onChange={(nextSeatId) => {
+                      setSeatId(nextSeatId);
+                      const picked = seats.find((s) => s.id === nextSeatId);
+                      if (picked?.cug_number && !cugNumber.trim()) {
+                        setCugNumber(picked.cug_number);
+                      }
+                    }}
+                    options={seatSelectOptions}
+                    placeholder="Select Authority Seat..."
+                    emptyLabel="Unassigned"
+                    searchPlaceholder="Search seat code or title..."
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    {language === 'hi' ? 'आधिकारिक CUG' : 'Official CUG'}
+                  </label>
+                  <input
+                    type="tel"
+                    value={cugNumber}
+                    onChange={(e) => setCugNumber(e.target.value)}
+                    placeholder="10-digit official CUG"
+                    className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            editingProfile &&
+            Boolean(cugNumber.trim()) && (
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                  {language === 'hi' ? 'आधिकारिक CUG' : 'Official CUG'}
+                </label>
+                <input
+                  type="tel"
+                  value={cugNumber}
+                  onChange={(e) => setCugNumber(e.target.value)}
+                  placeholder="10-digit official CUG"
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                />
+              </div>
+            )
+          )}
+
+          {/* 6. Password & Auto Login ID (Add Mode Only) */}
+          {!editingProfile && (
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    {language === 'hi' ? 'अस्थायी पासवर्ड (Password)' : 'Temporary Password'}{' '}
+                    <span className="text-red-500">*</span>
+                  </label>
+                  {password !== 'Ayodhya@2026' && (
+                    <button
+                      type="button"
+                      onClick={() => setPassword('Ayodhya@2026')}
+                      className="text-[11px] font-semibold text-[#0F2744] hover:underline"
+                    >
+                      Use Ayodhya@2026
+                    </button>
+                  )}
+                </div>
+                <div className="relative mt-1.5">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Min. 6 characters"
+                    className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-10 pl-3.5 font-mono text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {language === 'hi'
+                    ? 'डिफ़ॉल्ट पासवर्ड Ayodhya@2026 भरा है — आवश्यकतानुसार बदल सकते हैं।'
+                    : 'Pre-filled with Ayodhya@2026 (editable, min. 6 characters).'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-2.5">
+                <p className="text-xs font-medium text-slate-700">
+                  {(() => {
+                    if (loginIdType === 'AUTO') {
+                      const cleanCug = cugNumber.trim()
+                        ? normalizeIndianPhone10(cugNumber)
+                        : null;
+                      const pickedSeat =
+                        role === 'AUTHORITY' && seatId
+                          ? seats.find((s) => s.id === seatId)
+                          : null;
+                      const cleanPno = pnoNumber.trim().toUpperCase();
+                      if (role === 'AUTHORITY') {
+                        if (cleanCug) return `Login ID (Auto): CUG ${cleanCug}`;
+                        if (pickedSeat) return `Login ID (Auto): Seat ${pickedSeat.seat_code}`;
+                        if (cleanPno) return `Login ID (Auto): PNO ${cleanPno}`;
+                        return language === 'hi'
+                          ? 'लॉगिन ID: CUG, सीट कोड या PNO से अपने-आप बनेगा'
+                          : 'Login ID: Auto-created from CUG, Seat, or PNO';
+                      }
+                      if (cleanPno) return `Login ID (Auto): PNO ${cleanPno}`;
+                      return language === 'hi'
+                        ? 'लॉगिन ID: ऊपर दिए PNO से अपने-आप बनेगा'
+                        : 'Login ID: Auto-created from PNO Number';
+                    }
+                    return `Custom Login ID Mode: ${
+                      loginIdType === 'OFFICE' ? 'Seat / Office Code' : loginIdType
+                    }`;
+                  })()}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCustomLogin((prev) => {
+                      const next = !prev;
+                      if (!next) {
+                        setLoginIdType('AUTO');
+                        setEmail('');
+                      }
+                      return next;
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#0F2744] hover:bg-slate-200/60"
+                >
+                  <span>
+                    {language === 'hi' ? 'कस्टम लॉगिन ID' : 'Custom Login ID'}
+                  </span>
+                  {showCustomLogin ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+
+              {showCustomLogin && (
+                <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3">
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                    {(
+                      [
+                        { key: 'AUTO', label: 'Auto' },
+                        { key: 'CUG', label: 'CUG Number' },
+                        { key: 'OFFICE', label: 'Seat / Office' },
+                        { key: 'EMAIL', label: 'Email' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => {
+                          setLoginIdType(opt.key);
+                          setEmail('');
+                        }}
+                        className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                          loginIdType === opt.key
+                            ? 'border-[#0F2744] bg-[#0F2744] text-white'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {loginIdType !== 'AUTO' && (
+                    <div>
+                      <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                        {loginIdType === 'CUG'
+                          ? '10-Digit CUG Number'
+                          : loginIdType === 'OFFICE'
+                            ? 'Seat / Office Code'
+                            : 'Email Address'}{' '}
+                        <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type={loginIdType === 'EMAIL' ? 'email' : 'text'}
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder={
+                          loginIdType === 'CUG'
+                            ? 'e.g. 9454403303'
+                            : loginIdType === 'OFFICE'
+                              ? 'e.g. CO_CITY, smartcell'
+                              : 'e.g. co.city@ayodhyapolice.in'
+                        }
+                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 7. Account Active */}
           <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
             <div>
               <p className="text-sm font-medium text-slate-900">Account Active</p>
@@ -2686,19 +2909,14 @@ export function UsersManager({
             />
           </div>
 
-          <div className="flex justify-end gap-2.5 pt-2">
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={() => setIsModalOpen(false)}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
+          <div className="flex flex-col gap-2.5 pt-2 sm:flex-row sm:items-center sm:justify-end">
             <button
               type="submit"
               disabled={isSaving || (!editingProfile && !canCreateAuthUsers)}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60"
+              onClick={() => {
+                createAnotherRef.current = false;
+              }}
+              className="order-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16365C] disabled:opacity-60 sm:order-3"
             >
               {isSaving && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>
@@ -2711,6 +2929,29 @@ export function UsersManager({
                     : 'Create User'}
               </span>
             </button>
+            {!editingProfile && (
+              <button
+                type="submit"
+                disabled={isSaving || !canCreateAuthUsers}
+                onClick={() => {
+                  createAnotherRef.current = true;
+                }}
+                className="order-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#0F2744]/30 bg-slate-50 px-4 py-2 text-sm font-semibold text-[#0F2744] hover:bg-slate-100 disabled:opacity-60"
+              >
+                <UserPlus className="h-4 w-4" />
+                <span>
+                  {language === 'hi' ? 'बनाएँ व अगला जोड़ें' : 'Create & Add Next'}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => setIsModalOpen(false)}
+              className="order-3 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 sm:order-1"
+            >
+              {language === 'hi' ? 'रद्द करें' : 'Cancel'}
+            </button>
           </div>
         </form>
       </Modal>
@@ -2719,6 +2960,7 @@ export function UsersManager({
       <Modal
         open={Boolean(resetTarget)}
         onClose={() => !isResettingPassword && setResetTarget(null)}
+        closeOnBackdrop={false}
         title={language === 'hi' ? 'पासवर्ड रीसेट करें' : 'Reset User Password'}
         subtitle={
           resetTarget
@@ -2784,6 +3026,7 @@ export function UsersManager({
       <Modal
         open={isBulkModalOpen}
         onClose={() => !isBulkProvisioning && setIsBulkModalOpen(false)}
+        closeOnBackdrop={false}
         title={
           language === 'hi'
             ? 'CUG खाते एक साथ बनाएँ'
@@ -2925,6 +3168,7 @@ export function UsersManager({
       <Modal
         open={isImportModalOpen}
         onClose={() => !isImportingStaff && setIsImportModalOpen(false)}
+        closeOnBackdrop={false}
         title={
           language === 'hi'
             ? 'स्टाफ Excel / CSV बल्क आयात'
@@ -3211,6 +3455,7 @@ export function UsersManager({
       <Modal
         open={Boolean(transferTarget)}
         onClose={() => !isTransferring && setTransferTarget(null)}
+        closeOnBackdrop={false}
         title={language === 'hi' ? '1-क्लिक यूनिट स्थानांतरण' : 'Transfer Personnel Unit'}
         subtitle={
           transferTarget

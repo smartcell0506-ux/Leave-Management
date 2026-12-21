@@ -1,8 +1,13 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { registerEscapeHandler } from '@/lib/ui/escape-stack';
+
+const emptySubscribe = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
 
 interface ModalProps {
   open: boolean;
@@ -10,6 +15,7 @@ interface ModalProps {
   title: string;
   subtitle?: string;
   maxWidthClass?: string;
+  closeOnBackdrop?: boolean;
   children: React.ReactNode;
 }
 
@@ -19,8 +25,21 @@ export function Modal({
   title,
   subtitle,
   maxWidthClass = 'max-w-lg',
+  closeOnBackdrop = true,
   children,
 }: ModalProps) {
+  const isMounted = useSyncExternalStore(
+    emptySubscribe,
+    getClientSnapshot,
+    getServerSnapshot
+  );
+  const onCloseRef = useRef(onClose);
+  const mouseDownOnBackdropRef = useRef(false);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!open) return;
     const html = document.documentElement;
@@ -28,7 +47,7 @@ export function Modal({
     html.dataset.modalLockCount = String(currentCount + 1);
     document.body.style.overflow = 'hidden';
 
-    const removeEsc = registerEscapeHandler(onClose);
+    const removeEsc = registerEscapeHandler(() => onCloseRef.current());
     return () => {
       removeEsc();
       const nextCount = Math.max(0, Number(html.dataset.modalLockCount || '1') - 1);
@@ -37,17 +56,29 @@ export function Modal({
         document.body.style.overflow = '';
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 
-  if (!open) return null;
+  if (!open || !isMounted) return null;
 
-  return (
+  return createPortal(
     <div
       className="sp-modal-backdrop fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-2.5 backdrop-blur-[1px] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        mouseDownOnBackdropRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (
+          closeOnBackdrop &&
+          mouseDownOnBackdropRef.current &&
+          e.target === e.currentTarget
+        ) {
+          onCloseRef.current();
+        }
+        mouseDownOnBackdropRef.current = false;
+      }}
     >
       <div
         className={`sp-modal-panel flex max-h-[90dvh] w-[95vw] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl sm:w-full ${maxWidthClass}`}
@@ -64,7 +95,7 @@ export function Modal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => onCloseRef.current()}
             className="inline-flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
             aria-label="Close modal"
           >
@@ -75,6 +106,7 @@ export function Modal({
           {children}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

@@ -56,7 +56,7 @@ html[data-splash="skip"] #smart-police-splash {
 }
 
 .sp-page-enter {
-  animation: spPageEnter 0.18s ease-out both;
+  animation: spPageEnter 0.16s ease-out;
 }
 
 .sp-progress-bar {

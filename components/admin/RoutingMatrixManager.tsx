@@ -291,6 +291,7 @@ export function RoutingMatrixManager({
       POLICE_LINE: 0,
       WING: 0,
       PESHI: 0,
+      OFFICE: 0,
     };
     for (const u of units) {
       if (u.unit_type in counts) {
@@ -421,7 +422,7 @@ export function RoutingMatrixManager({
               (s) =>
                 s.seat_code === `SHO_${unitSlug}` ||
                 s.seat_code === `INCHARGE_${unitSlug}`
-            ) ?? (unit.unit_type === 'PESHI' ? headClerkSeat : undefined);
+            ) ?? (unit.unit_type === 'OFFICE' ? headClerkSeat : undefined);
 
       const matchingL2 = isAspOfficeUnit
         ? undefined
@@ -813,6 +814,7 @@ export function RoutingMatrixManager({
               { key: 'POLICE_LINE', en: 'Police Line', hi: 'पुलिस लाइन' },
               { key: 'WING', en: 'Wing', hi: 'विंग' },
               { key: 'PESHI', en: 'Peshi', hi: 'पेशी' },
+              { key: 'OFFICE', en: 'Office', hi: 'कार्यालय' },
             ] as const
           ).map((tab) => {
             const active = unitFilter === tab.key;

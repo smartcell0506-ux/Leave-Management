@@ -21,12 +21,12 @@ CREATE TABLE IF NOT EXISTS public.ranks (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- 1.2 Units (Thanas, Peshi, Wings, Reserve Police Line)
+-- 1.2 Units (Thanas, Police Line, Wings, Peshi, Offices)
 CREATE TABLE IF NOT EXISTS public.units (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name_en text NOT NULL,
   name_hi text NOT NULL,
-  unit_type text NOT NULL CHECK (unit_type IN ('THANA', 'PESHI', 'WING', 'POLICE_LINE')),
+  unit_type text NOT NULL CHECK (unit_type IN ('THANA', 'POLICE_LINE', 'WING', 'PESHI', 'OFFICE')),
   is_active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now()
 );

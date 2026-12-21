@@ -87,6 +87,7 @@ const UNIT_TYPE_LABELS: Record<Unit['unit_type'], string> = {
   POLICE_LINE: 'Police Line',
   WING: 'Wing',
   PESHI: 'Peshi',
+  OFFICE: 'Office',
 };
 
 async function fetchSeatsAndOfficers(): Promise<{

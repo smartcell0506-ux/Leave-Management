@@ -1,12 +1,13 @@
-export type UnitType = 'THANA' | 'PESHI' | 'WING' | 'POLICE_LINE';
+export type UnitType = 'THANA' | 'POLICE_LINE' | 'WING' | 'PESHI' | 'OFFICE';
 
 export type DutyPostScope =
   | 'ALL'
   | 'THANA'
   | 'POLICE_LINE'
   | 'THANA_LINE'
+  | 'WING'
   | 'PESHI'
-  | 'WING';
+  | 'OFFICE';
 
 export type AuthorityLevel = 1 | 2 | 3 | 4;
 

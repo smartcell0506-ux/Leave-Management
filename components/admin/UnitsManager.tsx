@@ -31,6 +31,7 @@ import {
 } from '@/components/admin/OfficerSearchCombobox';
 import {
   UNIT_TYPE_META,
+  UNIT_TYPE_ORDER,
   getUnitTypeBadgeClass,
   getUnitTypeLabel,
   getUnitTypeSortRank,
@@ -43,7 +44,8 @@ type FilterCategory =
   | 'THANA'
   | 'POLICE_LINE'
   | 'WING'
-  | 'PESHI';
+  | 'PESHI'
+  | 'OFFICE';
 
 interface ResolvedUnitAuthority {
   hasRoute: boolean;
@@ -132,7 +134,8 @@ function getUnitCategory(unit: Unit): Exclude<FilterCategory, 'ALL' | 'GD_DESKS'
   if (unit.unit_type === 'THANA') return 'THANA';
   if (unit.unit_type === 'POLICE_LINE') return 'POLICE_LINE';
   if (unit.unit_type === 'WING') return 'WING';
-  return 'PESHI';
+  if (unit.unit_type === 'PESHI') return 'PESHI';
+  return 'OFFICE';
 }
 
 function getSeatSuggestionIds(unit: Unit, seats: Seat[]): {
@@ -169,7 +172,11 @@ function getSeatSuggestionIds(unit: Unit, seats: Seat[]): {
   } else if (nameLower.includes('up-112') || nameLower.includes('up 112')) {
     level2Id = findCode(['CO_OFFICE', 'CO_LINES']);
     level3Id = findCode(['ASP_CITY']);
-  } else if (unit.unit_type === 'PESHI' || unit.unit_type === 'WING') {
+  } else if (
+    unit.unit_type === 'PESHI' ||
+    unit.unit_type === 'WING' ||
+    unit.unit_type === 'OFFICE'
+  ) {
     const mapPairs: Array<[string, string, string]> = [
       ['co city', 'CO_CITY', 'ASP_CITY'],
       ['co ayodhya', 'CO_AYODHYA', 'ASP_CITY'],
@@ -344,6 +351,9 @@ export function UnitsManager({
   const [nameHi, setNameHi] = useState('');
   const [unitType, setUnitType] = useState<UnitType>('THANA');
   const [isActive, setIsActive] = useState(true);
+  const [autoSetupNewUnit, setAutoSetupNewUnit] = useState(true);
+  const [createGdMode, setCreateGdMode] = useState<'OWN' | 'POLICE_LINE'>('OWN');
+  const [createCoSeatId, setCreateCoSeatId] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
@@ -505,6 +515,7 @@ export function UnitsManager({
       POLICE_LINE: 0,
       WING: 0,
       PESHI: 0,
+      OFFICE: 0,
     };
     for (const u of activeUnits) {
       if (!u.gd_unit_id) {
@@ -520,7 +531,7 @@ export function UnitsManager({
       units.filter(
         (u) =>
           u.is_active &&
-          (u.unit_type === 'PESHI' || u.unit_type === 'WING') &&
+          (u.unit_type === 'OFFICE' || u.unit_type === 'PESHI' || u.unit_type === 'WING') &&
           !routingByUnitId.has(u.id)
       ),
     [units, routingByUnitId]
@@ -568,11 +579,28 @@ export function UnitsManager({
     });
   }, [units, searchQuery, categoryFilter, specialFilter, routingByUnitId, seatsById, officersById]);
 
+  function getDefaultGdForType(type: UnitType): 'OWN' | 'POLICE_LINE' {
+    return type === 'THANA' || type === 'POLICE_LINE' || type === 'WING'
+      ? 'OWN'
+      : 'POLICE_LINE';
+  }
+
   function openAddModal() {
+    const preselectedType: UnitType =
+      categoryFilter === 'THANA' ||
+      categoryFilter === 'POLICE_LINE' ||
+      categoryFilter === 'WING' ||
+      categoryFilter === 'PESHI' ||
+      categoryFilter === 'OFFICE'
+        ? categoryFilter
+        : 'OFFICE';
     setEditingUnit(null);
     setNameEn('');
     setNameHi('');
-    setUnitType('THANA');
+    setUnitType(preselectedType);
+    setCreateGdMode(getDefaultGdForType(preselectedType));
+    setCreateCoSeatId('');
+    setAutoSetupNewUnit(true);
     setIsActive(true);
     setIsModalOpen(true);
   }
@@ -1077,12 +1105,14 @@ export function UnitsManager({
   async function handleSave(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const trimmedEn = nameEn.trim();
-    const trimmedHi = nameHi.trim();
+    const trimmedHi = nameHi.trim() || trimmedEn;
 
-    if (!trimmedEn || !trimmedHi) {
+    if (!trimmedEn) {
       toast.error(
-        'Validation error',
-        'Both English and Hindi unit names are required.'
+        language === 'hi' ? 'यूनिट का नाम आवश्यक है' : 'Unit Name Required',
+        language === 'hi'
+          ? 'कृपया इकाई / थाना / ऑफिस / विंग का नाम लिखें।'
+          : 'Please enter the English name of the unit.'
       );
       return;
     }
@@ -1120,27 +1150,130 @@ export function UnitsManager({
             .filter(Boolean)
             .join(' | '),
         });
-        toast.success('Unit updated', `${trimmedEn} saved successfully.`);
+        toast.success(
+          language === 'hi' ? 'इकाई अपडेट हो गई' : 'Unit updated',
+          `${trimmedEn} saved successfully.`
+        );
       } else {
+        const duplicate = units.find(
+          (u) => u.name_en.trim().toLowerCase() === trimmedEn.toLowerCase()
+        );
+        if (duplicate) {
+          toast.error(
+            language === 'hi' ? 'यूनिट पहले से मौजूद है' : 'Unit Already Exists',
+            `${duplicate.name_en} (${getUnitTypeLabel(duplicate.unit_type, language)}) is already in the directory.`
+          );
+          setIsSaving(false);
+          return;
+        }
+
+        const policeLinesUnit =
+          units.find((u) => u.is_active && u.unit_type === 'POLICE_LINE') ??
+          units.find((u) => u.is_active && u.name_en.toLowerCase().includes('police lines')) ??
+          null;
+
+        const nextGdUnitId =
+          autoSetupNewUnit && createGdMode === 'POLICE_LINE' && policeLinesUnit
+            ? policeLinesUnit.id
+            : null;
+
         const { data: createdUnit, error } = await supabase
           .from('units')
           .insert({
             name_en: trimmedEn,
             name_hi: trimmedHi,
             unit_type: unitType,
+            gd_unit_id: nextGdUnitId,
             is_active: isActive,
           })
-          .select('id')
+          .select('*')
           .single();
         if (error) throw error;
+
+        const inserted = createdUnit as Unit;
+        let autoConfiguredNote = '';
+
+        if (autoSetupNewUnit && inserted?.id) {
+          const suggested = getSeatSuggestionIds(inserted, seats);
+          const resolvedL4Id =
+            suggested.level4Id || level4Seats[0]?.id || '';
+
+          if (resolvedL4Id) {
+            const nameLower = inserted.name_en.toLowerCase();
+            const isSeniorPeshi =
+              inserted.unit_type === 'PESHI' &&
+              (nameLower.startsWith('co ') ||
+                nameLower.startsWith('addl. sp') ||
+                nameLower.startsWith('sp '));
+
+            let resolvedL1SeatId: string | null = null;
+            if (!isSeniorPeshi) {
+              const autoFill = buildSeatAutoFill(inserted, 1);
+              const existingL1 = seatsByCode.get(autoFill.seatCode.toUpperCase());
+              if (existingL1) {
+                resolvedL1SeatId = existingL1.id;
+              } else {
+                const { data: existingCheck } = await supabase
+                  .from('seats')
+                  .select('id')
+                  .eq('seat_code', autoFill.seatCode)
+                  .maybeSingle();
+
+                if (existingCheck?.id) {
+                  resolvedL1SeatId = existingCheck.id;
+                } else {
+                  const { data: createdSeat, error: seatErr } = await supabase
+                    .from('seats')
+                    .insert({
+                      seat_code: autoFill.seatCode,
+                      title_en: autoFill.titleEn,
+                      title_hi: autoFill.titleHi,
+                      authority_level: 1,
+                    })
+                    .select('id')
+                    .single();
+                  if (!seatErr && createdSeat?.id) {
+                    resolvedL1SeatId = createdSeat.id as string;
+                  }
+                }
+              }
+            }
+
+            const resolvedL2Id = createCoSeatId || suggested.level2Id || null;
+            const resolvedL3Id = suggested.level3Id || null;
+
+            const { error: routeErr } = await supabase
+              .from('routing_matrix')
+              .upsert(
+                {
+                  unit_id: inserted.id,
+                  level_1_seat_id: resolvedL1SeatId,
+                  level_2_seat_id: resolvedL2Id,
+                  level_3_seat_id: resolvedL3Id,
+                  level_4_seat_id: resolvedL4Id,
+                },
+                { onConflict: 'unit_id' }
+              );
+            if (!routeErr) {
+              autoConfiguredNote =
+                language === 'hi'
+                  ? ' (प्रभारी सीट, रूटिंग व जीडी स्वतः सेट)'
+                  : ' (Incharge Seat, Routing & GD ready)';
+            }
+          }
+        }
+
         void recordAdminAuditLog({
           actionType: 'UNIT_CREATED',
           entityType: 'UNIT',
-          entityId: (createdUnit as { id?: string } | null)?.id ?? null,
+          entityId: inserted?.id ?? null,
           targetLabel: trimmedEn,
-          details: `Type: ${unitType} | Active: ${isActive}`,
+          details: `Type: ${unitType} | Active: ${isActive}${autoConfiguredNote}`,
         });
-        toast.success('Unit created', `${trimmedEn} added to directory.`);
+        toast.success(
+          language === 'hi' ? 'नई इकाई जुड़ गई' : 'Unit added',
+          `${trimmedEn}${autoConfiguredNote}`
+        );
       }
 
       setIsModalOpen(false);
@@ -1224,8 +1357,8 @@ export function UnitsManager({
             <Layers className="h-4 w-4 text-amber-700" />
             <span>
               {language === 'hi'
-                ? 'अपूर्ण पेशी / विंग एक साथ सेट करें'
-                : 'Bulk Configure Peshi / Wings'}
+                ? 'अपूर्ण ऑफिस / विंग एक साथ सेट करें'
+                : 'Bulk Configure Offices / Wings'}
             </span>
             {unconfiguredSspBranches.length > 0 && (
               <span className="rounded-full bg-amber-200 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-950">
@@ -1240,7 +1373,9 @@ export function UnitsManager({
             className="inline-flex min-h-[40px] items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#0F2744] px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#16365C] sm:h-9 sm:min-h-0"
           >
             <Plus className="h-4 w-4" />
-            <span>{language === 'hi' ? 'नई इकाई जोड़ें' : 'Add Unit'}</span>
+            <span>
+              {language === 'hi' ? 'थाना / ऑफिस / विंग जोड़ें' : 'Add Thana / Office / Wing'}
+            </span>
           </button>
         </div>
       </div>
@@ -1256,6 +1391,7 @@ export function UnitsManager({
               { key: 'POLICE_LINE', en: 'Police Line', hi: 'पुलिस लाइन' },
               { key: 'WING', en: 'Wings', hi: 'विंग' },
               { key: 'PESHI', en: 'Peshi', hi: 'पेशी' },
+              { key: 'OFFICE', en: 'Offices', hi: 'कार्यालय' },
             ] as const
           ).map((tab) => {
             const active = categoryFilter === tab.key;
@@ -2016,20 +2152,24 @@ export function UnitsManager({
       <Modal
         open={isBulkSspModalOpen}
         onClose={() => !isRunningBulkSsp && setIsBulkSspModalOpen(false)}
-        title="Bulk Configure Unconfigured Peshi / Wing Units"
+        title={
+          language === 'hi'
+            ? 'अपूर्ण ऑफिस / विंग एक साथ कॉन्फ़िगर करें'
+            : 'Bulk Configure Unconfigured Offices / Wings'
+        }
         maxWidthClass="max-w-lg"
       >
         <form onSubmit={handleBulkConfigureSsp} className="space-y-4">
           {unconfiguredSspBranches.length === 0 ? (
             <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-              <p className="font-semibold">All Peshi &amp; Wing Units Configured</p>
+              <p className="font-semibold">All Offices, Peshi &amp; Wings Configured</p>
             </div>
           ) : (
             <>
               <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-950">
                 <p className="font-semibold">
-                  {unconfiguredSspBranches.length} Peshi / Wing unit(s) currently have no routing matrix:
+                  {unconfiguredSspBranches.length} Office / Peshi / Wing unit(s) currently have no routing matrix:
                 </p>
                 <p className="mt-1 max-h-24 overflow-y-auto text-[11px] leading-relaxed text-amber-800">
                   {unconfiguredSspBranches.map((u) => u.name_en).join(' · ')}
@@ -2124,52 +2264,164 @@ export function UnitsManager({
       <Modal
         open={isModalOpen}
         onClose={() => !isSaving && setIsModalOpen(false)}
-        title={editingUnit ? 'Edit Unit' : 'Add New Unit'}
+        title={
+          editingUnit
+            ? language === 'hi'
+              ? 'इकाई विवरण संपादित करें'
+              : 'Edit Unit'
+            : language === 'hi'
+              ? 'नया थाना / ऑफिस / विंग जोड़ें'
+              : 'Add Thana / Office / Wing'
+        }
       >
         <form onSubmit={handleSave} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              English Name <span className="text-red-500">*</span>
+              {language === 'hi' ? 'प्रकार चुनें (Unit Type)' : 'Unit Type'}{' '}
+              <span className="text-red-500">*</span>
+            </label>
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+              {UNIT_TYPE_ORDER.map((t) => {
+                const selected = unitType === t;
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => {
+                      setUnitType(t);
+                      if (!editingUnit) {
+                        setCreateGdMode(getDefaultGdForType(t));
+                      }
+                    }}
+                    className={`rounded-xl border px-2.5 py-2 text-center text-xs font-semibold transition-all ${
+                      selected
+                        ? 'border-[#0F2744] bg-[#0F2744] text-white shadow-xs'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {language === 'hi' ? UNIT_TYPE_META[t].hi : UNIT_TYPE_META[t].en}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
+              {language === 'hi' ? 'नाम (अंग्रेज़ी में) *' : 'Unit Name (English) *'}
             </label>
             <input
               type="text"
               required
               value={nameEn}
               onChange={(e) => setNameEn(e.target.value)}
-              placeholder="e.g. Kotwali Nagar"
+              placeholder={
+                unitType === 'THANA'
+                  ? 'e.g. Thana Kotwali / Cyber Thana'
+                  : unitType === 'WING'
+                    ? 'e.g. Fire Service / Water Police Wing'
+                    : unitType === 'PESHI'
+                      ? 'e.g. CO City Office'
+                      : unitType === 'POLICE_LINE'
+                        ? 'e.g. Reserve Police Lines'
+                        : 'e.g. Narcotics Cell / Special Office'
+              }
               className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
             />
           </div>
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              Hindi Name <span className="text-red-500">*</span>
+              {language === 'hi'
+                ? 'हिन्दी नाम (वैकल्पिक — खाली छोड़ने पर ऊपर वाला नाम रहेगा)'
+                : 'Hindi Name (Optional — defaults to English if blank)'}
             </label>
             <input
               type="text"
-              required
               value={nameHi}
               onChange={(e) => setNameHi(e.target.value)}
-              placeholder="उदा. कोतवाली नगर"
+              placeholder={
+                unitType === 'THANA'
+                  ? 'उदा. थाना कोतवाली'
+                  : unitType === 'WING'
+                    ? 'उदा. फायर सर्विस'
+                    : 'उदा. कार्यालय / प्रकोष्ठ नाम'
+              }
               className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700">
-              Unit Type <span className="text-red-500">*</span>
-            </label>
-            <select
-              value={unitType}
-              onChange={(e) => setUnitType(e.target.value as UnitType)}
-              className="mt-1.5 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#0F2744] focus:outline-none"
-            >
-              <option value="THANA">{UNIT_TYPE_META.THANA.fullEn}</option>
-              <option value="PESHI">{UNIT_TYPE_META.PESHI.fullEn}</option>
-              <option value="WING">{UNIT_TYPE_META.WING.fullEn}</option>
-              <option value="POLICE_LINE">{UNIT_TYPE_META.POLICE_LINE.fullEn}</option>
-            </select>
-          </div>
+          {!editingUnit && (
+            <div className="space-y-3 rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3.5">
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#0F2744]">
+                  {language === 'hi'
+                    ? 'अधिकारी सीट, रूटिंग व जीडी स्वतः तैयार करें'
+                    : 'Auto-setup Officer Seat, Routing & GD Desk'}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={autoSetupNewUnit}
+                  onChange={(e) => setAutoSetupNewUnit(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0F2744]"
+                />
+              </label>
+
+              {autoSetupNewUnit && (
+                <div className="grid gap-3 pt-1 sm:grid-cols-2">
+                  <div>
+                    <p className="text-[11px] font-semibold text-slate-600">
+                      {language === 'hi' ? 'जीडी डेस्क' : 'GD Desk'}
+                    </p>
+                    <div className="mt-1 grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setCreateGdMode('OWN')}
+                        className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold ${
+                          createGdMode === 'OWN'
+                            ? 'border-[#0F2744] bg-[#0F2744] text-white'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        {language === 'hi' ? 'अपना GD' : 'Own GD'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCreateGdMode('POLICE_LINE')}
+                        className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold ${
+                          createGdMode === 'POLICE_LINE'
+                            ? 'border-[#0F2744] bg-[#0F2744] text-white'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        {language === 'hi' ? 'पुलिस लाइन GD' : 'Lines GD'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600">
+                      {language === 'hi' ? 'CO / क्षेत्र (वैकल्पिक)' : 'CO Circle (Optional)'}
+                    </label>
+                    <select
+                      value={createCoSeatId}
+                      onChange={(e) => setCreateCoSeatId(e.target.value)}
+                      className="mt-1 min-h-[34px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-800 focus:border-[#0F2744] focus:outline-none"
+                    >
+                      <option value="">
+                        {language === 'hi' ? 'स्वतः चुनें (Auto)' : 'Auto-detect'}
+                      </option>
+                      {level2Seats.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {language === 'hi' ? s.title_hi : s.title_en}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
             <div>

@@ -40,6 +40,7 @@ import { LeaveMotionCard } from '@/components/LeaveMotionCard';
 import { AttachmentViewButton } from '@/components/ui/AttachmentViewButton';
 import { Modal } from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
+import { getUnitTypeLabel } from '@/lib/unit-types';
 import {
   addDaysToYmd,
   downloadCsv,
@@ -1237,23 +1238,7 @@ export function MasterLeaveTrackerView({
             <option value="ALL">All Units / Thanas</option>
             {(data?.units ?? []).map((u) => (
               <option key={u.id} value={u.id}>
-                {u.name_en} (
-                {u.unit_type === 'THANA'
-                  ? language === 'hi'
-                    ? 'थाना'
-                    : 'Thana'
-                  : u.unit_type === 'POLICE_LINE'
-                    ? language === 'hi'
-                      ? 'पुलिस लाइन'
-                      : 'Police Line'
-                    : u.unit_type === 'WING'
-                      ? language === 'hi'
-                        ? 'विंग'
-                        : 'Wing'
-                      : language === 'hi'
-                        ? 'पेशी'
-                        : 'Peshi'}
-                )
+                {u.name_en} ({getUnitTypeLabel(u.unit_type, language)})
               </option>
             ))}
           </select>

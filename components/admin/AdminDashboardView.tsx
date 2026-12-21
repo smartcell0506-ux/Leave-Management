@@ -63,7 +63,7 @@ import type {
   Unit,
 } from '@/types/database';
 
-type UnitLoadFilter = 'ALL' | 'THANA' | 'POLICE_LINE' | 'WING' | 'PESHI';
+type UnitLoadFilter = 'ALL' | 'THANA' | 'POLICE_LINE' | 'WING' | 'PESHI' | 'OFFICE';
 
 type ProfileSnippet = Pick<
   Profile,
@@ -1216,6 +1216,7 @@ export function AdminDashboardView() {
                 { key: 'POLICE_LINE' as const, labelEn: 'Police Line', labelHi: 'पुलिस लाइन' },
                 { key: 'WING' as const, labelEn: 'Wing', labelHi: 'विंग' },
                 { key: 'PESHI' as const, labelEn: 'Peshi', labelHi: 'पेशी' },
+                { key: 'OFFICE' as const, labelEn: 'Office', labelHi: 'कार्यालय' },
               ].map((tab) => (
                 <button
                   key={tab.key}

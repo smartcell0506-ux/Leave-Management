@@ -5,6 +5,7 @@ export const UNIT_TYPE_ORDER: UnitType[] = [
   'POLICE_LINE',
   'WING',
   'PESHI',
+  'OFFICE',
 ];
 
 export const UNIT_TYPE_META: Record<
@@ -37,18 +38,26 @@ export const UNIT_TYPE_META: Record<
   WING: {
     en: 'Wing',
     hi: 'विंग',
-    fullEn: 'WING (Traffic / UP-112 / Special Wing)',
-    fullHi: 'विशेष विंग (Traffic / UP-112 / अन्य)',
+    fullEn: 'WING (Traffic / UP-112 / Radio / Fire)',
+    fullHi: 'विंग (Traffic / UP-112 / Radio / Fire)',
     badgeClass: 'border-emerald-200 bg-emerald-50 text-emerald-700',
     sortRank: 2,
   },
   PESHI: {
     en: 'Peshi',
     hi: 'पेशी',
-    fullEn: 'PESHI (CO / Addl. SP / HQ Cells)',
-    fullHi: 'पेशी (सीओ / अपर पु०अ० / प्रकोष्ठ)',
+    fullEn: 'PESHI (CO / Addl. SP Office)',
+    fullHi: 'पेशी (सीओ / अपर पु०अ० कार्यालय)',
     badgeClass: 'border-violet-200 bg-violet-50 text-violet-700',
     sortRank: 3,
+  },
+  OFFICE: {
+    en: 'Office',
+    hi: 'कार्यालय',
+    fullEn: 'OFFICE (HQ Cell / Branch / Specialized Office)',
+    fullHi: 'कार्यालय (प्रकोष्ठ / शाखा / कार्यालय)',
+    badgeClass: 'border-slate-200 bg-slate-100 text-slate-700',
+    sortRank: 4,
   },
 };
 
@@ -58,7 +67,7 @@ export function getUnitTypeLabel(
 ): string {
   const meta = unitType ? UNIT_TYPE_META[unitType as UnitType] : undefined;
   if (!meta) {
-    return language === 'hi' ? 'पेशी' : 'Peshi';
+    return language === 'hi' ? 'कार्यालय' : 'Office';
   }
   return language === 'hi' ? meta.hi : meta.en;
 }
@@ -67,7 +76,7 @@ export function getUnitTypeBadgeClass(
   unitType: UnitType | string | null | undefined
 ): string {
   const meta = unitType ? UNIT_TYPE_META[unitType as UnitType] : undefined;
-  return meta?.badgeClass ?? 'border-slate-200 bg-slate-50 text-slate-600';
+  return meta?.badgeClass ?? 'border-slate-200 bg-slate-100 text-slate-700';
 }
 
 export function getUnitTypeSortRank(
@@ -86,8 +95,9 @@ export const DUTY_POST_SCOPE_OPTIONS: Array<{
   { value: 'POLICE_LINE', en: 'Reserve Police Line Only', hi: 'केवल रिजर्व पुलिस लाइन' },
   { value: 'THANA', en: 'Thanas Only', hi: 'केवल थाने' },
   { value: 'THANA_LINE', en: 'Thana & Police Line', hi: 'थाना व पुलिस लाइन' },
-  { value: 'WING', en: 'Operational Wings Only', hi: 'केवल विंग' },
-  { value: 'PESHI', en: 'Peshi / HQ Cells Only', hi: 'केवल पेशी' },
+  { value: 'WING', en: 'Wings Only (Traffic / UP-112 / Radio / Fire)', hi: 'केवल विंग' },
+  { value: 'PESHI', en: 'CO / Addl. SP Peshi Only', hi: 'केवल CO / Addl. SP पेशी' },
+  { value: 'OFFICE', en: 'Offices / HQ Cells Only', hi: 'केवल कार्यालय / प्रकोष्ठ' },
 ];
 
 export function getDutyPostScopeLabel(
@@ -126,6 +136,7 @@ export function getDefaultDutyPostScopeForUnit(
   if (unitType === 'THANA') return 'THANA';
   if (unitType === 'WING') return 'WING';
   if (unitType === 'PESHI') return 'PESHI';
+  if (unitType === 'OFFICE') return 'OFFICE';
   return 'ALL';
 }
 

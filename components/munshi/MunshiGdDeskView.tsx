@@ -32,6 +32,7 @@ import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import { TableSkeleton } from '@/components/ui/TableSkeleton';
 import { LeavePassModal } from '@/components/pass/LeavePassModal';
 import { UnitDutiesWorkspace } from '@/components/duties/UnitDutiesWorkspace';
+import { getUnitTypeLabel } from '@/lib/unit-types';
 import {
   resolveMunshiCoveredUnits,
   type CoveredUnitSnippet,
@@ -607,23 +608,10 @@ export function MunshiGdDeskView() {
         .map((u) => ({
           value: u.id,
           label: language === 'hi' ? u.name_hi : u.name_en,
-          sublabel: `${language === 'hi' ? u.name_en : u.name_hi} · ${
-            u.unit_type === 'THANA'
-              ? language === 'hi'
-                ? 'थाना'
-                : 'Thana'
-              : u.unit_type === 'POLICE_LINE'
-                ? language === 'hi'
-                  ? 'पुलिस लाइन'
-                  : 'Police Line'
-                : u.unit_type === 'WING'
-                  ? language === 'hi'
-                    ? 'विंग'
-                    : 'Wing'
-                  : language === 'hi'
-                    ? 'पेशी'
-                    : 'Peshi'
-          }`,
+          sublabel: `${language === 'hi' ? u.name_en : u.name_hi} · ${getUnitTypeLabel(
+            u.unit_type,
+            language
+          )}`,
         })),
     [units, selectedTransferSourceUnitId, language]
   );
@@ -1688,21 +1676,7 @@ export function MunshiGdDeskView() {
                               </div>
                               {otherUnit && (
                                 <p className="mt-0.5 text-[10px] text-slate-400">
-                                  {otherUnit.unit_type === 'THANA'
-                                    ? language === 'hi'
-                                      ? 'थाना'
-                                      : 'Thana'
-                                    : otherUnit.unit_type === 'POLICE_LINE'
-                                      ? language === 'hi'
-                                        ? 'पुलिस लाइन'
-                                        : 'Police Line'
-                                      : otherUnit.unit_type === 'WING'
-                                        ? language === 'hi'
-                                          ? 'विंग'
-                                          : 'Wing'
-                                        : language === 'hi'
-                                          ? 'पेशी'
-                                          : 'Peshi'}
+                                  {getUnitTypeLabel(otherUnit.unit_type, language)}
                                 </p>
                               )}
                             </td>

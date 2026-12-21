@@ -65,7 +65,7 @@ import type {
   Unit,
 } from '@/types/database';
 
-type UnitScopeTab = 'THANA' | 'POLICE_LINE' | 'WING' | 'PESHI' | 'ALL';
+type UnitScopeTab = 'THANA' | 'POLICE_LINE' | 'WING' | 'PESHI' | 'OFFICE' | 'ALL';
 type LeaveCountMode = 'OUT' | 'OUT_AND_APPROVED';
 
 type UnitRowSnippet = Pick<
@@ -364,12 +364,13 @@ function parseUnitScopeTab(val?: string, hasSearch?: boolean): UnitScopeTab {
     upper === 'POLICE_LINE' ||
     upper === 'WING' ||
     upper === 'PESHI' ||
+    upper === 'OFFICE' ||
     upper === 'ALL'
   ) {
     return upper;
   }
   if (upper === 'OFFICES') {
-    return 'POLICE_LINE';
+    return 'OFFICE';
   }
   return hasSearch ? 'ALL' : 'THANA';
 }
@@ -1375,6 +1376,7 @@ export function ForceStrengthBoardView({
                   { key: 'POLICE_LINE', en: 'Police Line', hi: 'पुलिस लाइन' },
                   { key: 'WING', en: 'Wings', hi: 'विंग' },
                   { key: 'PESHI', en: 'Peshi', hi: 'पेशी' },
+                  { key: 'OFFICE', en: 'Offices', hi: 'कार्यालय' },
                 ] as const
               ).map((tab) => {
                 const active = unitTab === tab.key;

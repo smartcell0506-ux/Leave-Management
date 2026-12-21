@@ -23,8 +23,9 @@ const ALLOWED_POST_SCOPES = new Set<DutyPostScope>([
   'THANA',
   'POLICE_LINE',
   'THANA_LINE',
-  'PESHI',
   'WING',
+  'PESHI',
+  'OFFICE',
 ]);
 
 export async function GET(request: Request) {

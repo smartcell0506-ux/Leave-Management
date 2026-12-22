@@ -32,7 +32,7 @@ async function loadPublicPass(id: string): Promise<{
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
-  const { data, error } = await anonClient.rpc('get_public_leave_pass', {
+  const { data, error } = await anonClient.rpc('get_public_leave_pass_v2', {
     p_app_id: id,
   });
 
@@ -208,33 +208,50 @@ export default async function VerifyPassPage({
 
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Departure Eligible
+                  {pass.is_ministerial
+                    ? 'Leave Starts (Non-GD)'
+                    : 'Departure Eligible'}
                 </p>
                 <p className="mt-0.5 text-xs font-semibold text-emerald-700">
-                  {pass.departure_eligible_at
-                    ? `After ${formatTimestampIst(pass.departure_eligible_at, 'en')}`
-                    : `After ${formatShortDate(depDayYmd, 'en')}, 12:00 PM IST`}
+                  {pass.is_ministerial
+                    ? `${formatShortDate(pass.start_date, 'en')}, Morning (No GD)`
+                    : pass.departure_eligible_at
+                      ? `After ${formatTimestampIst(pass.departure_eligible_at, 'en')}`
+                      : `After ${formatShortDate(depDayYmd, 'en')}, 12:00 PM IST`}
                 </p>
               </div>
 
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Return Deadline
+                  {pass.is_ministerial ? 'Auto Duty Return' : 'Return Deadline'}
                 </p>
                 <p className="mt-0.5 text-xs font-semibold text-amber-700">
-                  Before {formatShortDate(retDayYmd, 'en')}, 12:00 PM IST
+                  {pass.is_ministerial
+                    ? `${formatShortDate(retDayYmd, 'en')}, Morning (Auto — No GD)`
+                    : `Before ${formatShortDate(retDayYmd, 'en')}, 12:00 PM IST`}
                 </p>
               </div>
 
-              {pass.gd_departure_no && (
+              {pass.is_ministerial ? (
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    GD Departure No.
+                    Leave Cadre Mode
                   </p>
-                  <p className="mt-0.5 font-mono text-xs font-semibold text-slate-800">
-                    {pass.gd_departure_no}
+                  <p className="mt-0.5 font-mono text-xs font-semibold text-indigo-800">
+                    N/A — Non-GD Ministerial Cadre (Auto)
                   </p>
                 </div>
+              ) : (
+                pass.gd_departure_no && (
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      GD Departure No.
+                    </p>
+                    <p className="mt-0.5 font-mono text-xs font-semibold text-slate-800">
+                      {pass.gd_departure_no}
+                    </p>
+                  </div>
+                )
               )}
 
               <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">

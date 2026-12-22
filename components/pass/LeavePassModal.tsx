@@ -191,7 +191,7 @@ async function capturePassCanvas(passElement: HTMLElement): Promise<HTMLCanvasEl
 
 async function fetchPublicPassData(applicationId: string): Promise<PublicLeavePass | null> {
   const supabase = createClient();
-  const { data, error } = await supabase.rpc('get_public_leave_pass', {
+  const { data, error } = await supabase.rpc('get_public_leave_pass_v2', {
     p_app_id: applicationId,
   });
   if (error) throw error;
@@ -605,32 +605,42 @@ function LeavePassModalBody({
 
                 <div className="rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                    रवानगी पात्रता / Departure Eligible
+                    {pass.is_ministerial
+                      ? 'अवकाश प्रारंभ / Leave Starts (Non-GD)'
+                      : 'रवानगी पात्रता / Departure Eligible'}
                   </p>
                   <p className="mt-0.5 text-xs font-bold text-emerald-800">
-                    {pass.departure_eligible_at
-                      ? formatTimestampIst(pass.departure_eligible_at, 'en')
-                      : `${formatShortDate(depDayYmd, 'hi')}, 12:00 PM के बाद (After ${formatShortDate(depDayYmd, 'en')}, 12:00 PM)`}
+                    {pass.is_ministerial
+                      ? `${formatShortDate(pass.start_date, 'hi')}, सुबह से (${formatShortDate(pass.start_date, 'en')}, Morning)`
+                      : pass.departure_eligible_at
+                        ? formatTimestampIst(pass.departure_eligible_at, 'en')
+                        : `${formatShortDate(depDayYmd, 'hi')}, 12:00 PM के बाद (After ${formatShortDate(depDayYmd, 'en')}, 12:00 PM)`}
                   </p>
                 </div>
 
                 <div className="rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                    आमद की अंतिम समय-सीमा / Return Deadline
+                    {pass.is_ministerial
+                      ? 'ड्यूटी पर स्वतः आमद / Auto Duty Return'
+                      : 'आमद की अंतिम समय-सीमा / Return Deadline'}
                   </p>
                   <p className="mt-0.5 text-xs font-bold text-amber-800">
-                    {formatShortDate(retDayYmd, 'hi')}, 12:00 PM से पहले (Before{' '}
-                    {formatShortDate(retDayYmd, 'en')}, 12:00 PM)
+                    {pass.is_ministerial
+                      ? `${formatShortDate(retDayYmd, 'hi')}, सुबह स्वतः वापसी (${formatShortDate(retDayYmd, 'en')}, Morning Auto)`
+                      : `${formatShortDate(retDayYmd, 'hi')}, 12:00 PM से पहले (Before ${formatShortDate(retDayYmd, 'en')}, 12:00 PM)`}
                   </p>
                 </div>
 
                 <div className="rounded-lg border border-slate-300 px-3.5 py-2 sm:col-span-2 print:col-span-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                    जीडी संख्या / GD Entry No.
+                    {pass.is_ministerial
+                      ? 'अवकाश संवर्ग / Leave Mode'
+                      : 'जीडी संख्या / GD Entry No.'}
                   </p>
                   <p className="mt-0.5 font-mono text-xs font-semibold text-slate-900">
-                    Dep: {pass.gd_departure_no || 'Pending'}
-                    {pass.gd_return_no ? ` · Ret: ${pass.gd_return_no}` : ''}
+                    {pass.is_ministerial
+                      ? 'लागू नहीं — मिनिस्ट्रियल संवर्ग (स्वतः रवानगी व स्वतः आमद) / N/A — Non-GD Ministerial Cadre (Auto)'
+                      : `Dep: ${pass.gd_departure_no || 'Pending'}${pass.gd_return_no ? ` · Ret: ${pass.gd_return_no}` : ''}`}
                   </p>
                 </div>
 

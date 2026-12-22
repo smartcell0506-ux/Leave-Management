@@ -217,6 +217,7 @@ export function LeaveRulesManager() {
   const [rankNameHi, setRankNameHi] = useState('');
   const [rankCode, setRankCode] = useState('');
   const [rankIsGazetted, setRankIsGazetted] = useState(false);
+  const [rankIsMinisterial, setRankIsMinisterial] = useState(false);
   const [rankIsActive, setRankIsActive] = useState(true);
   const [isRankSaving, setIsRankSaving] = useState(false);
 
@@ -731,6 +732,7 @@ export function LeaveRulesManager() {
     setRankNameHi('');
     setRankCode('');
     setRankIsGazetted(false);
+    setRankIsMinisterial(false);
     setRankIsActive(true);
     setIsRankModalOpen(true);
   }
@@ -741,6 +743,7 @@ export function LeaveRulesManager() {
     setRankNameHi(rank.name_hi);
     setRankCode(rank.code);
     setRankIsGazetted(rank.is_gazetted);
+    setRankIsMinisterial(Boolean(rank.is_ministerial));
     setRankIsActive(rank.is_active);
     setIsRankModalOpen(true);
   }
@@ -774,6 +777,7 @@ export function LeaveRulesManager() {
             name_hi: trimmedHi,
             code: normalizedCode,
             is_gazetted: rankIsGazetted,
+            is_ministerial: rankIsMinisterial,
             is_active: rankIsActive,
           })
           .eq('id', editingRankId)
@@ -796,6 +800,7 @@ export function LeaveRulesManager() {
             name_hi: trimmedHi,
             code: normalizedCode,
             is_gazetted: rankIsGazetted,
+            is_ministerial: rankIsMinisterial,
             is_active: rankIsActive,
           })
           .select('*')
@@ -1935,6 +1940,13 @@ export function LeaveRulesManager() {
                                   ? 'अराजपत्रित'
                                   : 'Non-Gazetted'}
                             </span>
+                            {rank.is_ministerial && (
+                              <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                {language === 'hi'
+                                  ? 'मिनिस्ट्रियल (गैर-जीडी)'
+                                  : 'Ministerial (Non-GD)'}
+                              </span>
+                            )}
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
@@ -2018,13 +2030,24 @@ export function LeaveRulesManager() {
                               </span>
                             </td>
                             <td className="px-4 py-3 text-xs text-slate-600">
-                              {rank.is_gazetted
-                                ? language === 'hi'
-                                  ? 'राजपत्रित'
-                                  : 'Gazetted'
-                                : language === 'hi'
-                                  ? 'अराजपत्रित'
-                                  : 'Non-Gazetted'}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span>
+                                  {rank.is_gazetted
+                                    ? language === 'hi'
+                                      ? 'राजपत्रित'
+                                      : 'Gazetted'
+                                    : language === 'hi'
+                                      ? 'अराजपत्रित'
+                                      : 'Non-Gazetted'}
+                                </span>
+                                {rank.is_ministerial && (
+                                  <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                    {language === 'hi'
+                                      ? 'मिनिस्ट्रियल (गैर-जीडी)'
+                                      : 'Ministerial (Non-GD)'}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="px-4 py-3">
                               <button
@@ -2312,7 +2335,7 @@ export function LeaveRulesManager() {
             />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900">
               <span>Is Gazetted</span>
               <input
@@ -2320,6 +2343,16 @@ export function LeaveRulesManager() {
                 checked={rankIsGazetted}
                 onChange={(e) => setRankIsGazetted(e.target.checked)}
                 className="h-4 w-4 rounded border-slate-300 text-[#0F2744]"
+              />
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50/50 px-3.5 py-2.5 text-sm font-medium text-indigo-950">
+              <span>Ministerial (Non-GD)</span>
+              <input
+                type="checkbox"
+                checked={rankIsMinisterial}
+                onChange={(e) => setRankIsMinisterial(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-indigo-700"
               />
             </label>
 

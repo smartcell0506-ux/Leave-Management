@@ -48,6 +48,7 @@ interface ApplicantLeaveModalsProps {
   routingByUnitId: Record<string, RoutingMatrix>;
   logsByApp: Record<string, ApprovalLog[]>;
   rules?: LeaveRule[];
+  isMinisterial?: boolean;
   trackingApp: LeaveApplication | null;
   onCloseTracking: () => void;
   withdrawTarget: LeaveApplication | null;
@@ -74,6 +75,7 @@ export function ApplicantLeaveModals({
   routingByUnitId,
   logsByApp,
   rules = [],
+  isMinisterial = false,
   trackingApp,
   onCloseTracking,
   withdrawTarget,
@@ -108,8 +110,17 @@ export function ApplicantLeaveModals({
       seatsById,
       rules,
       language,
+      isMinisterial,
     });
-  }, [trackingApp, routingByUnitId, logsByApp, seatsById, rules, language]);
+  }, [
+    trackingApp,
+    routingByUnitId,
+    logsByApp,
+    seatsById,
+    rules,
+    language,
+    isMinisterial,
+  ]);
 
   return (
     <>
@@ -284,24 +295,34 @@ export function ApplicantLeaveModals({
                   {trackingApp.departure_eligible_at && (
                     <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs">
                       <p className="font-semibold text-slate-500">
-                        {language === 'hi'
-                          ? 'रवानगी पात्रता (IST)'
-                          : 'Departure Eligible (IST)'}
+                        {isMinisterial
+                          ? language === 'hi'
+                            ? 'अवकाश प्रारंभ (IST) · बिना जीडी'
+                            : 'Leave Starts (IST) · Non-GD'
+                          : language === 'hi'
+                            ? 'रवानगी पात्रता (IST)'
+                            : 'Departure Eligible (IST)'}
                       </p>
                       <p className="mt-0.5 font-medium text-emerald-700">
-                        {formatTimestampIst(
-                          trackingApp.departure_eligible_at,
-                          language
-                        )}
+                        {isMinisterial
+                          ? `${formatDisplayDate(trackingApp.start_date, language)}, ${language === 'hi' ? 'सुबह' : 'Morning'}`
+                          : formatTimestampIst(
+                              trackingApp.departure_eligible_at,
+                              language
+                            )}
                       </p>
                     </div>
                   )}
                   {trackingApp.return_deadline_at && (
                     <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs">
                       <p className="font-semibold text-slate-500">
-                        {language === 'hi'
-                          ? 'आमद अंतिम समय-सीमा (IST)'
-                          : 'Return Deadline (IST)'}
+                        {isMinisterial
+                          ? language === 'hi'
+                            ? 'ड्यूटी पर स्वतः आमद'
+                            : 'Auto Duty Return'
+                          : language === 'hi'
+                            ? 'आमद अंतिम समय-सीमा (IST)'
+                            : 'Return Deadline (IST)'}
                       </p>
                       <p className="mt-0.5 font-medium text-amber-700">
                         {formatTimestampIst(

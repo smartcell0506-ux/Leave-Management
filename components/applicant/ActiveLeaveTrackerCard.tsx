@@ -46,6 +46,7 @@ interface ActiveLeaveTrackerCardProps {
   rules: LeaveRule[];
   nowMs: number;
   language: Language;
+  isMinisterial?: boolean;
   onOpenPass: (applicationId: string) => void;
   onRequestWithdraw: (application: LeaveApplication) => void;
   onRequestCancel: (application: LeaveApplication) => void;
@@ -96,6 +97,7 @@ export function ActiveLeaveTrackerCard({
   rules,
   nowMs,
   language,
+  isMinisterial = false,
   onOpenPass,
   onRequestWithdraw,
   onRequestCancel,
@@ -123,8 +125,9 @@ export function ActiveLeaveTrackerCard({
         seatsById,
         rules,
         language,
+        isMinisterial,
       }),
-    [application, routing, logs, seatsById, rules, language]
+    [application, routing, logs, seatsById, rules, language, isMinisterial]
   );
 
   const statusMeta =
@@ -237,9 +240,13 @@ export function ActiveLeaveTrackerCard({
           <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 text-xs font-medium text-emerald-950 sm:items-center">
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 sm:mt-0" />
             <span>
-              {language === 'hi'
-                ? 'रवानगी के लिए मुंशी जीडी डेस्क पर संपर्क करें'
-                : 'Visit Unit Munshi GD Desk for departure (Ravanagi)'}
+              {isMinisterial
+                ? language === 'hi'
+                  ? `अवकाश स्वीकृत (${formatDisplayDate(application.start_date, 'hi')} को सुबह स्वतः प्रारंभ — बिना जीडी)`
+                  : `Leave Approved (Auto-starts morning of ${formatDisplayDate(application.start_date, 'en')} — Non-GD)`
+                : language === 'hi'
+                  ? 'रवानगी के लिए मुंशी जीडी डेस्क पर संपर्क करें'
+                  : 'Visit Unit Munshi GD Desk for departure (Ravanagi)'}
             </span>
           </div>
         )}
@@ -248,14 +255,18 @@ export function ActiveLeaveTrackerCard({
           <div className="flex items-start gap-2.5 rounded-xl border border-sky-200 bg-sky-50/90 px-4 py-3 text-xs font-medium text-sky-950 sm:items-center">
             <PlaneTakeoff className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 sm:mt-0" />
             <span>
-              {language === 'hi'
-                ? `आमद अंतिम समय-सीमा: ${returnDeadlineLabel}`
-                : `Return Deadline: ${returnDeadlineLabel}`}
+              {isMinisterial
+                ? language === 'hi'
+                  ? `अवकाश पर (${formatDisplayDate(application.end_date, 'hi')} की समाप्ति के बाद ड्यूटी पर स्वतः आमद)`
+                  : `On Leave (Auto-returns to duty after ${formatDisplayDate(application.end_date, 'en')})`
+                : language === 'hi'
+                  ? `आमद अंतिम समय-सीमा: ${returnDeadlineLabel}`
+                  : `Return Deadline: ${returnDeadlineLabel}`}
             </span>
           </div>
         )}
 
-        {application.status === 'OVERSTAY' && (
+        {application.status === 'OVERSTAY' && !isMinisterial && (
           <div className="flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-900 sm:items-center">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 sm:mt-0" />
             <span>
@@ -401,12 +412,18 @@ export function ActiveLeaveTrackerCard({
               {application.departure_eligible_at && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs">
                   <p className="font-semibold text-slate-500">
-                    {language === 'hi'
-                      ? 'रवानगी पात्रता (IST)'
-                      : 'Departure Eligible (IST)'}
+                    {isMinisterial
+                      ? language === 'hi'
+                        ? 'अवकाश प्रारंभ (IST) · बिना जीडी'
+                        : 'Leave Starts (IST) · Non-GD'
+                      : language === 'hi'
+                        ? 'रवानगी पात्रता (IST)'
+                        : 'Departure Eligible (IST)'}
                   </p>
                   <p className="mt-0.5 font-medium text-emerald-700">
-                    {formatTimestampIst(application.departure_eligible_at, language)}
+                    {isMinisterial
+                      ? `${formatDisplayDate(application.start_date, language)}, ${language === 'hi' ? 'सुबह' : 'Morning'}`
+                      : formatTimestampIst(application.departure_eligible_at, language)}
                   </p>
                 </div>
               )}
@@ -414,12 +431,18 @@ export function ActiveLeaveTrackerCard({
               {application.return_deadline_at && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs">
                   <p className="font-semibold text-slate-500">
-                    {language === 'hi'
-                      ? 'आमद समय-सीमा (IST)'
-                      : 'Return Deadline (IST)'}
+                    {isMinisterial
+                      ? language === 'hi'
+                        ? 'ड्यूटी पर स्वतः आमद'
+                        : 'Auto Duty Return'
+                      : language === 'hi'
+                        ? 'आमद समय-सीमा (IST)'
+                        : 'Return Deadline (IST)'}
                   </p>
                   <p className="mt-0.5 font-medium text-amber-700">
-                    {formatTimestampIst(application.return_deadline_at, language)}
+                    {isMinisterial
+                      ? formatTimestampIst(application.return_deadline_at, language)
+                      : formatTimestampIst(application.return_deadline_at, language)}
                   </p>
                 </div>
               )}

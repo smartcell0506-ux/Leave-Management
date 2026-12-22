@@ -469,10 +469,12 @@ export function ApplyLeaveForm({
     return calculateEndDate(startDate, appliedDays);
   }, [startDate, appliedDays]);
 
+  const isMinisterial = profile?.rank?.is_ministerial === true;
+
   const departureSchedule = useMemo(() => {
     if (!startDate) return null;
-    return calculateDepartureSchedule(startDate, nowMs);
-  }, [startDate, nowMs]);
+    return calculateDepartureSchedule(startDate, nowMs, isMinisterial);
+  }, [startDate, nowMs, isMinisterial]);
 
   useEffect(() => {
     if (!profile?.unit_id || !startDate || !endDate) return;
@@ -694,9 +696,10 @@ export function ApplyLeaveForm({
 
       const departureEligibleAt = calculateDepartureEligibleIso(
         startDate,
-        Date.now()
+        Date.now(),
+        isMinisterial
       );
-      const returnDeadlineAt = calculateReturnDeadlineIso(endDate);
+      const returnDeadlineAt = calculateReturnDeadlineIso(endDate, isMinisterial);
 
       const { error } = await supabase.from('leave_applications').insert({
         applicant_id: profile.id,
@@ -1312,16 +1315,30 @@ export function ApplyLeaveForm({
                 <div className="mt-3.5 grid gap-3 sm:grid-cols-3">
                   <div className="rounded-xl border border-slate-200 bg-white p-3.5">
                     <p className="text-[11px] font-semibold text-slate-500">
-                      {language === 'hi' ? 'रवानगी पात्रता' : 'Departure Eligible'}
+                      {isMinisterial
+                        ? language === 'hi'
+                          ? 'अवकाश प्रारंभ (सुबह · बिना जीडी)'
+                          : 'Leave Starts (Morning · Non-GD)'
+                        : language === 'hi'
+                          ? 'रवानगी पात्रता'
+                          : 'Departure Eligible'}
                     </p>
                     <p className="mt-1 text-sm font-semibold text-emerald-700">
-                      {departureSchedule?.isImmediateClamped
-                        ? language === 'hi'
-                          ? 'तुरंत (अप्रूवल के बाद आज से)'
-                          : 'Immediate (Today, upon approval)'
-                        : language === 'hi'
-                          ? `${formatShortDate(prevDayYmd, 'hi')}, 12:00 PM के बाद`
-                          : `After ${formatShortDate(prevDayYmd, 'en')}, 12:00 PM`}
+                      {isMinisterial
+                        ? departureSchedule?.isImmediateClamped
+                          ? language === 'hi'
+                            ? 'स्वीकृति के तुरंत बाद आज से (बिना जीडी)'
+                            : 'Immediately upon approval today (Non-GD)'
+                          : language === 'hi'
+                            ? `${formatShortDate(startDate, 'hi')}, सुबह से (बिना जीडी)`
+                            : `From ${formatShortDate(startDate, 'en')}, Morning (Non-GD)`
+                        : departureSchedule?.isImmediateClamped
+                          ? language === 'hi'
+                            ? 'तुरंत (अप्रूवल के बाद आज से)'
+                            : 'Immediate (Today, upon approval)'
+                          : language === 'hi'
+                            ? `${formatShortDate(prevDayYmd, 'hi')}, 12:00 PM के बाद`
+                            : `After ${formatShortDate(prevDayYmd, 'en')}, 12:00 PM`}
                     </p>
                   </div>
 
@@ -1338,12 +1355,22 @@ export function ApplyLeaveForm({
 
                   <div className="rounded-xl border border-slate-200 bg-white p-3.5">
                     <p className="text-[11px] font-semibold text-slate-500">
-                      {language === 'hi' ? 'आमद की अंतिम समय-सीमा' : 'Return Deadline'}
+                      {isMinisterial
+                        ? language === 'hi'
+                          ? 'ड्यूटी पर स्वतः आमद (अवकाश समाप्ति)'
+                          : 'Auto Duty Return (No GD)'
+                        : language === 'hi'
+                          ? 'आमद की अंतिम समय-सीमा'
+                          : 'Return Deadline'}
                     </p>
                     <p className="mt-1 text-sm font-semibold text-amber-700">
-                      {language === 'hi'
-                        ? `${formatShortDate(nextDayYmd, 'hi')}, 12:00 PM से पहले`
-                        : `Before ${formatShortDate(nextDayYmd, 'en')}, 12:00 PM`}
+                      {isMinisterial
+                        ? language === 'hi'
+                          ? `${formatShortDate(nextDayYmd, 'hi')}, सुबह स्वतः वापसी`
+                          : `${formatShortDate(nextDayYmd, 'en')}, Morning (Auto)`
+                        : language === 'hi'
+                          ? `${formatShortDate(nextDayYmd, 'hi')}, 12:00 PM से पहले`
+                          : `Before ${formatShortDate(nextDayYmd, 'en')}, 12:00 PM`}
                     </p>
                   </div>
                 </div>

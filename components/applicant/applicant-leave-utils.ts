@@ -1,5 +1,5 @@
 import { createClient } from '@/lib/supabase/client';
-import { formatTimestampIst, getTodayIstYmd } from '@/lib/leave-schedule';
+import { formatDisplayDate, formatTimestampIst, getTodayIstYmd } from '@/lib/leave-schedule';
 import type { Language } from '@/lib/i18n/translations';
 import type {
   ApplicationStatus,
@@ -407,8 +407,17 @@ export function buildLiveProgressSteps(params: {
   seatsById: Record<string, SeatSummary>;
   rules: LeaveRule[];
   language: Language;
+  isMinisterial?: boolean;
 }): LiveProgressStep[] {
-  const { app, routing, logs, seatsById, rules, language } = params;
+  const {
+    app,
+    routing,
+    logs,
+    seatsById,
+    rules,
+    language,
+    isMinisterial = false,
+  } = params;
 
   const steps: LiveProgressStep[] = [
     {
@@ -562,6 +571,57 @@ export function buildLiveProgressSteps(params: {
       status,
       badgeText,
     });
+  }
+
+  if (isMinisterial) {
+    let minStatus: LiveStepStatus = 'pending';
+    let minSublabel =
+      language === 'hi'
+        ? 'स्वीकृति के बाद अवकाश तिथि की सुबह से स्वतः प्रारंभ (बिना जीडी)'
+        : 'Auto-starts morning of leave date upon approval (Non-GD)';
+
+    if (app.status === 'DEPARTED') {
+      minStatus = 'current';
+      minSublabel =
+        language === 'hi'
+          ? `अवकाश पर (${formatDisplayDate(app.end_date, 'hi')} के बाद स्वतः आमद)`
+          : `On Leave (Auto-returns after ${formatDisplayDate(app.end_date, 'en')})`;
+    } else if (app.status === 'RETURNED') {
+      minStatus = 'completed';
+      minSublabel = app.returned_at
+        ? `${language === 'hi' ? 'ड्यूटी पर स्वतः आमद' : 'Auto-returned'}: ${formatTimestampIst(app.returned_at, language)}`
+        : language === 'hi'
+          ? 'ड्यूटी पर स्वतः आमद पूर्ण'
+          : 'Auto-returned to duty';
+    } else if (app.status === 'APPROVED') {
+      minStatus = 'current';
+      minSublabel =
+        language === 'hi'
+          ? `${formatDisplayDate(app.start_date, 'hi')} को सुबह स्वतः प्रारंभ (बिना जीडी)`
+          : `Auto-starts morning of ${formatDisplayDate(app.start_date, 'en')} (Non-GD)`;
+    } else if (
+      app.status === 'REJECTED' ||
+      app.status === 'CANCELLED' ||
+      app.status === 'EXPIRED'
+    ) {
+      minStatus = 'skipped';
+      minSublabel =
+        language === 'hi'
+          ? 'आवेदन बंद होने के कारण लागू नहीं'
+          : 'Skipped (application closed)';
+    }
+
+    steps.push({
+      key: 'ministerial-auto',
+      label:
+        language === 'hi'
+          ? 'अवकाश प्रारंभ व स्वतः आमद (मिनिस्ट्रियल)'
+          : 'Auto Leave Start & Return (Ministerial)',
+      sublabel: minSublabel,
+      status: minStatus,
+    });
+
+    return steps;
   }
 
   // Final Step: GD Ravanagi / Return (Munshi)

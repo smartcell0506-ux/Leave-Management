@@ -106,7 +106,7 @@ type UnitStaffSnippet = Pick<
   Profile,
   'id' | 'pno_number' | 'full_name' | 'rank_id' | 'role' | 'unit_id' | 'mobile'
 >;
-type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
+type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code' | 'is_ministerial'>;
 type UnitSnippet = CoveredUnitSnippet;
 
 function getNowIstDateTimeLocal(): string {
@@ -193,7 +193,7 @@ async function fetchMunshiDeskData(
           .order('start_date', { ascending: true })
           .range(from, to)
       ),
-      supabase.from('ranks').select('id, name_en, name_hi, code'),
+      supabase.from('ranks').select('id, name_en, name_hi, code, is_ministerial'),
       fetchAllRange<UnitStaffSnippet>((from, to) =>
         supabase
           .from('profiles')
@@ -270,8 +270,14 @@ async function fetchMunshiDeskData(
     }
   }
 
+  const visibleApplications = applications.filter((app) => {
+    const applicant = applicantsById[app.applicant_id];
+    const rank = applicant?.rank_id ? ranksById[applicant.rank_id] : undefined;
+    return !rank?.is_ministerial;
+  });
+
   return {
-    applications,
+    applications: visibleApplications,
     applicantsById,
     ranksById,
     unitStaff,

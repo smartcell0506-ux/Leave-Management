@@ -65,14 +65,19 @@ export function calculateEndDate(startDateYmd: string, appliedDays: number): str
 
 export function calculateDepartureSchedule(
   startDateYmd: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  isMinisterial: boolean = false
 ): {
   iso: string;
   isImmediateClamped: boolean;
   standardPrevDayYmd: string;
+  eligibleDateYmd: string;
 } {
   const prevDay = addDaysToYmd(startDateYmd, -1);
-  const standardIso = `${prevDay}T12:00:00+05:30`;
+  const eligibleYmd = isMinisterial ? startDateYmd : prevDay;
+  const standardIso = isMinisterial
+    ? `${startDateYmd}T00:00:00+05:30`
+    : `${prevDay}T12:00:00+05:30`;
   const standardMs = new Date(standardIso).getTime();
 
   if (!Number.isNaN(standardMs) && standardMs < nowMs) {
@@ -80,6 +85,7 @@ export function calculateDepartureSchedule(
       iso: new Date(nowMs).toISOString(),
       isImmediateClamped: true,
       standardPrevDayYmd: prevDay,
+      eligibleDateYmd: eligibleYmd,
     };
   }
 
@@ -87,19 +93,26 @@ export function calculateDepartureSchedule(
     iso: standardIso,
     isImmediateClamped: false,
     standardPrevDayYmd: prevDay,
+    eligibleDateYmd: eligibleYmd,
   };
 }
 
 export function calculateDepartureEligibleIso(
   startDateYmd: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  isMinisterial: boolean = false
 ): string {
-  return calculateDepartureSchedule(startDateYmd, nowMs).iso;
+  return calculateDepartureSchedule(startDateYmd, nowMs, isMinisterial).iso;
 }
 
-export function calculateReturnDeadlineIso(endDateYmd: string): string {
+export function calculateReturnDeadlineIso(
+  endDateYmd: string,
+  isMinisterial: boolean = false
+): string {
   const nextDay = addDaysToYmd(endDateYmd, 1);
-  return `${nextDay}T12:00:00+05:30`;
+  return isMinisterial
+    ? `${nextDay}T10:00:00+05:30`
+    : `${nextDay}T12:00:00+05:30`;
 }
 
 export function getTodayIstYmd(): string {

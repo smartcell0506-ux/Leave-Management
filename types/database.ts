@@ -43,6 +43,7 @@ export interface Rank {
   name_hi: string;
   code: string;
   is_gazetted: boolean;
+  is_ministerial: boolean;
   is_active: boolean;
   created_at: string;
 }
@@ -118,7 +119,7 @@ export interface Profile {
 }
 
 export interface ProfileWithDetails extends Profile {
-  rank: Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'> | null;
+  rank: Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code' | 'is_ministerial'> | null;
   unit: Pick<Unit, 'id' | 'name_en' | 'name_hi' | 'unit_type'> | null;
   seat: Pick<Seat, 'id' | 'seat_code' | 'title_en' | 'title_hi' | 'authority_level'> | null;
   duty_post?: Pick<
@@ -195,6 +196,7 @@ export interface PublicLeavePass {
   rank_en: string | null;
   rank_hi: string | null;
   rank_code: string | null;
+  is_ministerial: boolean;
   unit_en: string;
   unit_hi: string;
   approving_seat_en: string | null;

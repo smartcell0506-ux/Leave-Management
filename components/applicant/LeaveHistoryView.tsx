@@ -831,6 +831,7 @@ export function LeaveHistoryView({
         routingByUnitId={routingByUnitId}
         logsByApp={logsByApp}
         rules={rules}
+        isMinisterial={profile?.rank?.is_ministerial === true}
         trackingApp={trackingApp}
         onCloseTracking={() => setTrackingApp(null)}
         withdrawTarget={withdrawTarget}

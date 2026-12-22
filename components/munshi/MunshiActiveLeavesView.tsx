@@ -42,7 +42,7 @@ type ApplicantSnippet = Pick<
   Profile,
   'id' | 'pno_number' | 'full_name' | 'rank_id' | 'mobile'
 >;
-type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code'>;
+type RankSnippet = Pick<Rank, 'id' | 'name_en' | 'name_hi' | 'code' | 'is_ministerial'>;
 
 async function fetchActiveLeavesForUnit(
   userId: string,
@@ -103,7 +103,7 @@ async function fetchActiveLeavesForUnit(
 
   const [applications, ranksRes] = await Promise.all([
     fetchActiveApplications(),
-    supabase.from('ranks').select('id, name_en, name_hi, code'),
+    supabase.from('ranks').select('id, name_en, name_hi, code, is_ministerial'),
   ]);
 
   if (ranksRes.error) throw ranksRes.error;
@@ -130,7 +130,18 @@ async function fetchActiveLeavesForUnit(
     }
   }
 
-  return { coveredUnits, applications, applicantsById, ranksById };
+  const visibleApplications = applications.filter((app) => {
+    const applicant = applicantsById[app.applicant_id];
+    const rank = applicant?.rank_id ? ranksById[applicant.rank_id] : undefined;
+    return !rank?.is_ministerial;
+  });
+
+  return {
+    coveredUnits,
+    applications: visibleApplications,
+    applicantsById,
+    ranksById,
+  };
 }
 
 const RECALL_QUICK_CHIPS = [

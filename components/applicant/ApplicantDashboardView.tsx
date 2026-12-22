@@ -350,6 +350,7 @@ export function ApplicantDashboardView() {
           rules={rules}
           nowMs={nowMs}
           language={language}
+          isMinisterial={profile?.rank?.is_ministerial === true}
           onRefresh={handleManualRefresh}
           isRefreshing={isRefreshing}
           onOpenPass={(id) => setPassAppId(id)}
@@ -819,6 +820,7 @@ export function ApplicantDashboardView() {
         routingByUnitId={routingByUnitId}
         logsByApp={logsByApp}
         rules={rules}
+        isMinisterial={profile?.rank?.is_ministerial === true}
         trackingApp={trackingApp}
         onCloseTracking={() => setTrackingApp(null)}
         withdrawTarget={withdrawTarget}

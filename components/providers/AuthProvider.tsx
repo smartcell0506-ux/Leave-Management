@@ -122,7 +122,7 @@ export function AuthProvider({
         is_active,
         created_at,
         updated_at,
-        rank:ranks (id, name_en, name_hi, code),
+        rank:ranks (id, name_en, name_hi, code, is_ministerial),
         unit:units!profiles_unit_id_fkey (id, name_en, name_hi, unit_type),
         seat:seats (id, seat_code, title_en, title_hi, authority_level),
         duty_post:duty_posts (code, name_en, name_hi, short_label, is_station_desk)

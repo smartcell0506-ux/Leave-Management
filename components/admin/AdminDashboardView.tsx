@@ -112,6 +112,20 @@ interface ExecutiveDashboardData {
   slaConfig: SlaConfig;
 }
 
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    'message' in err &&
+    typeof (err as { message?: unknown }).message === 'string' &&
+    (err as { message: string }).message
+  ) {
+    return (err as { message: string }).message;
+  }
+  return fallback;
+}
+
 function escapeCsvCell(value: string | number | null | undefined): string {
   const raw = value === null || value === undefined ? '' : String(value);
   const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
@@ -324,7 +338,7 @@ export function AdminDashboardView() {
       setData(next);
       setNowMs(Date.now());
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to load dashboard.';
+      const msg = getErrorMessage(err, 'Unable to load dashboard.');
       setLoadError(msg);
       toast.error(
         languageRef.current === 'hi'
@@ -356,7 +370,7 @@ export function AdminDashboardView() {
       })
       .catch((err) => {
         if (!cancelled) {
-          const msg = err instanceof Error ? err.message : 'Unable to load dashboard.';
+          const msg = getErrorMessage(err, 'Unable to load dashboard.');
           setLoadError(msg);
           toast.error(
             languageRef.current === 'hi'
@@ -422,7 +436,7 @@ export function AdminDashboardView() {
     } catch (err) {
       toast.error(
         language === 'hi' ? 'सिंक असफल रहा' : 'Sync failed',
-        err instanceof Error ? err.message : 'Please try again.'
+        getErrorMessage(err, 'Please try again.')
       );
     } finally {
       setIsSyncing(false);
